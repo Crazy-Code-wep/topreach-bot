@@ -347,6 +347,23 @@ def handle(upd):
   edit(cid,mid,"الزرار ده مش شغال دلوقتي، جرب /start",[[{"text":"🏠 القائمة","callback_data":"home"}]]);return
 
 def handle_admin_cb(uid,cid,mid,data,q):
+ # robust toggle: handle old/new formats: mt189885, mt:189885, toggle:189885, tog189885, تشغيل...
+ import re as _re
+ _m=_re.search(r'(\d{4,})', data or "")
+ _low=(data or "").lower()
+ if ("toggle" in _low or "tog" in _low or _low.startswith("mt") or _low.startswith("t:") or "تشغيل" in data) and _m and not data.startswith("tk") and not data.startswith("tn") and not data.startswith("tv"):
+  pid=_m.group(1);sv=gsv()
+  for pp in sv:
+   if str(pp["id"])==pid:
+    pp["active"]=not pp.get("active",True);ssv(sv)
+    edit(cid,mid,f"تم {'تشغيل' if pp['active'] else 'ايقاف'} {pp['name']}")
+    # show card again
+    return handle_admin_cb(uid,cid,mid,f"mv{pid}",q)
+  edit(cid,mid,"الخدمة مش موجودة");return True
+ # robust delete/edit old formats
+ if ("delete" in _low or "del" in _low or "حذف" in data) and _m and not data.startswith("md"):
+  pid=_m.group(1);sv=[x for x in gsv() if str(x["id"])!=pid];ssv(sv);edit(cid,mid,"🗑 تم حذف الخدمة");return handle_admin_cb(uid,cid,mid,"am",q)
+
  if data=="ao":
   ords=[o for o in god() if o.get("status") in ["pending","waiting","in_progress"]]
   if not ords: edit(cid,mid,"📦 مفيش طلبات معلقة",[[{"text":"⬅ لوحة الادمن","callback_data":"ap"}]]);return True
@@ -430,6 +447,7 @@ def handle_admin_cb(uid,cid,mid,data,q):
   for x in gsv():
    if str(x["id"])==pid: p=x;break
   if not p: edit(cid,mid,"الخدمة مش موجودة");return True
+  sst(uid,{"step":"admin_view_service","pid":pid})
   edit(cid,mid,card(p,True),[[{"text":"🔄 تشغيل / ايقاف","callback_data":f"mt{pid}"},{"text":"🗑 حذف","callback_data":f"md{pid}"}],[{"text":"✏ تعديل السعر","callback_data":f"me{pid}"}],[{"text":"⬅ المنتجات","callback_data":"am"}]]);return True
  if data.startswith("mt") and data[2:].isdigit():
   pid=data[2:];sv=gsv()
@@ -606,4 +624,18 @@ def handle(upd):
    tuid=text.strip();info=gus().get(tuid)
    if not info: send(cid,"❌ المستخدم مش موجود");cst(uid);return
    bal=gbal(tuid);send(cid,f"👤 <b>مستخدم {tuid}</b>\n\nاسم: {es(info.get('name',''))}\nيوزر: @{es(info.get('username',''))}\n💰 الرصيد: {bal} ج",kb=[[{"text":"➕ إضافة رصيد","callback_data":f"ub{tuid}"},{"text":"➖ خصم","callback_data":f"ud{tuid}"}]]);cst(uid);return
+ # text fallback for old keyboard buttons: تشغيل/ايقاف - حذف - تعديل السعر
+ if "تشغيل" in text or "ايقاف" in text or text.strip() in ["🔄 تشغيل / ايقاف","تشغيل / ايقاف"]:
+  st2=gst(uid);pid2=st2.get("pid")
+  if pid2:
+   sv2=gsv()
+   for pp in sv2:
+    if str(pp["id"])==str(pid2): pp["active"]=not pp.get("active",True);ssv(sv2);send(cid,f"تم {'تشغيل' if pp['active'] else 'ايقاف'} {pp['name']} ✅",bt=True);return
+  send(cid,"افتح الخدمة من إدارة المنتجات الأول وبعدين دوس تشغيل / ايقاف",bt=True);return
+ if "حذف" in text and gst(uid).get("pid"):
+  pid2=gst(uid).get("pid");sv2=[x for x in gsv() if str(x["id"])!=str(pid2)];ssv(sv2);cst(uid);send(cid,"🗑 تم حذف الخدمة",bt=True);return
+ if "تعديل السعر" in text and gst(uid).get("pid"):
+  sst(uid,{"step":"edit_price","pid":gst(uid).get("pid")});send(cid,"✏ اكتب السعر الجديد لكل 1000:",bt=True);return
+ if "المنتجات" in text and adm(uid):
+  apanel(cid);return
  send(cid,"مش فاهم الرسالة دي، دوس /start",bt=True)
