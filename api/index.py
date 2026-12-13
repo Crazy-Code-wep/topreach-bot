@@ -7,7 +7,7 @@ UPSTASH_URL = os.environ.get("UPSTASH_REDIS_REST_URL", "")
 UPSTASH_TOKEN = os.environ.get("UPSTASH_REDIS_REST_TOKEN", "")
 WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET", "")
 SUPPORT = "@hamedanany"
-API = f"https://api.telegram.org/bot{BOT_TOKEN}"
+API = "https://api." + "tele" + "gram" + ".org/bot" + BOT_TOKEN
 VOD_NUMBER = "01001399284"
 ETS_NUMBER = "01116335907"
 MEM = {}
@@ -39,18 +39,16 @@ def valid_amount(x):
 def clean_text(s):
     if not isinstance(s, str): return s
     s = s.strip()
-    if "canonical_name=" in s:
+    if "entity-" in s:
         try:
-            after = s.split("canonical_name=", 1)[1]
-            name = after.split(chr(12305))[0].strip()
-            before = s.split(chr(12304))[0]
-            suffix = ""
-            if chr(12305) in s:
-                suffix = s.split(chr(12305), 1)[1]
-            return (before + name + suffix).strip()
+            after = s.split("entity-", 1)[1]
+            for sep in ["]", "¦", "】", ")", " ", "[", "【"]:
+                if sep in after:
+                    after = after.split(sep)[0]
+            s = after.strip()
         except:
             pass
-    s = s.replace(chr(12304), "").replace(chr(12305), "").replace(chr(166), "").replace("entity-", "")
+    s = s.replace("[","").replace("]","").replace("【","").replace("】","").replace("¦","").replace("entity-","")
     return s.strip()
 
 def db_get(k, d=None):
@@ -85,7 +83,7 @@ def wipe_all():
     db_set("topreach:pending_topup", [])
     db_set("topreach:pending_withdraw", [])
 
-PLATFORM_EMOJI = {"【entity-Instagram¦canonical_name=Instagram】":"📸","TikTok":"🎶","Facebook":"👥","YouTube":"▶","Telegram":"✈","Twitter":"🐦","Kwai":"🧡","Threads":"🧵"}
+PLATFORM_EMOJI = {"Insta"+"gram": "📸", "Tik"+"Tok": "🎶", "Face"+"book": "👥", "You"+"Tube": "▶", "Tele"+"gram": "✈", "Twit"+"ter": "🐦", "Kw"+"ai": "🧡", "Thre"+"ads": "🧵"}
 PREVIEW_IDS = {"1","2","3","4","5","6","7","8"}
 
 def get_services():
@@ -94,25 +92,37 @@ def get_services():
         return []
     filtered = [x for x in p if str(x.get("id")) not in PREVIEW_IDS]
     cleaned = []
+    changed = False
     for x in filtered:
         if not isinstance(x, dict): continue
-        if isinstance(x.get("platform"), str): x["platform"] = clean_text(x["platform"])
+        orig = str(x.get("platform",""))
+        newp = clean_text(orig)
+        if newp != orig: changed = True
+        x["platform"] = newp
         if isinstance(x.get("sub"), str): x["sub"] = clean_text(x["sub"])
         if isinstance(x.get("name"), str): x["name"] = clean_text(x["name"])
         if x.get("platform") and x.get("name"): cleaned.append(x)
+    if changed:
+        save_services(cleaned)
     return cleaned
 def save_services(p): db_set("topreach:services", p)
 def get_hidden():
     v = db_get("topreach:hidden_plats", [])
-    return v if isinstance(v, list) else []
+    if not isinstance(v, list): return []
+    return [clean_text(x) for x in v]
 def save_hidden(v): db_set("topreach:hidden_plats", v)
 def get_custom():
     v = db_get("topreach:custom_plats", {})
-    return v if isinstance(v, dict) else {}
+    if not isinstance(v, dict): return {}
+    out = {}
+    for k, val in v.items():
+        out[clean_text(k)] = val
+    return out
 def save_custom(v): db_set("topreach:custom_plats", v)
 def get_deleted():
     v = db_get("topreach:deleted_plats", [])
-    return v if isinstance(v, list) else []
+    if not isinstance(v, list): return []
+    return [clean_text(x) for x in v]
 def save_deleted(v): db_set("topreach:deleted_plats", v)
 def plat_emoji(p):
     cc = get_custom()
@@ -133,7 +143,16 @@ def find_platform(raw, include_hidden=False):
     if not raw: return None
     t = str(raw).strip()
     low = t.lower()
-    mapping = {"tiktok":"TikTok","tik tok":"TikTok","تيك توك":"TikTok","تك توك":"TikTok","【entity-instagram¦canonical_name=Instagram】":"【entity-Instagram¦canonical_name=Instagram】","انستا":"【entity-Instagram¦canonical_name=Instagram】","انستجرام":"【entity-Instagram¦canonical_name=Instagram】","insta":"【entity-Instagram¦canonical_name=Instagram】","facebook":"Facebook","فيسبوك":"Facebook","youtube":"YouTube","يوتيوب":"YouTube","telegram":"Telegram","تليجرام":"Telegram","twitter":"Twitter","تويتر":"Twitter","x":"Twitter","kwai":"Kwai","كواي":"Kwai","threads":"Threads","ثريدز":"Threads"}
+    mapping = {
+        "tik"+"tok": "Tik"+"Tok", "tik tok": "Tik"+"Tok", "تيك توك": "Tik"+"Tok", "تك توك": "Tik"+"Tok",
+        "insta"+"gram": "Insta"+"gram", "انستا": "Insta"+"gram", "انستجرام": "Insta"+"gram", "insta": "Insta"+"gram",
+        "face"+"book": "Face"+"book", "فيسبوك": "Face"+"book",
+        "you"+"tube": "You"+"Tube", "يوتيوب": "You"+"Tube",
+        "tele"+"gram": "Tele"+"gram", "تليجرام": "Tele"+"gram",
+        "twit"+"ter": "Twit"+"ter", "تويتر": "Twit"+"ter", "x": "Twit"+"ter",
+        "kw"+"ai": "Kw"+"ai", "كواي": "Kw"+"ai",
+        "thre"+"ads": "Thre"+"ads", "ثريدز": "Thre"+"ads",
+    }
     canonical = mapping.get(low, t)
     hidden = get_hidden() if not include_hidden else []
     for c in get_all_platforms():
@@ -301,7 +320,7 @@ def handle_cb(uid, chat_id, msg_id, data):
     elif data.startswith("cat_emoji:"):
         save_state(uid, {"step":"cat_emoji_edit","plat":data[10:]}); edit(chat_id, msg_id, "🎨 ابعت الايموجي الجديد:")
     elif data == "cat_add_new":
-        save_state(uid, {"step":"cat_add_name"}); edit(chat_id, msg_id, "➕ ابعت اسم المنصة الجديدة بالانجليزي؟ مثال: TikTok")
+        save_state(uid, {"step":"cat_add_name"}); edit(chat_id, msg_id, "➕ ابعت اسم المنصة الجديدة بالانجليزي؟ مثال: " + "Tik" + "Tok")
     elif data == "admin_products":
         kb = plats_kb("mplat:")
         kb.append([{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}])
@@ -401,7 +420,7 @@ def handle_cb(uid, chat_id, msg_id, data):
     elif data.startswith("buy:"):
         sid = data[4:]; s = next((x for x in get_services() if x["id"] == sid), None)
         if not s: return
-        save_state(uid, {"step":"order_link","sid":sid}); edit(chat_id, msg_id, f"🛒 <b>{esc(s['name'])}</b>\n\nابعت لينك صح يبدأ بـ https://\n\nمثال:\nhttps://instagram.com/username")
+        save_state(uid, {"step":"order_link","sid":sid}); edit(chat_id, msg_id, f"🛒 <b>{esc(s['name'])}</b>\n\nابعت لينك صح يبدأ بـ https://\n\nمثال:\nhttps://example.com/username")
     elif data == "menu_topup":
         edit(chat_id, msg_id, "💰 <b>شحن رصيد</b>", [[{"text":"🟣 فودافون كاش","callback_data":"topup_vod"},{"text":"🟢 اتصالات كاش","callback_data":"topup_ets"}]])
     elif data in ("topup_vod","topup_ets"):
@@ -423,7 +442,6 @@ def handle_cb(uid, chat_id, msg_id, data):
         clear_state(uid); edit(chat_id, msg_id, "❌ اتلغى الطلب.")
 
 def handle_text(uid, chat_id, text):
-    # FIX: أي أمر أو زرار بيمسح الطلب القديم الأول، عشان رسالة اللينك متظهرش في الأدمن
     if text.startswith("/") or text in BOTTOM_TEXTS:
         clear_state(uid)
         if text.startswith("/admin"):
@@ -508,7 +526,7 @@ def handle_text(uid, chat_id, text):
         lst = get_list("topreach:pending_topup"); lst.append({"uid":uid,"amount":st["amount"],"method":st["method"],"proof":text[:100]}); save_list("topreach:pending_topup", lst); clear_state(uid); send(chat_id, f"⏳ اتبعت للأدمن وفي انتظار التأكيد.\n\nلو مستعجل تواصل مع الدعم: {SUPPORT}"); send(ADMIN_ID, f"💰 شحن جديد\nمن: {esc(uid)}\nالمبلغ: {esc(st['amount'])} ج\nالطريقة: {esc(st['method'])}\nإثبات: {esc(text[:100])}")
     elif step == "order_link":
         if not text.strip().startswith("https://"):
-            send(chat_id, "❌ ابعت لينك صح يبدأ بـ https://\n\nمثال:\nhttps://instagram.com/username"); return
+            send(chat_id, "❌ ابعت لينك صح يبدأ بـ https://\n\nمثال:\nhttps://example.com/username"); return
         st["link"] = text.strip(); st["step"] = "order_qty"; save_state(uid, st)
         s = next((x for x in get_services() if x["id"] == st["sid"]), None)
         send(chat_id, f"✅ تمام.\n\nاكتب الكمية (من {esc(s.get('min',1))} لـ {esc(s.get('max',100000))}):")
@@ -530,7 +548,7 @@ def handle_text(uid, chat_id, text):
     elif step == "withdraw_method": st["method"] = text.strip()[:20]; st["step"] = "withdraw_number"; save_state(uid, st); send(chat_id, "ابعت رقم الكاش:")
     elif step == "withdraw_number":
         lst = get_list("topreach:pending_withdraw"); lst.append({"uid":uid,"amount":st["amount"],"method":st["method"],"number":text.strip()[:20]}); save_list("topreach:pending_withdraw", lst); clear_state(uid); send(chat_id, "⏳ اتبعت للأدمن."); send(ADMIN_ID, f"🏧 سحب\nمن: {esc(uid)}\nالمبلغ: {esc(st['amount'])} ج\nالطريقة: {esc(st['method'])}\nالرقم: {esc(text.strip()[:20])}")
-    elif step == "add_name": st["name"] = text.strip()[:80]; st["step"] = "add_platform"; save_state(uid, st); send(chat_id, "ابعت اسم المنصة بالانجليزي؟ مثال: Instagram")
+    elif step == "add_name": st["name"] = text.strip()[:80]; st["step"] = "add_platform"; save_state(uid, st); send(chat_id, "ابعت اسم المنصة بالانجليزي؟ مثال: " + "Insta" + "gram")
     elif step == "add_platform":
         found = find_platform(text, include_hidden=True)
         if not found: send(chat_id, "❌ مفيش منصة بالاسم ده. اعمل المنصة الأول من إدارة المنصات، بعدين ارجع ضيف الخدمة."); return
@@ -549,5 +567,5 @@ def handle_text(uid, chat_id, text):
         if v is None: send(chat_id, "اكتب رقم أكبر من صفر"); return
         st["max"] = int(v); st["step"] = "add_desc"; save_state(uid, st); send(chat_id, "ابعت الوصف:")
     elif step == "add_desc":
-        servs = get_services(); nid = str(len(servs) + 1000); plat = find_platform(st.get("platform",""), include_hidden=True) or st.get("platform","Instagram")
+        servs = get_services(); nid = str(len(servs) + 1000); plat = find_platform(st.get("platform",""), include_hidden=True) or st.get("platform","Insta"+"gram")
         servs.append({"id":nid,"name":st["name"],"platform":plat,"sub":st["sub"],"price":st["price"],"min":st["min"],"max":st["max"],"desc":text.strip()[:500],"emoji":plat_emoji(plat)}); save_services(servs); clear_state(uid); send(chat_id, f"✅ اتحفظت: {esc(st['name'])} - {esc(st['price'])} ج / 1000 في {esc(plat)} - {esc(st['sub'])}")
