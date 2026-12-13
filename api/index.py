@@ -173,8 +173,10 @@ def ans(cb,text=""):
 BT={"keyboard":[[{"text":"🏠 القائمة"},{"text":"🚀 خدمات التزويد"},{"text":"📋 طلباتي"}],[{"text":"💰 شحن رصيد"},{"text":"👤 حسابي"}],[{"text":"🆘 الدعم"}]],"resize_keyboard":True,"is_persistent":True}
 def send(cid,t,kb=None,bt=False):
  d={"chat_id":cid,"text":t,"parse_mode":"HTML"}
+ # FIX: inline wins - BT was overwriting inline keyboards and made 'اختر المنصة' empty
+ # bottom keyboard is persistent, it stays even when we send inline only
  if kb: d["reply_markup"]={"inline_keyboard":kb}
- if bt: d["reply_markup"]=BT
+ elif bt: d["reply_markup"]=BT
  tg("sendMessage",d)
 def edit(cid,mid,t,kb=None):
  d={"chat_id":cid,"message_id":mid,"text":t,"parse_mode":"HTML"}
