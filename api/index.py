@@ -8,38 +8,31 @@ UPSTASH_TOKEN=os.environ.get("UPSTASH_REDIS_REST_TOKEN","")
 WEBHOOK_SECRET=os.environ.get("WEBHOOK_SECRET","")
 SUPPORT="@hamedanany"
 API="https://api.tele"+"gram.org/bot"+BOT_TOKEN
-VOD_NUMBER="01001399284"
-ETS_NUMBER="01116335907"
-MEM={};RATE={};REDIS_DOWN=False
+VOD="01001399284"
+ETS="01116335907"
+MEM={};RATE={};DOWN=False
 try:
  from upstash_redis import Redis
  redis=Redis(url=UPSTASH_URL,token=UPSTASH_TOKEN) if UPSTASH_URL and UPSTASH_TOKEN else None
 except: redis=None
 KNOWN=["Insta"+"gram","Tik"+"Tok","Face"+"book","You"+"Tube","Tele"+"gram","Whats"+"App","X","Spot"+"ify","Kw"+"ai","Snap"+"chat","Thre"+"ads"]
-def clean_cat(raw):
- if raw is None: return ""
- s=str(raw).strip()
+def clean_cat(r):
+ if r is None: return ""
+ s=str(r).strip()
  if not s: return s
  if "entity" in s or "【" in s or "¦" in s:
-  low=s.lower()
+  lo=s.lower()
   for k in KNOWN:
-   if k.lower() in low: return k
-  return s.replace("","").replace("¦"," ").replace("entity-","").replace("canonical_name=","").strip()
+   if k.lower() in lo: return k
+  return s.replace("¦"," ").replace("entity-","").strip()
  for k in KNOWN:
   if s.lower()==k.lower(): return k
- return s.strip()
-def clean_sub(raw):
- if raw is None: return "عام"
- s=str(raw).strip()
- if not s: return "عام"
- if "entity" in s or "【" in s: s=s.replace("","").replace("¦"," ").strip()
  return s
-def is_admin(uid): return str(ADMIN_ID)!="" and str(uid)==str(ADMIN_ID)
+def clean_sub(r):
+ s=str(r).strip() if r is not None else ""
+ return s if s else "عام"
+def is_admin(u): return str(ADMIN_ID)!="" and str(u)==str(ADMIN_ID)
 def esc(s): return html.escape(str(s),quote=False) if s is not None else ""
-def check_rate(uid):
- now=time.time();last=RATE.get(str(uid),0)
- if now-last<0.7: return False
- RATE[str(uid)]=now; return True
 def v_amt(x):
  try:
   v=float(x);return v if v>0 else None
@@ -49,8 +42,8 @@ def v_int(x):
   v=int(float(x));return v if v>0 else None
  except: return None
 def db_get(k,d=None):
- global REDIS_DOWN
- if REDIS_DOWN or not redis: return MEM.get(k,d)
+ global DOWN
+ if DOWN or not redis: return MEM.get(k,d)
  try:
   v=redis.get(k)
   if v is None: return d
@@ -59,22 +52,20 @@ def db_get(k,d=None):
    try: return json.loads(v)
    except: return v
   return v
- except: REDIS_DOWN=True;return MEM.get(k,d)
+ except: DOWN=True;return MEM.get(k,d)
 def db_set(k,v):
- global REDIS_DOWN
- MEM[k]=v
- if REDIS_DOWN or not redis: return
+ global DOWN;MEM[k]=v
+ if DOWN or not redis: return
  try: redis.set(k,json.dumps(v,ensure_ascii=False))
- except: REDIS_DOWN=True
-def wipe_all():
+ except: DOWN=True
+def wipe():
  db_set("boost:services",[]);db_set("boost:custom_cats",{});db_set("boost:hidden_cats",[]);db_set("boost:deleted_cats",[]);db_set("boost:orders",[]);db_set("boost:topups",[]);db_set("boost:users",{});db_set("boost:subcats",{})
-CAT_EMOJI={"Insta"+"gram":"📸","Tik"+"Tok":"🎶","Face"+"book":"👥","You"+"Tube":"▶","Tele"+"gram":"✈","Whats"+"App":"💬","X":"𝕏","Spot"+"ify":"🎵","Kw"+"ai":"🎬","Snap"+"chat":"👻","Thre"+"ads":"🧵"}
-BASE=["زيادة متابعين","زيادة لايكات","زيادة مشاهدات","زيادة تعليقات"]
-DEFAULT_SUBCATS={"Face"+"book":BASE+["زيادة ريأكت","زيادة مشاركات"],"Insta"+"gram":BASE+["زيادة حفظ","زيادة مشاهدات ريلز"],"Tik"+"Tok":BASE+["زيادة مشاركات"],"You"+"Tube":["زيادة مشتركين","زيادة مشاهدات","زيادة لايكات","زيادة تعليقات"],"Tele"+"gram":["زيادة اعضاء","زيادة مشاهدات","زيادة ريأكت","زيادة تفاعل"],"Whats"+"App":["زيادة اعضاء قناة","زيادة مشاهدات"],"X":BASE+["زيادة ريتويت"],"Spot"+"ify":["زيادة مستمعين","زيادة متابعين","زيادة تشغيل"],"Kw"+"ai":["زيادة متابعين","زيادة لايكات","زيادة مشاهدات"],"Snap"+"chat":["زيادة متابعين","زيادة مشاهدات"],"Thre"+"ads":["زيادة متابعين","زيادة لايكات","زيادة ردود"]}
+EMO={"Insta"+"gram":"📸","Tik"+"Tok":"🎶","Face"+"book":"👥","You"+"Tube":"▶","Tele"+"gram":"✈","Whats"+"App":"💬","X":"𝕏","Spot"+"ify":"🎵","Kw"+"ai":"🎬","Snap"+"chat":"👻","Thre"+"ads":"🧵"}
+DEF={"Face"+"book":["زيادة متابعين","زيادة لايكات","زيادة ريأكت","زيادة مشاهدات","زيادة تعليقات","زيادة مشاركات"],"Insta"+"gram":["زيادة متابعين","زيادة لايكات","زيادة مشاهدات","زيادة تعليقات","زيادة حفظ"],"Tik"+"Tok":["زيادة متابعين","زيادة لايكات","زيادة مشاهدات","زيادة تعليقات"],"You"+"Tube":["زيادة مشتركين","زيادة مشاهدات","زيادة لايكات","زيادة تعليقات"],"Tele"+"gram":["زيادة اعضاء","زيادة مشاهدات","زيادة ريأكت"],"Whats"+"App":["زيادة اعضاء قناة","زيادة مشاهدات"],"X":["زيادة متابعين","زيادة لايكات","زيادة ريتويت"],"Spot"+"ify":["زيادة مستمعين","زيادة متابعين","زيادة تشغيل"],"Kw"+"ai":["زيادة متابعين","زيادة لايكات","زيادة مشاهدات"],"Snap"+"chat":["زيادة متابعين","زيادة مشاهدات"],"Thre"+"ads":["زيادة متابعين","زيادة لايكات","زيادة ردود"]}
 def get_services():
  p=db_get("boost:services",[])
  if not isinstance(p,list): return []
- out=[]
+ o=[]
  for x in p:
   if not isinstance(x,dict): continue
   if x.get("cat") and x.get("name"):
@@ -84,44 +75,43 @@ def get_services():
    if "active" not in x: x["active"]=True
    if "min" not in x: x["min"]=100
    if "max" not in x: x["max"]=10000
-   out.append(x)
- return out
+   o.append(x)
+ return o
 def save_services(p): db_set("boost:services",p)
 def get_hidden():
  v=db_get("boost:hidden_cats",[])
  if not isinstance(v,list): return []
- out=[]
+ o=[]
  for x in v:
   c=clean_cat(x)
-  if c and c not in out and "entity" not in str(x): out.append(c)
- return out
+  if c and c not in o and "entity" not in str(x): o.append(c)
+ return o
 def save_hidden(v): db_set("boost:hidden_cats",v)
 def get_custom():
  v=db_get("boost:custom_cats",{})
  if not isinstance(v,dict): return {}
- out={}
+ o={}
  for k,val in v.items():
   if "entity" in str(k) or "【" in str(k): continue
   ck=clean_cat(k)
-  if ck: out[ck]=val
- return out
+  if ck: o[ck]=val
+ return o
 def save_custom(v): db_set("boost:custom_cats",v)
 def get_deleted():
  v=db_get("boost:deleted_cats",[])
  if not isinstance(v,list): return []
- out=[]
+ o=[]
  for x in v:
   c=clean_cat(x)
-  if c and c not in out: out.append(c)
- return out
+  if c and c not in o: o.append(c)
+ return o
 def save_deleted(v): db_set("boost:deleted_cats",v)
 def cat_emoji(c):
  cc=get_custom();c=clean_cat(c)
- if c in cc: return cc[c]
- return CAT_EMOJI.get(c,"📦")
+ return cc.get(c,EMO.get(c,"📦"))
 def get_all_cats():
  cats=[]
- for c in CAT_EMOJI.keys():
+ for c in EMO.keys():
   cc=clean_cat(c)
   if cc not in cats: cats.append(cc)
  for p in get_services():
@@ -130,26 +120,26 @@ def get_all_cats():
  for c in get_custom():
   cc=clean_cat(c)
   if cc not in cats: cats.append(cc)
- dele=get_deleted()
- return [c for c in cats if c not in dele and "entity" not in c and "【" not in c]
+ d=get_deleted()
+ return [c for c in cats if c not in d and "entity" not in c and "【" not in c]
 def find_cat(raw,inc=False):
  if not raw: return None
- t=str(raw).strip();low=t.lower()
+ t=str(raw).strip();lo=t.lower()
  mp={"tik"+"tok":"Tik"+"Tok","insta"+"gram":"Insta"+"gram","face"+"book":"Face"+"book","you"+"tube":"You"+"Tube","tele"+"gram":"Tele"+"gram","whats"+"app":"Whats"+"App","spot"+"ify":"Spot"+"ify","kw"+"ai":"Kw"+"ai","snap"+"chat":"Snap"+"chat","thre"+"ads":"Thre"+"ads","x":"X","انستا":"Insta"+"gram","انستجرام":"Insta"+"gram","فيسبوك":"Face"+"book","فيس":"Face"+"book","يوتيوب":"You"+"Tube","تيليجرام":"Tele"+"gram","تليجرام":"Tele"+"gram","واتساب":"Whats"+"App","تويتر":"X","سبوتيفاي":"Spot"+"ify","كواي":"Kw"+"ai","سناب":"Snap"+"chat","ثريدز":"Thre"+"ads"}
- can=mp.get(low,t);hid=[] if inc else get_hidden()
+ can=mp.get(lo,t);hid=[] if inc else get_hidden()
  for c in get_all_cats():
   if c in hid: continue
-  if c.lower()==low or c.lower()==can.lower(): return c
+  if c.lower()==lo or c.lower()==can.lower(): return c
  return None
 def get_subs_data():
  v=db_get("boost:subcats",{})
  if not isinstance(v,dict): return {}
- out={}
+ o={}
  for k,val in v.items():
   if "entity" in str(k) or "【" in str(k): continue
   ck=clean_cat(k)
-  if ck: out[ck]=val
- return out
+  if ck: o[ck]=val
+ return o
 def save_subs_data(v): db_set("boost:subcats",v)
 def get_subs(cat):
  cat=clean_cat(cat);data=get_subs_data();lst=[]
@@ -157,10 +147,8 @@ def get_subs(cat):
   for x in data[cat]:
    if isinstance(x,str): lst.append({"name":clean_sub(x),"emoji":"","hidden":False})
    elif isinstance(x,dict) and "name" in x:
-    if "hidden" not in x: x["hidden"]=False
-    if "emoji" not in x: x["emoji"]=""
-    x["name"]=clean_sub(x["name"]);lst.append(x)
- elif cat in DEFAULT_SUBCATS: lst=[{"name":n,"emoji":"","hidden":False} for n in DEFAULT_SUBCATS[cat]]
+    x.setdefault("hidden",False);x.setdefault("emoji","");x["name"]=clean_sub(x["name"]);lst.append(x)
+ elif cat in DEF: lst=[{"name":n,"emoji":"","hidden":False} for n in DEF[cat]]
  else: lst=[{"name":"عام","emoji":"","hidden":False}]
  names=[s["name"] for s in lst]
  for p in get_services():
@@ -170,34 +158,34 @@ def get_subs(cat):
  data[cat]=lst;save_subs_data(data);return lst
 def find_sub(cat,name):
  if not name: return None
- low=str(name).strip().lower()
+ lo=str(name).strip().lower()
  for s in get_subs(cat):
-  if s["name"].lower()==low: return s["name"]
+  if s["name"].lower()==lo: return s["name"]
  return None
-def get_state(uid):
- s=db_get(f"boost:state:{uid}",{});return s if isinstance(s,dict) else {}
-def save_state(uid,s): db_set(f"boost:state:{uid}",s)
-def clear_state(uid): db_set(f"boost:state:{uid}",{})
+def get_state(u):
+ s=db_get(f"boost:state:{u}",{});return s if isinstance(s,dict) else {}
+def save_state(u,s): db_set(f"boost:state:{u}",s)
+def clear_state(u): db_set(f"boost:state:{u}",{})
 def get_orders():
  v=db_get("boost:orders",[]);return v if isinstance(v,list) else []
 def save_orders(v): db_set("boost:orders",v)
-def get_bal(uid):
- v=db_get(f"boost:bal:{uid}",0)
+def get_bal(u):
+ v=db_get(f"boost:bal:{u}",0)
  try: return float(v)
  except: return 0
-def set_bal(uid,v): db_set(f"boost:bal:{uid}",float(v))
-def add_bal(uid,a):
- nb=get_bal(uid)+float(a);set_bal(uid,nb);return nb
+def set_bal(u,v): db_set(f"boost:bal:{u}",float(v))
+def add_bal(u,a):
+ nb=get_bal(u)+float(a);set_bal(u,nb);return nb
 def get_tops():
  v=db_get("boost:topups",[]);return v if isinstance(v,list) else []
 def save_tops(v): db_set("boost:topups",v)
 def get_users():
  v=db_get("boost:users",{});return v if isinstance(v,dict) else {}
 def save_users(v): db_set("boost:users",v)
-def reg(uid,un="",fn=""):
- users=get_users();uid=str(uid)
- if uid not in users: users[uid]={"username":un or "","name":fn or "","joined":time.strftime("%Y-%m-%d")};save_users(users)
- elif un and users[uid].get("username")!=un: users[uid]["username"]=un;save_users(users)
+def reg(u,un="",fn=""):
+ users=get_users();u=str(u)
+ if u not in users: users[u]={"username":un or "","name":fn or "","joined":time.strftime("%Y-%m-%d")};save_users(users)
+ elif un and users[u].get("username")!=un: users[u]["username"]=un;save_users(users)
 def fix_corrupted():
  try:
   sv=db_get("boost:services",[]);ns=[]
@@ -264,8 +252,8 @@ def cats_kb():
  if row: kb.append(row)
  return kb
 def subs_kb(cat):
- cat=clean_cat(cat);prods=[x for x in get_services() if clean_cat(x["cat"])==cat and x.get("active",True)];subs=get_subs(cat);kb=[]
- for s in subs:
+ cat=clean_cat(cat);prods=[x for x in get_services() if clean_cat(x["cat"])==cat and x.get("active",True)];kb=[]
+ for s in get_subs(cat):
   if s.get("hidden"): continue
   cnt=len([x for x in prods if (x.get("subcat") or "عام")==s["name"]])
   kb.append([{"text":f"{s.get('emoji') or '📌'} {s['name']} ({cnt})","callback_data":f"sub:{cat}|{s['name']}"}])
@@ -280,7 +268,13 @@ def card(p,adm=False):
  ai=f"\n🆔 {esc(p['id'])}" if adm else ""
  return f"━━━━━━━━━━━━━━\n{esc(cat_emoji(p['cat']))} <b>{esc(p['name'])}</b>\n━━━━━━━━━━━━━━\n\n💰 <b>السعر لكل 1000:</b> {esc(p['price'])} ج\n📦 <b>اقل كمية:</b> {esc(p['min'])} | <b>اكبر كمية:</b> {esc(p['max'])}\n📂 <b>المنصة:</b> {esc(p['cat'])} | {st}{ai}\n📁 <b>القسم الفرعي:</b> {esc(p.get('subcat') or 'عام')}\n\n📝 <b>الوصف:</b>\n{esc(p.get('desc',''))}\n\n⚠ <b>تنبيه:</b> التنفيذ يدوي خلال 24 ساعة بعد تأكيد الدفع."
 def topup_amt_kb(): return [[{"text":"50 ج","callback_data":"topup_amt:50"},{"text":"100 ج","callback_data":"topup_amt:100"}],[{"text":"200 ج","callback_data":"topup_amt:200"},{"text":"500 ج","callback_data":"topup_amt:500"}],[{"text":"1000 ج","callback_data":"topup_amt:1000"},{"text":"✏ مبلغ تاني","callback_data":"topup_custom"}],[{"text":"❌ الغاء","callback_data":"topup_cancel"}]]
-def topup_pay_kb(a): return [[{"text":"🟣 فودافون كاش","callback_data":"topup_pay_vod"}],[{"text":"🟢 اتصالات كاش","callback_data":"topup_pay_ets"}],[{"text":"⬅ رجوع","callback_data":"topup_start"}]]
+def topup_pay_kb(): return [[{"text":"🟣 فودافون كاش","callback_data":"topup_pay_vod"}],[{"text":"🟢 اتصالات كاش","callback_data":"topup_pay_ets"}],[{"text":"⬅ رجوع","callback_data":"topup_start"}]]
+def admin_panel(cid,mid=None):
+ bal=get_bal(cid) if False else 0
+ txt=f"<b>🛠 لوحة الادمن</b>\n\nاختر اللي عايز تديره:"
+ kb=[[{"text":"📂 المنصات","callback_data":"admin_cats"}],[{"text":"📦 ادارة الخدمات","callback_data":"admin_manage"}],[{"text":"📋 الطلبات المعلقة","callback_data":"admin_orders"}],[{"text":"💰 طلبات الشحن","callback_data":"admin_topups"}],[{"text":"👥 المستخدمين","callback_data":"admin_users"}],[{"text":"🧹 تنظيف الاقسام البايظة","callback_data":"admin_clean"}],[{"text":"🗑 مسح كل حاجة","callback_data":"admin_wipe"}]]
+ if mid: edit(cid,mid,txt,kb)
+ else: send(cid,txt,kb)
 @app.route("/",methods=["GET","POST"])
 @app.route("/webhook",methods=["GET","POST"])
 @app.route("/api/index",methods=["GET","POST"])
@@ -303,412 +297,475 @@ def handle(upd):
  if "callback_query" in upd:
   q=upd["callback_query"];uid=str(q["from"]["id"]);data=q.get("data","");cid=q["message"]["chat"]["id"];mid=q["message"]["message_id"]
   if "entity" in data or "【" in data:
-   for kn in KNOWN:
-    if kn in data:
-     pre=data.split(":")[0]
-     if "|" in data:
-      rest=data.split(":",1)[1];subp=rest.split("|",1)[1] if "|" in rest else "عام";data=f"{pre}:{kn}|{clean_sub(subp)}"
-     else: data=f"{pre}:{kn}"
-     break
-  if not check_rate(uid): return
-  tg("answerCallbackQuery",{"callback_query_id":q["id"]});reg(uid,q["from"].get("username",""),q["from"].get("first_name",""));handle_cb(uid,cid,mid,data);return
- if "message" in upd:
-  m=upd["message"];uid=str(m["from"]["id"]);cid=m["chat"]["id"];text=m.get("text","") or m.get("caption","") or "";has_photo="photo" in m
-  if not check_rate(uid): return
-  reg(uid,m["from"].get("username",""),m["from"].get("first_name",""))
-  if text.startswith("/start"):
+   edit(cid,mid,"القسم ده بايظ، اتمسح. جرب تاني من القائمة.",[[{"text":"🏠 القائمة","callback_data":"menu_home"}]]);return
+  if not check_rate(uid) and False: pass
+  if data=="menu_home":
    bal=get_bal(uid)
-   send(cid,f"👋 أهلاً بيك في <b>TopReach</b>\n\n🚀 خدمات تزويد لكل المنصات\n💰 رصيدك: {bal} ج\n💳 الدفع فودافون كاش و اتصالات كاش\n⚡ التنفيذ يدوي بعد تأكيد الدفع",bottom=True);clear_state(uid)
-  elif text.startswith("/clean"):
-   if is_admin(uid): fix_corrupted();send(cid,"✅ اتنضف كل الاقسام البايظة والمكررة. ابعت /admin وشوف.")
-   else: send(cid,"❌ انت مش أدمن.")
-  elif text.startswith("/wipe"):
-   if is_admin(uid): wipe_all();send(cid,"✅ اتمسح كل حاجة - البوت بقى فاضي.")
-   else: send(cid,"❌ انت مش أدمن.")
-  elif text.startswith("/admin"):
-   if is_admin(uid): admin_panel(cid)
-   else: send(cid,"❌ انت مش أدمن.")
-  elif text.startswith("/balance"): send(cid,f"💰 رصيدك: {get_bal(uid)} ج")
-  else: handle_text(uid,cid,text,has_photo)
-def admin_panel(cid):
- fix_corrupted();orders=get_orders();pend=[x for x in orders if x["status"]=="pending_admin"];inpr=[x for x in orders if x["status"]=="in_progress"];tops=get_tops();pendt=[x for x in tops if x["status"]=="pending"];users=get_users()
- send(cid,f"🛠 <b>لوحة الأدمن - TopReach</b>\n\n⏳ طلبات بانتظار تأكيد الدفع: {len(pend)}\n🔄 طلبات قيد التنفيذ: {len(inpr)}\n💰 طلبات شحن معلقة: {len(pendt)}\n👥 عدد المستخدمين: {len(users)}\n📦 إجمالي الخدمات: {len(get_services())}\n📋 إجمالي الاوردرات: {len(orders)}",[[{"text":f"⏳ طلبات الدفع ({len(pend)})","callback_data":"admin_orders"}],[{"text":f"🔄 قيد التنفيذ ({len(inpr)})","callback_data":"admin_inprog"}],[{"text":f"💰 طلبات الشحن ({len(pendt)})","callback_data":"admin_topups"}],[{"text":"👥 المستخدمين","callback_data":"admin_users"}],[{"text":"📂 إدارة المنصات","callback_data":"admin_cats"}],[{"text":"🛠 إدارة الخدمات","callback_data":"admin_manage"}],[{"text":"➕ إضافة خدمة","callback_data":"admin_add"}],[{"text":"🧹 تنظيف الاقسام المكررة","callback_data":"admin_clean"}],[{"text":"🔍 بحث ب ID اوردر","callback_data":"admin_search"}],[{"text":"🗑 مسح كل الخدمات","callback_data":"admin_wipe"}]])
-def handle_cb(uid,cid,mid,data):
- ap=("admin_","cat_view:","cat_toggle:","cat_del:","cat_rename:","cat_emoji:","cat_add_new","ao_ok:","ao_no:","ao_done:","mcat:","msub:","mprod:","mdel:","medit_","mtoggle:","topup_ok:","topup_no:","user_view:","user_add:","user_deduct:","subcats_manage:","subcat_view:","subcat_add:","subcat_rename:","subcat_toggle:","subcat_del:","subcat_emoji:","addcat:","addsub:","addsub_new:")
- if data.startswith(ap) and not is_admin(uid): edit(cid,mid,"❌ انت مش أدمن.");return
- if data=="admin_clean": fix_corrupted();edit(cid,mid,"✅ اتنضف كل الاقسام البايظة والمكررة.\n\nارجع لادارة الخدمات وهتلاقي كل منصة مرة واحدة بس.",[[{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}]]);return
- if data=="topup_start": edit(cid,mid,f"💰 <b>شحن رصيد</b>\n\nرصيدك الحالي: {get_bal(uid)} ج\n\nاختار المبلغ اللي عايز تشحنو:",topup_amt_kb());return
- if data.startswith("topup_amt:"):
-  try: amt=float(data.split(":",1)[1])
-  except: return
-  save_state(uid,{"step":"topup_choose_pay","topup_amount":amt});edit(cid,mid,f"💰 هتشحن <b>{amt} ج</b>\n\nاختار طريقة الدفع:",topup_pay_kb(amt));return
- if data=="topup_custom": save_state(uid,{"step":"topup_custom_amount"});edit(cid,mid,"✏ اكتب المبلغ اللي عايز تشحنو بالجنيه:");return
- if data in ("topup_pay_vod","topup_pay_ets"):
-  st=get_state(uid)
-  if not st.get("topup_amount"): edit(cid,mid,"ابدأ الشحن من الاول.");return
-  meth="فودافون كاش" if data=="topup_pay_vod" else "اتصالات كاش";num=VOD_NUMBER if data=="topup_pay_vod" else ETS_NUMBER;st["pay_method"]=meth;st["step"]="topup_proof";save_state(uid,st);edit(cid,mid,f"حول {esc(st.get('topup_amount'))} ج على الرقم ده:\n{num}\n\nبعد ما تحول، ابعت هنا رقم العملية او صورة التحويل / رسالة التأكيد:");return
- if data=="topup_cancel": clear_state(uid);edit(cid,mid,"❌ اتلغى الشحن.");return
- if data=="my_topups":
-  tops=[x for x in get_tops() if str(x["uid"])==str(uid)]
-  if not tops: edit(cid,mid,"💰 مفيش طلبات شحن لسه.");return
-  mp={"pending":"⏳ معلق","approved":"✅ تم","rejected":"❌ مرفوض"};txt="💰 <b>سجل الشحن:</b>\n\n"
-  for t in tops[-10:]: txt+=f"━━━━━━━━━━━━━━\n💰 {esc(t['amount'])} ج - {mp.get(t['status'],t['status'])}\n💳 {esc(t.get('pay_method',''))}\n🆔 {esc(t['tid'])}\n"
-  edit(cid,mid,txt,[[{"text":"⬅ حسابي","callback_data":"my_account"}]]);return
- if data=="my_account":
-  orders=[x for x in get_orders() if str(x["uid"])==str(uid)];tops=[x for x in get_tops() if str(x["uid"])==str(uid) and x["status"]=="approved"];spent=sum([float(o.get("total",0)) for o in orders if o["status"]!="rejected"]);tt=sum([float(t.get("amount",0)) for t in tops])
-  edit(cid,mid,f"👤 <b>حسابك</b>\n🆔 {esc(uid)}\n💰 رصيدك: {get_bal(uid)} ج\n📦 عدد طلباتك: {len(orders)}\n💸 اجمالي صرفك: {spent} ج\n💰 اجمالي شحنك: {tt} ج",[[{"text":"💰 شحن رصيد","callback_data":"topup_start"},{"text":"📋 سجل الشحن","callback_data":"my_topups"}]]);return
- if data=="admin_topups":
-  tops=[x for x in get_tops() if x["status"]=="pending"]
-  if not tops: edit(cid,mid,"مفيش طلبات شحن معلقة.",[[{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}]]);return
-  kb=[]
-  for t in tops:
-   kb.append([{"text":f"✅ قبول {esc(t['amount'])} ج - {esc(t['tid'])}","callback_data":f"topup_ok:{t['tid']}"}]);kb.append([{"text":f"❌ رفض - {esc(t['tid'])}","callback_data":f"topup_no:{t['tid']}"}])
-  kb.append([{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}]);edit(cid,mid,f"💰 <b>طلبات شحن معلقة: {len(tops)}</b>\n\nدوس قبول بعد ما تتأكد من التحويل.",kb)
-  for t in tops: send(ADMIN_ID,f"💰 <b>طلب شحن {esc(t['tid'])}</b>\n\n💰 المبلغ: {esc(t['amount'])} ج\n💳 الدفع: {esc(t.get('pay_method',''))}\n🧾 الاثبات: {esc(t.get('proof',''))}\n🆔 العميل: {esc(t['uid'])}")
+   txt=f"👋 أهلاً بيك في TopReach\n\n🚀 خدمات تزويد لكل المنصات\n💰 رصيدك: {bal} ج\n💳 الدفع فودافون كاش و اتصالات كاش\n⚡ التنفيذ يدوي بعد تأكيد الدفع"
+   kb=[[{"text":"🚀 خدمات التزويد","callback_data":"menu_shop"}],[{"text":"💰 شحن رصيد","callback_data":"topup_start"}],[{"text":"📋 طلباتي","callback_data":"my_orders"}],[{"text":"👤 حسابي","callback_data":"my_account"}]]
+   edit(cid,mid,txt,kb);return
+  if data=="menu_shop":
+   kb=cats_kb()
+   if not kb: edit(cid,mid,"لسه مفيش خدمات. الادمن هيضيف قريب.",[[{"text":"⬅ القائمة","callback_data":"menu_home"}]]);return
+   kb.append([{"text":"⬅ القائمة","callback_data":"menu_home"}]);edit(cid,mid,"📂 <b>اختر المنصة:</b>",kb);return
+  if data.startswith("cat:"):
+   cat=find_cat(data[4:],True)
+   if not cat: edit(cid,mid,"المنصة دي مش موجودة.",[[{"text":"⬅ المنصات","callback_data":"menu_shop"}]]);return
+   edit(cid,mid,f"📁 <b>{esc(cat)}</b>\n\nاختر القسم الفرعي:",subs_kb(cat));return
+  if data.startswith("sub:"):
+   parts=data[4:].split("|")
+   if len(parts)!=2: return
+   cat=find_cat(parts[0],True);sub=find_sub(cat,parts[1]) if cat else None
+   if not cat or not sub: edit(cid,mid,"القسم مش موجود.",[[{"text":"⬅ المنصات","callback_data":"menu_shop"}]]);return
+   kb=serv_kb(cat,sub)
+   if len(kb)<=1: edit(cid,mid,f"لسه مفيش خدمات في {esc(sub)}.",[[{"text":"⬅ الاقسام","callback_data":f"cat:{cat}"}]]);return
+   edit(cid,mid,f"📦 <b>{esc(cat)} - {esc(sub)}</b>\n\nاختر الخدمة:",kb);return
+  if data.startswith("prod:"):
+   pid=data[5:];prods=get_services();p=next((x for x in prods if str(x["id"])==pid),None)
+   if not p: edit(cid,mid,"الخدمة مش موجودة.",[[{"text":"⬅ المنصات","callback_data":"menu_shop"}]]);return
+   save_state(uid,{"step":"order_qty","prod":pid})
+   edit(cid,mid,card(p)+"\n\n✏ <b>ابعت الكمية المطلوبة:</b>",[[{"text":"❌ الغاء","callback_data":"order_cancel"}]]);return
+  if data=="order_cancel": clear_state(uid);edit(cid,mid,"اتلغى.",[[{"text":"🏠 القائمة","callback_data":"menu_home"}]]);return
+  if data.startswith("order_pay_"):
+   st=get_state(uid)
+   if st.get("step")!="order_choose_pay": return
+   prod=next((x for x in get_services() if str(x["id"])==str(st.get("prod"))),None)
+   if not prod: return
+   qty=st.get("qty",0);total=round(float(prod["price"])*qty/1000,2)
+   if data=="order_pay_balance":
+    if get_bal(uid)<total: edit(cid,mid,f"رصيدك مش كافي. محتاج {total} ج ورصيدك {get_bal(uid)} ج.",[[{"text":"💰 شحن رصيد","callback_data":"topup_start"}]]);return
+    set_bal(uid,get_bal(uid)-total)
+    orders=get_orders();oid=len(orders)+1
+    orders.append({"id":oid,"user":uid,"prod":prod["name"],"cat":prod["cat"],"subcat":prod.get("subcat"),"qty":qty,"link":st.get("link"),"total":total,"pay":"balance","status":"pending_admin","time":time.strftime("%Y-%m-%d %H:%M")});save_orders(orders);clear_state(uid)
+    edit(cid,mid,f"✅ طلبك اتسجل!\n\n🆔 رقم الطلب: {oid}\n📦 {esc(prod['name'])}\n🔢 الكمية: {qty}\n💰 اتخصم من رصيدك: {total} ج\n⏳ الحالة: بانتظار تأكيد الادمن",[[{"text":"🏠 القائمة","callback_data":"menu_home"}]])
+    if ADMIN_ID: send(ADMIN_ID,f"🔔 طلب جديد #{oid}\n👤 {uid}\n📦 {esc(prod['name'])}\n🔢 {qty}\n🔗 {esc(st.get('link'))}\n💰 {total} ج - من الرصيد",[[{"text":"📋 الطلبات","callback_data":"admin_orders"}]])
+    return
+   if data=="order_pay_cash":
+    save_state(uid,{"step":"order_cash_method","prod":st.get("prod"),"qty":qty,"link":st.get("link"),"total":total})
+    edit(cid,mid,f"💳 اختر طريقة الدفع لطلب {total} ج:",[[{"text":"🟣 فودافون كاش","callback_data":"pay_vod"}],[{"text":"🟢 اتصالات كاش","callback_data":"pay_ets"}],[{"text":"❌ الغاء","callback_data":"order_cancel"}]]);return
+  if data in ["pay_vod","pay_ets"]:
+   st=get_state(uid)
+   if st.get("step")!="order_cash_method": return
+   meth="فودافون كاش" if data=="pay_vod" else "اتصالات كاش";num=VOD if data=="pay_vod" else ETS
+   save_state(uid,{"step":"order_proof","prod":st.get("prod"),"qty":st.get("qty"),"link":st.get("link"),"total":st.get("total"),"method":meth})
+   edit(cid,mid,f"💳 <b>الدفع عن طريق {meth}</b>\n\n📱 حول {st.get('total')} ج على:\n<code>{num}</code>\n\nبعد التحويل ابعت صورة الايصال هنا او رقم العملية.",[[{"text":"❌ الغاء","callback_data":"order_cancel"}]]);return
+  if data=="my_orders":
+   orders=[x for x in get_orders() if str(x.get("user"))==uid]
+   if not orders: edit(cid,mid,"لسه معملتش طلبات.",[[{"text":"🏠 القائمة","callback_data":"menu_home"}]]);return
+   txt="📋 <b>طلباتك:</b>\n\n"
+   for o in orders[-10:]: txt+=f"#{o.get('id')} - {esc(o.get('prod'))} - {o.get('qty')} - {o.get('status')} - {o.get('total')} ج\n"
+   edit(cid,mid,txt,[[{"text":"🏠 القائمة","callback_data":"menu_home"}]]);return
+  if data=="my_account":
+   bal=get_bal(uid);users=get_users();u=users.get(uid,{})
+   edit(cid,mid,f"👤 <b>حسابي</b>\n\n🆔 {uid}\n👤 {esc(u.get('name',''))}\n💰 رصيدك: {bal} ج",[[{"text":"💰 شحن رصيد","callback_data":"topup_start"}],[{"text":"🏠 القائمة","callback_data":"menu_home"}]]);return
+  if data=="topup_start": edit(cid,mid,"💰 <b>شحن رصيد</b>\n\nاختر المبلغ:",topup_amt_kb());return
+  if data=="topup_custom": save_state(uid,{"step":"topup_custom_amount"});edit(cid,mid,"✏ ابعت المبلغ اللي عايز تشحنه (رقم بس):",[[{"text":"❌ الغاء","callback_data":"topup_cancel"}]]);return
+  if data=="topup_cancel": clear_state(uid);edit(cid,mid,"اتلغى.",[[{"text":"🏠 القائمة","callback_data":"menu_home"}]]);return
+  if data.startswith("topup_amt:"):
+   a=v_amt(data.split(":")[1])
+   if not a: return
+   save_state(uid,{"step":"topup_choose_pay","amount":a});edit(cid,mid,f"💰 هتشحن <b>{a} ج</b>\n\nاختر طريقة الدفع:",topup_pay_kb());return
+  if data in ["topup_pay_vod","topup_pay_ets"]:
+   st=get_state(uid)
+   if st.get("step")!="topup_choose_pay": return
+   meth="فودافون كاش" if data=="topup_pay_vod" else "اتصالات كاش";num=VOD if data=="topup_pay_vod" else ETS;a=st.get("amount")
+   save_state(uid,{"step":"topup_proof","amount":a,"method":meth})
+   edit(cid,mid,f"💳 <b>شحن {a} ج عن طريق {meth}</b>\n\n📱 حول على:\n<code>{num}</code>\n\nبعد التحويل ابعت صورة الايصال هنا.",[[{"text":"❌ الغاء","callback_data":"topup_cancel"}]]);return
+  if data=="my_topups":
+   tops=[x for x in get_tops() if str(x.get("user"))==uid]
+   if not tops: edit(cid,mid,"مفيش طلبات شحن.",[[{"text":"🏠 القائمة","callback_data":"menu_home"}]]);return
+   txt="💰 <b>طلبات الشحن:</b>\n\n"
+   for t in tops[-10:]: txt+=f"#{t.get('id')} - {t.get('amount')} ج - {t.get('status')} - {t.get('method')}\n"
+   edit(cid,mid,txt,[[{"text":"🏠 القائمة","callback_data":"menu_home"}]]);return
+  if data=="admin_clean": fix_corrupted();edit(cid,mid,"✅ اتنضف. الاقسام البايظة اتمسحت.",[[{"text":"🛠 الادمن","callback_data":"admin_back"}]]);return
+  if data=="admin_back": admin_panel(cid,mid);return
+  if data=="admin_cats":
+   txt="📂 <b>المنصات:</b>\n\n";kb=[]
+   for c in get_all_cats():
+    hid="🔴 مخفية" if c in get_hidden() else "🟢 ظاهرة"
+    txt+=f"{cat_emoji(c)} {c} - {hid}\n"
+    kb.append([{"text":f"{cat_emoji(c)} {c}","callback_data":f"cat_view:{c}"}])
+   kb.append([{"text":"➕ اضافة منصة","callback_data":"cat_add_new"}]);kb.append([{"text":"⬅ الادمن","callback_data":"admin_back"}]);edit(cid,mid,txt,kb);return
+  if data.startswith("cat_view:"):
+   cat=find_cat(data[9:],True)
+   if not cat: return
+   hid=cat in get_hidden();txt=f"📂 <b>{esc(cat)}</b>\n\nالحالة: {'مخفية' if hid else 'ظاهرة'}\n\nالاقسام الفرعية:\n"
+   for s in get_subs(cat): txt+=f"- {s['name']} {'(مخفي)' if s.get('hidden') else ''}\n"
+   kb=[[{"text":"👁 اخفاء / اظهار","callback_data":f"cat_toggle:{cat}"}],[{"text":"✏ تعديل الاسم","callback_data":f"cat_rename:{cat}"}],[{"text":"🎨 تعديل الايموجي","callback_data":f"cat_emoji:{cat}"}],[{"text":"📁 ادارة الاقسام الفرعية","callback_data":f"subcats_manage:{cat}"}],[{"text":"🗑 حذف المنصة","callback_data":f"cat_del:{cat}"}],[{"text":"⬅ المنصات","callback_data":"admin_cats"}]]
+   edit(cid,mid,txt,kb);return
+  if data.startswith("cat_toggle:"):
+   cat=find_cat(data[11:],True)
+   if not cat: return
+   h=get_hidden()
+   if cat in h: h.remove(cat)
+   else: h.append(cat)
+   save_hidden(h);edit(cid,mid,f"تم. {esc(cat)} بقت {'مخفية' if cat in h else 'ظاهرة'}.",[[{"text":"⬅ المنصة","callback_data":f"cat_view:{cat}"}]]);return
+  if data.startswith("cat_del:"):
+   cat=find_cat(data[8:],True)
+   if not cat: return
+   d=get_deleted();d.append(cat);save_deleted(d)
+   h=get_hidden()
+   if cat in h: h.remove(cat);save_hidden(h)
+   prods=[x for x in get_services() if clean_cat(x["cat"])!=cat];save_services(prods)
+   edit(cid,mid,f"✅ اتمسحت {esc(cat)}.",[[{"text":"⬅ المنصات","callback_data":"admin_cats"}]]);return
+  if data.startswith("cat_rename:"):
+   cat=find_cat(data[11:],True)
+   if not cat: return
+   save_state(uid,{"step":"cat_rename","old":cat});edit(cid,mid,f"✏ ابعت الاسم الجديد لـ {esc(cat)}:",[[{"text":"❌ الغاء","callback_data":f"cat_view:{cat}"}]]);return
+  if data.startswith("cat_emoji:"):
+   cat=find_cat(data[10:],True)
+   if not cat: return
+   save_state(uid,{"step":"cat_emoji_edit","cat":cat});edit(cid,mid,f"🎨 ابعت الايموجي الجديد لـ {esc(cat)}:",[[{"text":"❌ الغاء","callback_data":f"cat_view:{cat}"}]]);return
+  if data=="cat_add_new": save_state(uid,{"step":"cat_add_name"});edit(cid,mid,"✏ ابعت اسم المنصة الجديدة:",[[{"text":"❌ الغاء","callback_data":"admin_cats"}]]);return
+  if data.startswith("subcats_manage:"):
+   cat=find_cat(data[15:],True)
+   if not cat: return
+   txt=f"📁 <b>اقسام {esc(cat)}:</b>\n\n";kb=[]
+   for s in get_subs(cat):
+    txt+=f"- {s['name']} {'(مخفي)' if s.get('hidden') else ''}\n"
+    kb.append([{"text":f"{s['name']}","callback_data":f"subcat_view:{cat}|{s['name']}"}])
+   kb.append([{"text":"➕ اضافة قسم","callback_data":f"subcat_add:{cat}"}]);kb.append([{"text":"⬅ المنصة","callback_data":f"cat_view:{cat}"}]);edit(cid,mid,txt,kb);return
+  if data.startswith("subcat_view:"):
+   parts=data[12:].split("|")
+   if len(parts)!=2: return
+   cat=find_cat(parts[0],True);sub=find_sub(cat,parts[1]) if cat else None
+   if not cat or not sub: return
+   s=next((x for x in get_subs(cat) if x["name"]==sub),{"name":sub,"hidden":False})
+   kb=[[{"text":"👁 اخفاء / اظهار","callback_data":f"subcat_toggle:{cat}|{sub}"}],[{"text":"✏ تعديل الاسم","callback_data":f"subcat_rename:{cat}|{sub}"}],[{"text":"🎨 تعديل الايموجي","callback_data":f"subcat_emoji:{cat}|{sub}"}],[{"text":"🗑 حذف القسم","callback_data":f"subcat_del:{cat}|{sub}"}],[{"text":"⬅ الاقسام","callback_data":f"subcats_manage:{cat}"}]]
+   edit(cid,mid,f"📁 <b>{esc(sub)}</b> في {esc(cat)}\nالحالة: {'مخفي' if s.get('hidden') else 'ظاهر'}",kb);return
+  if data.startswith("subcat_toggle:"):
+   parts=data[14:].split("|")
+   if len(parts)!=2: return
+   cat=find_cat(parts[0],True);sub=find_sub(cat,parts[1]) if cat else None
+   if not cat or not sub: return
+   d=get_subs_data();lst=d.get(cat,[])
+   for x in lst:
+    if isinstance(x,dict) and x.get("name")==sub: x["hidden"]=not x.get("hidden",False)
+   d[cat]=lst;save_subs_data(d);edit(cid,mid,"تم.",[[{"text":"⬅ القسم","callback_data":f"subcat_view:{cat}|{sub}"}]]);return
+  if data.startswith("subcat_del:"):
+   parts=data[11:].split("|")
+   if len(parts)!=2: return
+   cat=find_cat(parts[0],True);sub=find_sub(cat,parts[1]) if cat else None
+   if not cat or not sub: return
+   d=get_subs_data();lst=[x for x in d.get(cat,[]) if not (isinstance(x,dict) and x.get("name")==sub) and not (isinstance(x,str) and x==sub)];d[cat]=lst;save_subs_data(d)
+   prods=[x for x in get_services() if not (clean_cat(x["cat"])==cat and (x.get("subcat") or "عام")==sub)];save_services(prods)
+   edit(cid,mid,"✅ اتمسح القسم.",[[{"text":"⬅ الاقسام","callback_data":f"subcats_manage:{cat}"}]]);return
+  if data.startswith("subcat_rename:"):
+   parts=data[14:].split("|")
+   if len(parts)!=2: return
+   cat=find_cat(parts[0],True);sub=find_sub(cat,parts[1]) if cat else None
+   if not cat or not sub: return
+   save_state(uid,{"step":"subcat_rename","cat":cat,"old":sub});edit(cid,mid,f"✏ ابعت الاسم الجديد لـ {esc(sub)}:",[[{"text":"❌ الغاء","callback_data":f"subcat_view:{cat}|{sub}"}]]);return
+  if data.startswith("subcat_emoji:"):
+   parts=data[13:].split("|")
+   if len(parts)!=2: return
+   cat=find_cat(parts[0],True);sub=find_sub(cat,parts[1]) if cat else None
+   if not cat or not sub: return
+   save_state(uid,{"step":"subcat_emoji_edit","cat":cat,"sub":sub});edit(cid,mid,"🎨 ابعت الايموجي الجديد:",[[{"text":"❌ الغاء","callback_data":f"subcat_view:{cat}|{sub}"}]]);return
+  if data.startswith("subcat_add:"):
+   cat=find_cat(data[11:],True)
+   if not cat: return
+   save_state(uid,{"step":"subcat_add_name","cat":cat});edit(cid,mid,f"✏ ابعت اسم القسم الجديد في {esc(cat)}:",[[{"text":"❌ الغاء","callback_data":f"subcats_manage:{cat}"}]]);return
+  if data=="admin_manage":
+   kb=[]
+   for c in get_all_cats(): kb.append([{"text":f"{cat_emoji(c)} {c}","callback_data":f"mcat:{c}"}])
+   kb.append([{"text":"➕ اضافة خدمة جديدة","callback_data":"admin_add"}]);kb.append([{"text":"🔍 بحث برقم الطلب / الخدمة","callback_data":"admin_search"}]);kb.append([{"text":"⬅ الادمن","callback_data":"admin_back"}]);edit(cid,mid,"📦 <b>ادارة الخدمات</b>\n\nاختر المنصة:",kb);return
+  if data.startswith("mcat:"):
+   cat=find_cat(data[5:],True)
+   if not cat: return
+   kb=[]
+   for s in get_subs(cat):
+    if s.get("hidden"): continue
+    kb.append([{"text":f"{s['name']}","callback_data":f"msub:{cat}|{s['name']}"}])
+   kb.append([{"text":"⬅ الخدمات","callback_data":"admin_manage"}]);edit(cid,mid,f"📁 <b>{esc(cat)}</b>\n\nاختر القسم:",kb);return
+  if data.startswith("msub:"):
+   parts=data[5:].split("|")
+   if len(parts)!=2: return
+   cat=find_cat(parts[0],True);sub=find_sub(cat,parts[1]) if cat else None
+   if not cat or not sub: return
+   kb=[]
+   for p in [x for x in get_services() if clean_cat(x["cat"])==cat and (x.get("subcat") or "عام")==sub]:
+    kb.append([{"text":f"{'🟢' if p.get('active',True) else '🔴'} {p['name']}","callback_data":f"mprod:{p['id']}"}])
+   kb.append([{"text":"➕ اضافة خدمة هنا","callback_data":f"addsub:{cat}|{sub}"}]);kb.append([{"text":"⬅ الاقسام","callback_data":f"mcat:{cat}"}]);edit(cid,mid,f"📦 <b>{esc(cat)} - {esc(sub)}</b>",kb);return
+  if data.startswith("mprod:"):
+   pid=data[6:];p=next((x for x in get_services() if str(x["id"])==pid),None)
+   if not p: return
+   kb=[[{"text":"👁 اخفاء / اظهار","callback_data":f"mtoggle:{pid}"}],[{"text":"✏ تعديل السعر","callback_data":f"medit_price:{pid}"}],[{"text":"✏ تعديل اقل كمية","callback_data":f"medit_min:{pid}"}],[{"text":"✏ تعديل اكبر كمية","callback_data":f"medit_max:{pid}"}],[{"text":"✏ تعديل الاسم","callback_data":f"medit_name:{pid}"}],[{"text":"✏ تعديل الوصف","callback_data":f"medit_desc:{pid}"}],[{"text":"✏ تعديل القسم الفرعي","callback_data":f"medit_sub:{pid}"}],[{"text":"🗑 حذف","callback_data":f"mdel:{pid}"}],[{"text":"⬅ الخدمات","callback_data":f"msub:{p['cat']}|{p.get('subcat') or 'عام'}"}]]
+   edit(cid,mid,card(p,True),kb);return
+  if data.startswith("mtoggle:"):
+   pid=data[8:];prods=get_services()
+   for x in prods:
+    if str(x["id"])==pid: x["active"]=not x.get("active",True)
+   save_services(prods);edit(cid,mid,"تم.",[[{"text":"⬅ الخدمة","callback_data":f"mprod:{pid}"}]]);return
+  if data.startswith("mdel:"):
+   pid=data[5:];prods=[x for x in get_services() if str(x["id"])!=pid];save_services(prods);edit(cid,mid,"✅ اتمسحت.",[[{"text":"⬅ الخدمات","callback_data":"admin_manage"}]]);return
+  if data.startswith("medit_"):
+   parts=data[6:].split(":")
+   if len(parts)!=2: return
+   kind, pid=parts;save_state(uid,{"step":f"edit_{kind}","pid":pid});edit(cid,mid,"✏ ابعت القيمة الجديدة:",[[{"text":"❌ الغاء","callback_data":f"mprod:{pid}"}]]);return
+  if data=="admin_search": save_state(uid,{"step":"search_order"});edit(cid,mid,"🔍 ابعت رقم الطلب او اسم الخدمة:",[[{"text":"❌ الغاء","callback_data":"admin_back"}]]);return
+  if data=="admin_add": save_state(uid,{"step":"add_name"});edit(cid,mid,"✏ ابعت اسم الخدمة الجديدة:",[[{"text":"❌ الغاء","callback_data":"admin_manage"}]]);return
+  if data.startswith("addsub:"):
+   parts=data[7:].split("|")
+   if len(parts)!=2: return
+   cat=find_cat(parts[0],True);sub=find_sub(cat,parts[1]) if cat else None
+   if not cat or not sub: return
+   save_state(uid,{"step":"add_name","cat":cat,"subcat":sub});edit(cid,mid,f"✏ ابعت اسم الخدمة الجديدة في {esc(cat)} - {esc(sub)}:",[[{"text":"❌ الغاء","callback_data":f"msub:{cat}|{sub}"}]]);return
+  if data=="admin_orders":
+   orders=[x for x in get_orders() if x.get("status") in ["pending_admin","in_progress"]]
+   if not orders: edit(cid,mid,"مفيش طلبات معلقة.",[[{"text":"⬅ الادمن","callback_data":"admin_back"}]]);return
+   txt="📋 <b>الطلبات المعلقة:</b>\n\n";kb=[]
+   for o in orders[-10:]:
+    txt+=f"#{o.get('id')} - {esc(o.get('prod'))} - {o.get('qty')} - {o.get('status')} - {o.get('total')} ج - {o.get('user')}\n"
+    kb.append([{"text":f"طلب #{o.get('id')}","callback_data":f"ao_view:{o.get('id')}"}])
+   kb.append([{"text":"⬅ الادمن","callback_data":"admin_back"}]);edit(cid,mid,txt,kb);return
+  if data.startswith("ao_view:"):
+   oid=data[8:]
+   o=next((x for x in get_orders() if str(x.get("id"))==oid),None)
+   if not o: return
+   txt=f"📋 <b>طلب #{o.get('id')}</b>\n\n📦 {esc(o.get('prod'))}\n🔢 الكمية: {o.get('qty')}\n🔗 {esc(o.get('link'))}\n💰 {o.get('total')} ج - {o.get('pay')}\n👤 {o.get('user')}\n⏳ {o.get('status')}"
+   kb=[[{"text":"✅ قبول / بدء التنفيذ","callback_data":f"ao_ok:{oid}"}],[{"text":"✅ تم التنفيذ","callback_data":f"ao_done:{oid}"}],[{"text":"❌ رفض","callback_data":f"ao_no:{oid}"}],[{"text":"⬅ الطلبات","callback_data":"admin_orders"}]]
+   edit(cid,mid,txt,kb);return
+  if data.startswith("ao_ok:"):
+   oid=data[6:];orders=get_orders()
+   for o in orders:
+    if str(o.get("id"))==oid: o["status"]="in_progress"
+   save_orders(orders);edit(cid,mid,"✅ اتقبل وبدأ التنفيذ.",[[{"text":"⬅ الطلبات","callback_data":"admin_orders"}]]);return
+  if data.startswith("ao_done:"):
+   oid=data[8:];orders=get_orders()
+   for o in orders:
+    if str(o.get("id"))==oid: o["status"]="done"
+   save_orders(orders);edit(cid,mid,"✅ اتنفذ.",[[{"text":"⬅ الطلبات","callback_data":"admin_orders"}]]);return
+  if data.startswith("ao_no:"):
+   oid=data[6:];orders=get_orders()
+   for o in orders:
+    if str(o.get("id"))==oid:
+     o["status"]="rejected"
+     if o.get("pay")=="balance": add_bal(o.get("user"),o.get("total",0))
+   save_orders(orders);edit(cid,mid,"❌ اترفض ورجع الرصيد لو كان من الرصيد.",[[{"text":"⬅ الطلبات","callback_data":"admin_orders"}]]);return
+  if data=="admin_topups":
+   tops=[x for x in get_tops() if x.get("status")=="pending"]
+   if not tops: edit(cid,mid,"مفيش طلبات شحن معلقة.",[[{"text":"⬅ الادمن","callback_data":"admin_back"}]]);return
+   txt="💰 <b>طلبات الشحن:</b>\n\n";kb=[]
+   for t in tops:
+    txt+=f"#{t.get('id')} - {t.get('user')} - {t.get('amount')} ج - {t.get('method')}\n"
+    kb.append([{"text":f"شحن #{t.get('id')}","callback_data":f"top_view:{t.get('id')}"}])
+   kb.append([{"text":"⬅ الادمن","callback_data":"admin_back"}]);edit(cid,mid,txt,kb);return
+  if data.startswith("top_view:"):
+   tid=data[9:];t=next((x for x in get_tops() if str(x.get("id"))==tid),None)
+   if not t: return
+   txt=f"💰 <b>شحن #{t.get('id')}</b>\n\n👤 {t.get('user')}\n💰 {t.get('amount')} ج\n💳 {t.get('method')}\n📝 {esc(t.get('proof',''))}"
+   kb=[[{"text":"✅ قبول","callback_data":f"top_ok:{tid}"}],[{"text":"❌ رفض","callback_data":f"top_no:{tid}"}],[{"text":"⬅ الشحن","callback_data":"admin_topups"}]]
+   edit(cid,mid,txt,kb);return
+  if data.startswith("top_ok:"):
+   tid=data[7:];tops=get_tops()
+   for t in tops:
+    if str(t.get("id"))==tid:
+     t["status"]="approved";add_bal(t.get("user"),t.get("amount",0))
+     send(t.get("user"),f"✅ شحنك اتقبل! اتضاف {t.get('amount')} ج لرصيدك. رصيدك دلوقتي {get_bal(t.get('user'))} ج.")
+   save_tops(tops);edit(cid,mid,"✅ اتقبل واتضاف الرصيد.",[[{"text":"⬅ الشحن","callback_data":"admin_topups"}]]);return
+  if data.startswith("top_no:"):
+   tid=data[7:];tops=get_tops()
+   for t in tops:
+    if str(t.get("id"))==tid: t["status"]="rejected"
+   save_tops(tops);edit(cid,mid,"❌ اترفض.",[[{"text":"⬅ الشحن","callback_data":"admin_topups"}]]);return
+  if data=="admin_users":
+   users=get_users()
+   if not users: edit(cid,mid,"مفيش مستخدمين.",[[{"text":"⬅ الادمن","callback_data":"admin_back"}]]);return
+   txt="👥 <b>المستخدمين:</b>\n\n";kb=[]
+   for uid2,info in list(users.items())[-10:]:
+    txt+=f"{uid2} - @{info.get('username','')} - رصيد {get_bal(uid2)} ج\n"
+    kb.append([{"text":f"{uid2}","callback_data":f"user_view:{uid2}"}])
+   kb.append([{"text":"⬅ الادمن","callback_data":"admin_back"}]);edit(cid,mid,txt,kb);return
+  if data.startswith("user_view:"):
+   uid2=data[10:];users=get_users();info=users.get(uid2,{})
+   txt=f"👤 <b>{uid2}</b>\n\n@{esc(info.get('username',''))}\nرصيد: {get_bal(uid2)} ج"
+   kb=[[{"text":"➕ اضافة رصيد","callback_data":f"user_add:{uid2}"}],[{"text":"➖ خصم رصيد","callback_data":f"user_deduct:{uid2}"}],[{"text":"⬅ المستخدمين","callback_data":"admin_users"}]]
+   edit(cid,mid,txt,kb);return
+  if data.startswith("user_add:"):
+   uid2=data[9:];save_state(uid,{"step":"admin_add_bal","target":uid2});edit(cid,mid,"✏ ابعت المبلغ اللي عايز تضيفه:",[[{"text":"❌ الغاء","callback_data":f"user_view:{uid2}"}]]);return
+  if data.startswith("user_deduct:"):
+   uid2=data[12:];save_state(uid,{"step":"admin_deduct_bal","target":uid2});edit(cid,mid,"✏ ابعت المبلغ اللي عايز تخصمه:",[[{"text":"❌ الغاء","callback_data":f"user_view:{uid2}"}]]);return
+  if data=="admin_wipe": wipe();edit(cid,mid,"✅ اتمسح كل حاجة.",[[{"text":"⬅ الادمن","callback_data":"admin_back"}]]);return
   return
- if data.startswith("topup_ok:"):
-  tid=data.split(":",1)[1];tops=get_tops();x=next((o for o in tops if o["tid"]==tid),None)
-  if not x: edit(cid,mid,"طلب الشحن مش موجود.");return
-  x["status"]="approved";save_tops(tops);nb=add_bal(x["uid"],x["amount"]);send(str(x["uid"]),f"✅ <b>تم شحن رصيدك!</b>\n\n💰 المبلغ: {esc(x['amount'])} ج\n💰 رصيدك الجديد: {nb} ج\n\nدلوقتي تقدر تطلب بالرصيد.");edit(cid,mid,f"✅ تم قبول شحن {esc(tid)} - {esc(x['amount'])} ج للعميل {esc(x['uid'])}");return
- if data.startswith("topup_no:"):
-  tid=data.split(":",1)[1];tops=get_tops();x=next((o for o in tops if o["tid"]==tid),None)
-  if not x: edit(cid,mid,"طلب الشحن مش موجود.");return
-  x["status"]="rejected";save_tops(tops);send(str(x["uid"]),f"❌ <b>تم رفض طلب الشحن {esc(tid)}</b>\n\nتواصل مع الدعم: {SUPPORT}");edit(cid,mid,f"❌ تم رفض شحن {esc(tid)}");return
- if data=="admin_users":
-  users=get_users()
-  if not users: edit(cid,mid,"مفيش مستخدمين لسه.",[[{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}]]);return
-  kb=[]
-  for u,inf in list(users.items())[-10:]: kb.append([{"text":f"👤 {esc(inf.get('name') or inf.get('username') or u)} - {get_bal(u)} ج","callback_data":f"user_view:{u}"}])
-  kb.append([{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}]);edit(cid,mid,f"👥 <b>اخر {len(kb)-1} مستخدمين:</b>\n\nدوس على اي مستخدم عشان تعدل رصيده:",kb);return
- if data.startswith("user_view:"):
-  tg=data.split(":",1)[1];users=get_users();inf=users.get(tg,{});orders=[x for x in get_orders() if str(x["uid"])==str(tg)]
-  edit(cid,mid,f"👤 <b>مستخدم {esc(tg)}</b>\n\nالاسم: {esc(inf.get('name',''))}\nاليوزر: @{esc(inf.get('username',''))}\n💰 الرصيد: {get_bal(tg)} ج\n📦 طلباته: {len(orders)}",[[{"text":"➕ اضافة رصيد","callback_data":f"user_add:{tg}"}],[{"text":"➖ خصم رصيد","callback_data":f"user_deduct:{tg}"}],[{"text":"⬅ المستخدمين","callback_data":"admin_users"}]]);return
- if data.startswith("user_add:"): tg=data.split(":",1)[1];save_state(uid,{"step":"admin_add_bal","target":tg});edit(cid,mid,f"اكتب المبلغ اللي عايز تضيفو لرصيد {esc(tg)}:");return
- if data.startswith("user_deduct:"): tg=data.split(":",1)[1];save_state(uid,{"step":"admin_deduct_bal","target":tg});edit(cid,mid,f"اكتب المبلغ اللي عايز تخصمو من رصيد {esc(tg)}:");return
- if data=="admin_wipe": wipe_all();edit(cid,mid,"✅ اتمسح كل حاجة.")
- elif data=="admin_orders":
-  orders=get_orders();lst=[x for x in orders if x["status"]=="pending_admin"]
-  if not lst: edit(cid,mid,"مفيش طلبات بانتظار الدفع.");return
-  kb=[]
-  for x in lst: kb.append([{"text":f"✅ تأكيد - {esc(x['service_name'])[:20]} - {esc(x['total'])} ج","callback_data":f"ao_ok:{x['oid']}"}]);kb.append([{"text":f"❌ رفض - {esc(x['oid'])}","callback_data":f"ao_no:{x['oid']}"}])
-  kb.append([{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}]);edit(cid,mid,f"⏳ <b>طلبات بانتظار تأكيد الدفع: {len(lst)}</b>",kb)
-  for x in lst: send(ADMIN_ID,f"📦 <b>اوردر {esc(x['oid'])}</b>\n\n🚀 {esc(x['service_name'])}\n📂 {esc(x['cat'])}\n📁 {esc(x.get('subcat') or 'عام')}\n🔗 {esc(x['link'])}\n📦 {esc(x['qty'])}\n💰 {esc(x['total'])} ج\n💳 {esc(x['pay_method'])}\n🧾 {esc(x['proof'])}\n🆔 {esc(x['uid'])}")
- elif data=="admin_inprog":
-  orders=get_orders();lst=[x for x in orders if x["status"]=="in_progress"]
-  if not lst: edit(cid,mid,"مفيش طلبات قيد التنفيذ.");return
-  kb=[]
-  for x in lst: kb.append([{"text":f"✅ تم - {esc(x['service_name'])[:20]} - {esc(x['oid'])}","callback_data":f"ao_done:{x['oid']}"}])
-  kb.append([{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}]);edit(cid,mid,f"🔄 <b>قيد التنفيذ: {len(lst)}</b>",kb)
-  for x in lst: send(ADMIN_ID,f"🔄 <b>اوردر قيد التنفيذ {esc(x['oid'])}</b>\n\n🚀 {esc(x['service_name'])}\n🔗 {esc(x['link'])}\n📦 {esc(x['qty'])}\n🆔 {esc(x['uid'])}")
- elif data.startswith("ao_ok:"):
-  oid=data.split(":",1)[1];orders=get_orders();x=next((o for o in orders if o["oid"]==oid),None)
-  if not x: edit(cid,mid,"الاوردر مش موجود.");return
-  x["status"]="in_progress";save_orders(orders);send(str(x["uid"]),f"✅ <b>تم تأكيد دفعك!</b>\n\n🚀 {esc(x['service_name'])}\n📦 الكمية: {esc(x['qty'])}\n🔗 {esc(x['link'])}\n\nالاوردر دلوقتي قيد التنفيذ، وهبعتلك لما يخلص.");edit(cid,mid,f"✅ تم تأكيد اوردر {esc(oid)}\n\nروح اطلب دلوقتي من المنصة:\n🔗 {esc(x['link'])}\n📦 {esc(x['qty'])}")
- elif data.startswith("ao_no:"):
-  oid=data.split(":",1)[1];orders=get_orders();x=next((o for o in orders if o["oid"]==oid),None)
-  if not x: edit(cid,mid,"الاوردر مش موجود.");return
-  x["status"]="rejected";save_orders(orders);send(str(x["uid"]),f"❌ <b>تم رفض اوردرك {esc(oid)}</b>\n\nتواصل مع الدعم: {SUPPORT}");edit(cid,mid,f"❌ تم رفض اوردر {esc(oid)}")
- elif data.startswith("ao_done:"):
-  oid=data.split(":",1)[1];orders=get_orders();x=next((o for o in orders if o["oid"]==oid),None)
-  if not x: edit(cid,mid,"الاوردر مش موجود.");return
-  x["status"]="done";save_orders(orders);send(str(x["uid"]),f"🎉 <b>تم تنفيذ اوردرك!</b>\n\n🚀 {esc(x['service_name'])}\n📦 {esc(x['qty'])}\n🔗 {esc(x['link'])}\n\nشكراً لاستخدامك TopReach ❤");edit(cid,mid,f"✅ تم انهاء اوردر {esc(oid)}")
- elif data=="admin_back": admin_panel(cid)
- elif data=="admin_cats":
-  cats=get_all_cats();hid=get_hidden();kb=[]
-  for c in cats: kb.append([{"text":f"{cat_emoji(c)} {c} {'🙈 مخفي' if c in hid else '👁 ظاهر'}","callback_data":f"cat_view:{c}"}])
-  kb.append([{"text":"➕ إضافة منصة جديدة","callback_data":"cat_add_new"}]);kb.append([{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}]);edit(cid,mid,"📂 <b>إدارة المنصات</b>\n\nدوس على أي منصة عشان تعدلها وتدير اقسامها الفرعية:",kb)
- elif data.startswith("cat_view:"):
-  cn=clean_cat(data.split(":",1)[1]);hid=get_hidden();ish=cn in hid;subs=get_subs(cn)
-  edit(cid,mid,f"📂 <b>{cat_emoji(cn)} {esc(cn)}</b>\n\nالحالة: {'مخفي 🙈' if ish else 'ظاهر 👁'}\n📁 الاقسام الفرعية: {len(subs)}",[[{"text":"📁 إدارة الاقسام الفرعية","callback_data":f"subcats_manage:{cn}"}],[{"text":"➕ إضافة قسم فرعي","callback_data":f"subcat_add:{cn}"}],[{"text":"✏ تعديل الاسم","callback_data":f"cat_rename:{cn}"}],[{"text":"🎨 تعديل الايموجي","callback_data":f"cat_emoji:{cn}"}],[{"text":"🙈 إخفاء" if not ish else "👁 إظهار","callback_data":f"cat_toggle:{cn}"}],[{"text":"🗑 حذف المنصة","callback_data":f"cat_del:{cn}"}],[{"text":"⬅ المنصات","callback_data":"admin_cats"}]])
- elif data.startswith("cat_toggle:"):
-  cn=clean_cat(data.split(":",1)[1]);hid=get_hidden()
-  if cn in hid: hid.remove(cn)
-  else: hid.append(cn)
-  save_hidden(hid);edit(cid,mid,f"✅ تم {'إخفاء' if cn in hid else 'إظهار'} المنصة {esc(cn)}",[[{"text":"⬅ المنصات","callback_data":"admin_cats"}]])
- elif data.startswith("cat_del:"):
-  cn=clean_cat(data.split(":",1)[1]);prods=[x for x in get_services() if clean_cat(x["cat"])!=cn];save_services(prods);cc=get_custom()
-  if cn in cc: del cc[cn];save_custom(cc)
-  hid=get_hidden()
-  if cn in hid: hid.remove(cn);save_hidden(hid)
-  dele=get_deleted()
-  if cn not in dele: dele.append(cn);save_deleted(dele)
-  sd=get_subs_data()
-  if cn in sd: del sd[cn];save_subs_data(sd)
-  edit(cid,mid,f"✅ اتحذفت المنصة {esc(cn)} والاقسام الفرعية والخدمات اللي فيها.",[[{"text":"⬅ المنصات","callback_data":"admin_cats"}]])
- elif data.startswith("cat_rename:"): cn=clean_cat(data.split(":",1)[1]);save_state(uid,{"step":"cat_rename","old_cat":cn});edit(cid,mid,"✏ ابعت الاسم الجديد للمنصة:")
- elif data.startswith("cat_emoji:"): cn=clean_cat(data.split(":",1)[1]);save_state(uid,{"step":"cat_emoji_edit","cat":cn});edit(cid,mid,f"🎨 ابعت الايموجي الجديد لمنصة {esc(cn)}:")
- elif data=="cat_add_new": save_state(uid,{"step":"cat_add_name"});edit(cid,mid,"➕ ابعت اسم المنصة الجديدة بالانجليزي؟")
- elif data.startswith("subcats_manage:"):
-  cn=clean_cat(data.split(":",1)[1]);subs=get_subs(cn);kb=[]
-  for s in subs: kb.append([{"text":f"{s.get('emoji') or '📌'} {s['name']} {'🙈 مخفي' if s.get('hidden') else '👁 ظاهر'}","callback_data":f"subcat_view:{cn}|{s['name']}"}])
-  kb.append([{"text":"➕ إضافة قسم فرعي","callback_data":f"subcat_add:{cn}"}]);kb.append([{"text":"⬅ المنصة","callback_data":f"cat_view:{cn}"}]);edit(cid,mid,f"📁 <b>الاقسام الفرعية - {esc(cn)}</b>\n\nدوس على أي قسم فرعي عشان تعدله:",kb)
- elif data.startswith("subcat_view:"):
-  rest=data.split(":",1)[1];parts=rest.split("|",1)
-  if len(parts)<2: return
-  cn,subn=clean_cat(parts[0]),clean_sub(parts[1]);subs=get_subs(cn);s=next((x for x in subs if x["name"]==subn),None)
-  if not s: edit(cid,mid,"القسم الفرعي مش موجود.");return
-  cnt=len([x for x in get_services() if clean_cat(x["cat"])==cn and (x.get("subcat") or "عام")==subn])
-  edit(cid,mid,f"📁 <b>{s.get('emoji') or '📌'} {esc(subn)}</b>\n\nالمنصة: {esc(cn)}\nالحالة: {'مخفي 🙈' if s.get('hidden') else 'ظاهر 👁'}\n📦 الخدمات فيه: {cnt}",[[{"text":"✏ تعديل الاسم","callback_data":f"subcat_rename:{cn}|{subn}"}],[{"text":"🎨 تعديل الايموجي","callback_data":f"subcat_emoji:{cn}|{subn}"}],[{"text":"🙈 إخفاء" if not s.get('hidden') else "👁 إظهار","callback_data":f"subcat_toggle:{cn}|{subn}"}],[{"text":"🗑 حذف القسم الفرعي","callback_data":f"subcat_del:{cn}|{subn}"}],[{"text":"⬅ الاقسام الفرعية","callback_data":f"subcats_manage:{cn}"}]])
- elif data.startswith("subcat_add:"): cn=clean_cat(data.split(":",1)[1]);save_state(uid,{"step":"subcat_add_name","cat":cn});edit(cid,mid,f"➕ ابعت اسم القسم الفرعي الجديد لمنصة {esc(cn)}:\nمثال: زيادة متابعين")
- elif data.startswith("subcat_rename:"):
-  rest=data.split(":",1)[1];parts=rest.split("|",1)
-  if len(parts)<2: return
-  save_state(uid,{"step":"subcat_rename","cat":clean_cat(parts[0]),"old_sub":clean_sub(parts[1])});edit(cid,mid,"✏ ابعت الاسم الجديد للقسم الفرعي:")
- elif data.startswith("subcat_emoji:"):
-  rest=data.split(":",1)[1];parts=rest.split("|",1)
-  if len(parts)<2: return
-  save_state(uid,{"step":"subcat_emoji_edit","cat":clean_cat(parts[0]),"sub":clean_sub(parts[1])});edit(cid,mid,f"🎨 ابعت الايموجي الجديد لقسم {esc(parts[1])}:")
- elif data.startswith("subcat_toggle:"):
-  rest=data.split(":",1)[1];parts=rest.split("|",1)
-  if len(parts)<2: return
-  cn,subn=clean_cat(parts[0]),clean_sub(parts[1]);sd=get_subs_data();lst=get_subs(cn)
-  for s in lst:
-   if s["name"]==subn: s["hidden"]=not s.get("hidden",False)
-  sd[cn]=lst;save_subs_data(sd);edit(cid,mid,f"✅ اتعدلت حالة القسم الفرعي {esc(subn)}",[[{"text":"⬅ الاقسام الفرعية","callback_data":f"subcats_manage:{cn}"}]])
- elif data.startswith("subcat_del:"):
-  rest=data.split(":",1)[1];parts=rest.split("|",1)
-  if len(parts)<2: return
-  cn,subn=clean_cat(parts[0]),clean_sub(parts[1]);prods=[x for x in get_services() if not (clean_cat(x["cat"])==cn and (x.get("subcat") or "عام")==subn)];save_services(prods);sd=get_subs_data();lst=[s for s in get_subs(cn) if s["name"]!=subn];sd[cn]=lst;save_subs_data(sd);edit(cid,mid,f"✅ اتحذف القسم الفرعي {esc(subn)} والخدمات اللي فيه.",[[{"text":"⬅ الاقسام الفرعية","callback_data":f"subcats_manage:{cn}"}]])
- elif data=="admin_manage":
-  prods=get_services();cats=[]
-  for p in prods:
-   cc=clean_cat(p["cat"])
-   if cc not in cats: cats.append(cc)
-  if not cats: cats=get_all_cats()
-  kb=[];row=[]
-  for c in cats:
-   cnt=len([x for x in prods if clean_cat(x["cat"])==c]);row.append({"text":f"{cat_emoji(c)} {c} ({cnt})","callback_data":f"mcat:{c}"})
-   if len(row)==2: kb.append(row);row=[]
-  if row: kb.append(row)
-  kb.append([{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}]);edit(cid,mid,"🛠 <b>إدارة الخدمات - اختر المنصة:</b>",kb)
- elif data.startswith("mcat:"):
-  cat=clean_cat(data.split(":",1)[1]);subs=get_subs(cat);kb=[]
-  for s in subs:
-   cnt=len([x for x in get_services() if clean_cat(x["cat"])==cat and (x.get("subcat") or "عام")==s["name"]]);kb.append([{"text":f"{s.get('emoji') or '📌'} {s['name']} ({cnt})","callback_data":f"msub:{cat}|{s['name']}"}])
-  kb.append([{"text":"⬅ المنصات","callback_data":"admin_manage"}]);edit(cid,mid,f"📁 <b>{esc(cat)} - اختر القسم الفرعي:</b>",kb)
- elif data.startswith("msub:"):
-  rest=data.split(":",1)[1];parts=rest.split("|",1)
-  if len(parts)<2: return
-  cat,sub=clean_cat(parts[0]),clean_sub(parts[1]);prods=[x for x in get_services() if clean_cat(x["cat"])==cat and (x.get("subcat") or "عام")==sub];kb=[]
-  for p in prods:
-   st="🟢" if p.get("active",True) else "🔴";kb.append([{"text":f"{st} {esc(p['name'])} - {esc(p['price'])} ج / 1000","callback_data":f"mprod:{p['id']}"}])
-  kb.append([{"text":"⬅ الاقسام الفرعية","callback_data":f"mcat:{cat}"}])
-  if not prods: edit(cid,mid,f"📁 <b>{esc(cat)} / {esc(sub)}</b>\n\nمفيش خدمات هنا لسه.",kb);return
-  edit(cid,mid,f"📁 <b>{esc(cat)} / {esc(sub)}</b> - {len(prods)} خدمة",kb)
- elif data.startswith("mprod:"):
-  pid=data.split(":",1)[1];p=next((x for x in get_services() if x["id"]==pid),None)
-  if not p: edit(cid,mid,"الخدمة مش موجودة.");return
-  edit(cid,mid,card(p,True),[[{"text":"🗑 حذف","callback_data":f"mdel:{pid}"},{"text":"⏸ تشغيل / ايقاف","callback_data":f"mtoggle:{pid}"}],[{"text":"💰 تعديل السعر / 1000","callback_data":f"medit_price:{pid}"}],[{"text":"📦 تعديل اقل كمية","callback_data":f"medit_min:{pid}"},{"text":"📦 تعديل اكبر كمية","callback_data":f"medit_max:{pid}"}],[{"text":"✏ تعديل الاسم","callback_data":f"medit_name:{pid}"},{"text":"📝 تعديل الوصف","callback_data":f"medit_desc:{pid}"}],[{"text":"📁 تعديل القسم الفرعي","callback_data":f"medit_sub:{pid}"}],[{"text":"⬅ رجوع","callback_data":f"msub:{p['cat']}|{p.get('subcat') or 'عام'}"}]])
- elif data.startswith("mdel:"): pid=data.split(":",1)[1];prods=[x for x in get_services() if x["id"]!=pid];save_services(prods);edit(cid,mid,"✅ اتحذفت.")
- elif data.startswith("mtoggle:"): pid=data.split(":",1)[1];prods=get_services()
-  for p in prods:
-   if p["id"]==pid: p["active"]=not p.get("active",True)
-  save_services(prods);edit(cid,mid,"✅ اتعدلت الحالة.")
- elif data.startswith("medit_price:"): pid=data.split(":",1)[1];save_state(uid,{"step":"edit_price","pid":pid});edit(cid,mid,"ابعت السعر الجديد لكل 1000:")
- elif data.startswith("medit_min:"): pid=data.split(":",1)[1];save_state(uid,{"step":"edit_min","pid":pid});edit(cid,mid,"ابعت اقل كمية جديدة:")
- elif data.startswith("medit_max:"): pid=data.split(":",1)[1];save_state(uid,{"step":"edit_max","pid":pid});edit(cid,mid,"ابعت اكبر كمية جديدة:")
- elif data.startswith("medit_name:"): pid=data.split(":",1)[1];save_state(uid,{"step":"edit_name","pid":pid});edit(cid,mid,"ابعت الاسم الجديد:")
- elif data.startswith("medit_desc:"): pid=data.split(":",1)[1];save_state(uid,{"step":"edit_desc","pid":pid});edit(cid,mid,"ابعت الوصف الجديد:")
- elif data.startswith("medit_sub:"):
-  pid=data.split(":",1)[1];p=next((x for x in get_services() if x["id"]==pid),None)
-  if not p: return
-  subs=get_subs(p["cat"]);kb=[]
-  for s in subs: kb.append([{"text":f"{s.get('emoji') or '📌'} {s['name']}","callback_data":f"medit_sub_set:{pid}|{s['name']}"}])
-  kb.append([{"text":"⬅ رجوع","callback_data":f"mprod:{pid}"}]);edit(cid,mid,f"📁 اختار القسم الفرعي الجديد لخدمة {esc(p['name'])}:",kb)
- elif data.startswith("medit_sub_set:"):
-  rest=data.split(":",1)[1];parts=rest.split("|",1)
-  if len(parts)<2: return
-  pid,new_sub=parts[0],clean_sub(parts[1]);prods=get_services()
-  for p in prods:
-   if p["id"]==pid: p["subcat"]=new_sub
-  save_services(prods);edit(cid,mid,f"✅ اتنقلت الخدمة لقسم {esc(new_sub)}",[[{"text":"⬅ الخدمة","callback_data":f"mprod:{pid}"}]])
- elif data=="admin_search": save_state(uid,{"step":"search_order"});edit(cid,mid,"🔍 ابعت ID الاوردر اللي عايز تشوفه:")
- elif data=="admin_add": save_state(uid,{"step":"add_name"});edit(cid,mid,"➕ ابعت اسم الخدمة:\nمثال: متابعين عربي")
- elif data.startswith("addcat:"):
-  cat=clean_cat(data.split(":",1)[1]);st=get_state(uid);st["cat"]=cat;st["step"]="add_sub";save_state(uid,st);subs=get_subs(cat);kb=[]
-  for s in subs: kb.append([{"text":f"{s.get('emoji') or '📌'} {s['name']}","callback_data":f"addsub:{cat}|{s['name']}"}])
-  kb.append([{"text":"➕ قسم فرعي جديد","callback_data":f"addsub_new:{cat}"}]);edit(cid,mid,f"📁 اختار القسم الفرعي لخدمة {esc(st.get('name',''))} في {esc(cat)}:",kb)
- elif data.startswith("addsub_new:"): cat=clean_cat(data.split(":",1)[1]);st=get_state(uid);st["cat"]=cat;st["step"]="add_sub_new";save_state(uid,st);edit(cid,mid,f"✏ ابعت اسم القسم الفرعي الجديد في {esc(cat)}:")
- elif data.startswith("addsub:"):
-  rest=data.split(":",1)[1];parts=rest.split("|",1)
-  if len(parts)<2: return
-  cat,sub=clean_cat(parts[0]),clean_sub(parts[1]);st=get_state(uid);st["cat"]=cat;st["subcat"]=sub;st["step"]="add_price";save_state(uid,st);edit(cid,mid,"ابعت السعر لكل 1000 بالجنيه:")
- elif data=="menu_shop":
-  kb=cats_kb()
-  if not kb: edit(cid,mid,"🛒 <b>مفيش خدمات خالص لسه</b>");return
-  edit(cid,mid,"🚀 <b>خدمات التزويد - اختر المنصة:</b>",kb)
- elif data.startswith("cat:"): cat=clean_cat(data.split(":",1)[1]);kb=subs_kb(cat);edit(cid,mid,f"📂 <b>{cat_emoji(cat)} {esc(cat)}</b>\n\nاختار القسم الفرعي:",kb)
- elif data.startswith("sub:"):
-  rest=data.split(":",1)[1];parts=rest.split("|",1)
-  if len(parts)<2: return
-  cat,sub=clean_cat(parts[0]),clean_sub(parts[1]);prods=[x for x in get_services() if clean_cat(x["cat"])==cat and (x.get("subcat") or "عام")==sub and x.get("active",True)]
-  if not prods: edit(cid,mid,f"📁 <b>{esc(cat)} / {esc(sub)}</b>\n\nمفيش خدمات هنا لسه.",[[{"text":"⬅ الاقسام الفرعية","callback_data":f"cat:{cat}"}]]);return
-  kb=serv_kb(cat,sub);edit(cid,mid,f"📁 <b>{esc(cat)} / {esc(sub)}</b>\n\nاختار الخدمة:",kb)
- elif data.startswith("prod:"):
-  pid=data.split(":",1)[1];p=next((x for x in get_services() if x["id"]==pid),None)
-  if not p: return
-  edit(cid,mid,card(p),[[{"text":"🛒 اطلب الآن","callback_data":f"order:{pid}"}],[{"text":"⬅ رجوع","callback_data":f"sub:{p['cat']}|{p.get('subcat') or 'عام'}"}]])
- elif data.startswith("order:"):
-  pid=data.split(":",1)[1];p=next((x for x in get_services() if x["id"]==pid),None)
-  if not p: return
-  save_state(uid,{"step":"order_link","service_id":pid});edit(cid,mid,f"🔗 <b>ابعت لينك الحساب او البوست</b>\n\n🚀 الخدمة: {esc(p['name'])}\n📁 القسم: {esc(p['cat'])} / {esc(p.get('subcat') or 'عام')}\n📦 اقل كمية: {esc(p['min'])} - اكبر كمية: {esc(p['max'])}\n\nتأكد ان اللينك صح وان الحساب عام مش خاص.")
- elif data.startswith("order_confirm:") or data=="order_pay_cash":
-  st=get_state(uid)
-  if not st.get("service_id"): edit(cid,mid,"الطلب اتلغى، ابدأ من الاول.");return
-  edit(cid,mid,f"💳 <b>اختر طريقة الدفع:</b>\n\nحول {esc(st.get('total'))} ج على الرقم اللي هتختاره، وبعدين ابعت اثبات التحويل.",[[{"text":"🟣 فودافون كاش","callback_data":"pay_vod"}],[{"text":"🟢 اتصالات كاش","callback_data":"pay_ets"}],[{"text":"❌ الغاء","callback_data":"order_cancel"}]])
- elif data=="order_pay_balance":
-  st=get_state(uid)
-  if not st.get("service_id"): edit(cid,mid,"الطلب اتلغى، ابدأ من الاول.");return
-  prods=get_services();p=next((x for x in prods if x["id"]==st["service_id"]),None)
-  if not p: edit(cid,mid,"الخدمة مش موجودة.");return
-  bal=get_bal(uid);total=st.get("total",0)
-  if bal<total: edit(cid,mid,f"❌ رصيدك غير كافي!\n\n💰 رصيدك: {bal} ج\n💰 المطلوب: {total} ج\n\nاشحن الاول.",[[{"text":"💰 شحن رصيد","callback_data":"topup_start"}]]);return
-  set_bal(uid,bal-total);orders=get_orders();oid="B"+str(len(orders)+1000);new_order={"oid":oid,"uid":uid,"service_id":st["service_id"],"service_name":p["name"],"cat":p["cat"],"subcat":p.get("subcat") or "عام","link":st["link"],"qty":st["qty"],"total":total,"pay_method":"الرصيد","proof":"مدفوع بالرصيد","status":"in_progress"};orders.append(new_order);save_orders(orders);clear_state(uid);edit(cid,mid,f"✅ <b>تم الطلب بالرصيد!</b>\n\n🆔 الاوردر: {esc(oid)}\n🚀 {esc(p['name'])}\n📦 {esc(st['qty'])}\n💰 اتخصم: {esc(total)} ج\n💰 رصيدك الجديد: {get_bal(uid)} ج\n\nالاوردر قيد التنفيذ.");send(ADMIN_ID,f"📦 <b>اوردر جديد بالرصيد {esc(oid)}</b>\n\n🚀 {esc(p['name'])}\n🔗 {esc(st['link'])}\n📦 {esc(st['qty'])}\n💰 {esc(total)} ج - مدفوع بالرصيد\n🆔 {esc(uid)}\n\nروح اطلب من المنصة بايدك.")
- elif data in ("pay_vod","pay_ets"):
-  st=get_state(uid);meth="فودافون كاش" if data=="pay_vod" else "اتصالات كاش";num=VOD_NUMBER if data=="pay_vod" else ETS_NUMBER;st["pay_method"]=meth;st["step"]="order_proof";save_state(uid,st);edit(cid,mid,f"حول {esc(st.get('total'))} ج على الرقم ده:\n{num}\n\nبعد ما تحول، ابعت هنا رقم العملية او صورة التحويل / رسالة التأكيد:")
- elif data=="order_cancel": clear_state(uid);edit(cid,mid,"❌ اتلغى الطلب.")
-def handle_text(uid,cid,text,has_photo=False):
- if text in ("🏠 القائمة","القائمة","🚀 خدمات التزويد","خدمات التزويد"):
-  kb=cats_kb()
-  if not kb: send(cid,"🛒 <b>مفيش خدمات خالص لسه</b>");return
-  send(cid,"🚀 <b>خدمات التزويد - اختر المنصة:</b>",kb);return
- if text in ("💰 شحن رصيد","شحن رصيد"): send(cid,f"💰 <b>شحن رصيد</b>\n\nرصيدك الحالي: {get_bal(uid)} ج\n\nاختار المبلغ:",topup_amt_kb());return
- if text in ("📋 طلباتي","طلباتي"):
-  orders=[x for x in get_orders() if str(x["uid"])==str(uid)]
-  if not orders: send(cid,"📦 مفيش طلبات لسه.");return
-  sm={"pending_admin":"⏳ بانتظار تأكيد الدفع","in_progress":"🔄 قيد التنفيذ","done":"✅ مكتمل","rejected":"❌ مرفوض"};txt="📋 <b>طلباتك:</b>\n\n"
-  for o in orders[-10:]: txt+=f"━━━━━━━━━━━━━━\n🚀 {esc(o['service_name'])}\n📁 {esc(o.get('cat',''))} / {esc(o.get('subcat') or 'عام')}\n📦 {esc(o['qty'])} - 💰 {esc(o['total'])} ج\n🔗 {esc(o['link'])}\n📌 {sm.get(o['status'],o['status'])}\n🆔 {esc(o['oid'])}\n"
-  send(cid,txt);return
- if text in ("👤 حسابي","حسابي"):
-  orders=[x for x in get_orders() if str(x["uid"])==str(uid)];tops=[x for x in get_tops() if str(x["uid"])==str(uid) and x["status"]=="approved"];spent=sum([float(o.get("total",0)) for o in orders if o["status"]!="rejected"]);tt=sum([float(t.get("amount",0)) for t in tops])
-  send(cid,f"👤 <b>حسابك</b>\n🆔 {esc(uid)}\n💰 رصيدك: {get_bal(uid)} ج\n📦 عدد طلباتك: {len(orders)}\n💸 اجمالي صرفك: {spent} ج\n💰 اجمالي شحنك: {tt} ج",[[{"text":"💰 شحن رصيد","callback_data":"topup_start"},{"text":"📋 سجل الشحن","callback_data":"my_topups"}]]);return
- if text in ("🆘 الدعم","الدعم"): send(cid,f"🆘 الدعم: {SUPPORT}");return
- st=get_state(uid);step=st.get("step")
- if not step:
-  if has_photo: return
-  send(cid,"استخدم القائمة بالأسفل.");return
- if step=="topup_custom_amount":
-  v=v_amt(text)
-  if v is None: send(cid,"اكتب رقم أكبر من صفر");return
-  st["topup_amount"]=v;st["step"]="topup_choose_pay";save_state(uid,st);send(cid,f"💰 هتشحن <b>{v} ج</b>\n\nاختار طريقة الدفع:",topup_pay_kb(v));return
- if step=="topup_proof":
-  proof=text.strip() if text.strip() else "صورة اثبات"
-  if has_photo and not text.strip(): proof="صورة اثبات التحويل"
-  if len(proof)<2: send(cid,"ابعت اثبات صح - رقم العملية او صورة التحويل.");return
-  tops=get_tops();tid="T"+str(len(tops)+1000);new_top={"tid":tid,"uid":uid,"amount":st.get("topup_amount"),"pay_method":st.get("pay_method",""),"proof":proof[:300],"status":"pending"};tops.append(new_top);save_tops(tops);clear_state(uid);send(cid,f"⏳ <b>تم استلام طلب الشحن!</b>\n\n🆔 {esc(tid)}\n💰 {esc(new_top['amount'])} ج\n\nفي انتظار تأكيد الادمن، وهبعتلك لما يضاف الرصيد.");send(ADMIN_ID,f"💰 <b>طلب شحن جديد {esc(tid)}</b>\n\n💰 {esc(new_top['amount'])} ج\n💳 {esc(new_top['pay_method'])}\n🧾 {esc(proof)}\n🆔 {esc(uid)}");return
- if step in ("admin_add_bal","admin_deduct_bal"):
-  if not is_admin(uid): clear_state(uid);return
-  v=v_amt(text)
-  if v is None: send(cid,"اكتب رقم أكبر من صفر");return
-  tg=st.get("target")
-  if step=="admin_add_bal": nb=add_bal(tg,v);send(cid,f"✅ اتضاف {v} ج لرصيد {tg}\nرصيده الجديد: {nb} ج");send(str(tg),f"✅ تم اضافة {v} ج لرصيدك\n💰 رصيدك الجديد: {nb} ج")
-  else:
-   nb=get_bal(tg)-v
-   if nb<0: nb=0
-   set_bal(tg,nb);send(cid,f"✅ اتخصم {v} ج من رصيد {tg}\nرصيده الجديد: {nb} ج");send(str(tg),f"➖ تم خصم {v} ج من رصيدك\n💰 رصيدك الجديد: {nb} ج")
-  clear_state(uid);return
- if step=="cat_add_name":
-  nn=clean_cat(text.strip())
-  if find_cat(nn,True): send(cid,"❌ المنصة دي موجودة اصلا. اكتب اسم تاني:");return
-  dele=get_deleted()
-  if nn in dele: dele.remove(nn);save_deleted(dele)
-  st["cat_name"]=nn;st["step"]="cat_add_emoji";save_state(uid,st);send(cid,"ابعت ايموجي المنصة:");return
- if step=="cat_add_emoji": cc=get_custom();cc[st.get("cat_name","منصة")]=text.strip();save_custom(cc);clear_state(uid);send(cid,f"✅ اتضافت منصة: {esc(text.strip())} {esc(st.get('cat_name'))}");return
- if step=="cat_rename":
-  old=clean_cat(st.get("old_cat"));new=clean_cat(text.strip())
-  if new.lower()!=old.lower() and find_cat(new,True): send(cid,"❌ المنصة دي موجودة اصلا. اكتب اسم تاني:");return
-  prods=get_services()
-  for p in prods:
-   if clean_cat(p["cat"])==old: p["cat"]=new
-  save_services(prods);cc=get_custom()
-  if old in cc: cc[new]=cc.pop(old);save_custom(cc)
-  hid=get_hidden()
-  if old in hid: hid.remove(old);hid.append(new);save_hidden(hid)
-  dele=get_deleted()
-  if old not in dele: dele.append(old);save_deleted(dele)
-  if new in dele: dele.remove(new);save_deleted(dele)
-  sd=get_subs_data()
-  if old in sd: sd[new]=sd.pop(old);save_subs_data(sd)
-  clear_state(uid);send(cid,f"✅ اتعدلت المنصة من {esc(old)} لـ {esc(new)}");return
- if step=="cat_emoji_edit": cn=clean_cat(st.get("cat"));cc=get_custom();cc[cn]=text.strip();save_custom(cc);clear_state(uid);send(cid,f"✅ اتعدل الايموجي بتاع منصة {esc(cn)} لـ {esc(text.strip())}");return
- if step=="subcat_add_name":
-  cn=clean_cat(st.get("cat"));nn=clean_sub(text.strip())
-  if find_sub(cn,nn): send(cid,"❌ القسم الفرعي ده موجود اصلا. اكتب اسم تاني:");return
-  sd=get_subs_data();lst=get_subs(cn);lst.append({"name":nn,"emoji":"","hidden":False});sd[cn]=lst;save_subs_data(sd);clear_state(uid);send(cid,f"✅ اتضاف قسم فرعي: {esc(nn)} في {esc(cn)}");return
- if step=="subcat_rename":
-  cn=clean_cat(st.get("cat"));old_sub=clean_sub(st.get("old_sub"));nn=clean_sub(text.strip())
-  if nn.lower()!=old_sub.lower() and find_sub(cn,nn): send(cid,"❌ القسم الفرعي ده موجود اصلا. اكتب اسم تاني:");return
-  sd=get_subs_data();lst=get_subs(cn)
-  for s in lst:
-   if s["name"]==old_sub: s["name"]=nn
-  sd[cn]=lst;save_subs_data(sd);prods=get_services()
-  for p in prods:
-   if clean_cat(p["cat"])==cn and (p.get("subcat") or "عام")==old_sub: p["subcat"]=nn
-  save_services(prods);clear_state(uid);send(cid,f"✅ اتعدل القسم الفرعي من {esc(old_sub)} لـ {esc(nn)}");return
- if step=="subcat_emoji_edit":
-  cn=clean_cat(st.get("cat"));subn=clean_sub(st.get("sub"));sd=get_subs_data();lst=get_subs(cn)
-  for s in lst:
-   if s["name"]==subn: s["emoji"]=text.strip()
-  sd[cn]=lst;save_subs_data(sd);clear_state(uid);send(cid,f"✅ اتعدل الايموجي بتاع قسم {esc(subn)} لـ {esc(text.strip())}");return
- if step in ("edit_price","edit_min","edit_max","edit_name","edit_desc"):
-  pid=st.get("pid");prods=get_services();p=next((x for x in prods if x["id"]==pid),None)
-  if not p: send(cid,"الخدمة مش موجودة.");clear_state(uid);return
-  if step=="edit_price":
-   v=v_amt(text)
-   if v is None: send(cid,"اكتب رقم أكبر من صفر");return
-   p["price"]=v
-  elif step=="edit_min":
-   v=v_int(text)
-   if v is None: send(cid,"اكتب رقم أكبر من صفر");return
-   p["min"]=v
-  elif step=="edit_max":
-   v=v_int(text)
-   if v is None: send(cid,"اكتب رقم أكبر من صفر");return
-   p["max"]=v
-  elif step=="edit_name": p["name"]=text.strip()[:80]
-  elif step=="edit_desc": p["desc"]=text.strip()[:500]
-  save_services(prods);clear_state(uid);send(cid,f"✅ اتعدل واتحفظ: {esc(p['name'])}");return
- if step=="search_order":
-  oid=text.strip();orders=get_orders();x=next((o for o in orders if o["oid"]==oid),None);clear_state(uid)
-  if not x: send(cid,f"مفيش اوردر بالـ ID ده: {esc(oid)}");return
-  send(cid,f"📦 <b>اوردر {esc(x['oid'])}</b>\n\n🚀 {esc(x['service_name'])}\n📂 {esc(x.get('cat',''))} / {esc(x.get('subcat') or 'عام')}\n🔗 {esc(x['link'])}\n📦 {esc(x['qty'])}\n💰 {esc(x['total'])} ج\n📌 {esc(x['status'])}\n💳 {esc(x['pay_method'])}\n🧾 {esc(x['proof'])}\n🆔 {esc(x['uid'])}");return
- if step=="add_name": st["name"]=text.strip()[:80];st["step"]="add_cat";save_state(uid,st);cats=get_all_cats();kb=[];row=[]
-  for c in cats:
-   row.append({"text":f"{cat_emoji(c)} {c}","callback_data":f"addcat:{c}"})
-   if len(row)==2: kb.append(row);row=[]
-  if row: kb.append(row)
-  send(cid,"📂 اختار المنصة للخدمة:",kb);return
- if step=="add_cat":
-  f=find_cat(text,True)
-  if not f: send(cid,"❌ مفيش منصة اسمها كدا. اختار من الزرار اللي فوق.");return
-  st["cat"]=f;st["step"]="add_sub";save_state(uid,st);subs=get_subs(f);kb=[]
-  for s in subs: kb.append([{"text":f"{s.get('emoji') or '📌'} {s['name']}","callback_data":f"addsub:{f}|{s['name']}"}])
-  kb.append([{"text":"➕ قسم فرعي جديد","callback_data":f"addsub_new:{f}"}]);send(cid,"📁 اختار القسم الفرعي:",kb);return
- if step=="add_sub":
-  cat=clean_cat(st.get("cat"));f=find_sub(cat,text)
-  if not f: send(cid,"❌ مفيش قسم فرعي اسمه كدا. اختار من الزرار.");return
-  st["subcat"]=f;st["step"]="add_price";save_state(uid,st);send(cid,"ابعت السعر لكل 1000 بالجنيه:");return
- if step=="add_sub_new":
-  cat=clean_cat(st.get("cat"));nn=clean_sub(text.strip());sd=get_subs_data();lst=get_subs(cat)
-  if not find_sub(cat,nn): lst.append({"name":nn,"emoji":"","hidden":False});sd[cat]=lst;save_subs_data(sd)
-  st["subcat"]=nn;st["step"]="add_price";save_state(uid,st);send(cid,"ابعت السعر لكل 1000 بالجنيه:");return
- if step=="add_price":
-  v=v_amt(text)
-  if v is None: send(cid,"اكتب رقم أكبر من صفر");return
-  st["price"]=v;st["step"]="add_min";save_state(uid,st);send(cid,"ابعت اقل كمية:");return
- if step=="add_min":
-  v=v_int(text)
-  if v is None: send(cid,"اكتب رقم أكبر من صفر");return
-  st["min"]=v;st["step"]="add_max";save_state(uid,st);send(cid,"ابعت اكبر كمية:");return
- if step=="add_max":
-  v=v_int(text)
-  if v is None: send(cid,"اكتب رقم أكبر من صفر");return
-  st["max"]=v;st["step"]="add_desc";save_state(uid,st);send(cid,"ابعت الوصف:");return
- if step=="add_desc":
-  prods=get_services();nid=str(len(prods)+1000);cat=find_cat(st.get("cat",""),True) or clean_cat(st.get("cat","Tik"+"Tok"));sub=clean_sub(st.get("subcat") or "عام");prods.append({"id":nid,"name":st["name"],"cat":cat,"subcat":sub,"price":st["price"],"min":st["min"],"max":st["max"],"desc":text.strip()[:500],"active":True});save_services(prods);clear_state(uid);send(cid,f"✅ اتحفظت: {esc(st['name'])} - {esc(st['price'])} ج / 1000 في {esc(cat)} / {esc(sub)}");return
- if step=="order_link":
-  link=text.strip()
-  if len(link)<5: send(cid,"ابعت لينك صح.");return
-  st["link"]=link;st["step"]="order_qty";save_state(uid,st);prods=get_services();p=next((x for x in prods if x["id"]==st["service_id"]),None);send(cid,f"📦 <b>اكتب الكمية</b>\n\nاقل كمية: {esc(p['min'])} - اكبر كمية: {esc(p['max'])}\nالسعر لكل 1000: {esc(p['price'])} ج");return
- if step=="order_qty":
-  qty=v_int(text);prods=get_services();p=next
+ if "message" in upd:
+  m=upd["message"];uid=str(m["from"]["id"]);cid=m["chat"]["id"];text=(m.get("text") or "").strip()
+  photo=m.get("photo")
+  reg(uid,m["from"].get("username",""),m["from"].get("first_name",""))
+  if not check_rate(uid) and False: pass
+  if text=="/start" or text.startswith("/start"):
+   bal=get_bal(uid)
+   txt=f"👋 أهلاً بيك في TopReach\n\n🚀 خدمات تزويد لكل المنصات\n💰 رصيدك: {bal} ج\n💳 الدفع فودافون كاش و اتصالات كاش\n⚡ التنفيذ يدوي بعد تأكيد الدفع"
+   send(cid,txt,[[{"text":"🚀 خدمات التزويد","callback_data":"menu_shop"}],[{"text":"💰 شحن رصيد","callback_data":"topup_start"}],[{"text":"📋 طلباتي","callback_data":"my_orders"}],[{"text":"👤 حسابي","callback_data":"my_account"}]],bottom=True);clear_state(uid);return
+  if text=="/admin" or text=="/clean":
+   if text=="/clean": fix_corrupted();send(cid,"✅ اتنضف.",bottom=True);return
+   if not is_admin(uid): send(cid,"مش مسموح.",bottom=True);return
+   admin_panel(cid);return
+  if text=="🏠 القائمة":
+   bal=get_bal(uid)
+   txt=f"👋 أهلاً بيك في TopReach\n\n🚀 خدمات تزويد لكل المنصات\n💰 رصيدك: {bal} ج\n💳 الدفع فودافون كاش و اتصالات كاش\n⚡ التنفيذ يدوي بعد تأكيد الدفع"
+   send(cid,txt,[[{"text":"🚀 خدمات التزويد","callback_data":"menu_shop"}],[{"text":"💰 شحن رصيد","callback_data":"topup_start"}],[{"text":"📋 طلباتي","callback_data":"my_orders"}],[{"text":"👤 حسابي","callback_data":"my_account"}]],bottom=True);return
+  if text=="🚀 خدمات التزويد":
+   kb=cats_kb()
+   if not kb: send(cid,"لسه مفيش خدمات.",bottom=True);return
+   kb.append([{"text":"⬅ القائمة","callback_data":"menu_home"}]);send(cid,"📂 <b>اختر المنصة:</b>",kb,bottom=True);return
+  if text=="💰 شحن رصيد": send(cid,"💰 <b>شحن رصيد</b>\n\nاختر المبلغ:",topup_amt_kb(),bottom=True);return
+  if text=="📋 طلباتي":
+   orders=[x for x in get_orders() if str(x.get("user"))==uid]
+   if not orders: send(cid,"لسه معملتش طلبات.",bottom=True);return
+   txt="📋 <b>طلباتك:</b>\n\n"
+   for o in orders[-10:]: txt+=f"#{o.get('id')} - {esc(o.get('prod'))} - {o.get('qty')} - {o.get('status')} - {o.get('total')} ج\n"
+   send(cid,txt,bottom=True);return
+  if text=="👤 حسابي":
+   bal=get_bal(uid);send(cid,f"👤 <b>حسابي</b>\n\n💰 رصيدك: {bal} ج",[[{"text":"💰 شحن رصيد","callback_data":"topup_start"}]],bottom=True);return
+  if text=="🆘 الدعم": send(cid,f"🆘 <b>الدعم</b>\n\nكلم الادمن: {SUPPORT}",bottom=True);return
+  st=get_state(uid);step=st.get("step","")
+  if photo:
+   if step=="topup_proof":
+    tops=get_tops();tid=len(tops)+1;tops.append({"id":tid,"user":uid,"amount":st.get("amount"),"method":st.get("method"),"proof":"صورة ايصال","status":"pending","time":time.strftime("%Y-%m-%d %H:%M")});save_tops(tops);clear_state(uid);send(cid,f"✅ طلب الشحن اتسجل! رقم {tid}\n\nبانتظار تأكيد الادمن.",bottom=True)
+    if ADMIN_ID: send(ADMIN_ID,f"🔔 طلب شحن جديد #{tid}\n👤 {uid}\n💰 {st.get('amount')} ج - {st.get('method')}",[[{"text":"📋 الشحن","callback_data":"admin_topups"}]])
+    return
+   if step=="order_proof":
+    orders=get_orders();oid=len(orders)+1;prods=get_services();prod=next((x for x in prods if str(x["id"])==str(st.get("prod"))),None)
+    if prod:
+     orders.append({"id":oid,"user":uid,"prod":prod["name"],"cat":prod["cat"],"subcat":prod.get("subcat"),"qty":st.get("qty"),"link":st.get("link"),"total":st.get("total"),"pay":st.get("method"),"status":"pending_admin","time":time.strftime("%Y-%m-%d %H:%M")});save_orders(orders)
+     send(cid,f"✅ طلبك اتسجل! رقم {oid}\n\nبانتظار تأكيد الادمن بعد مراجعة الايصال.",bottom=True)
+     if ADMIN_ID: send(ADMIN_ID,f"🔔 طلب جديد #{oid}\n👤 {uid}\n📦 {prod['name']}\n🔢 {st.get('qty')}\n🔗 {st.get('link')}\n💰 {st.get('total')} ج - {st.get('method')}",[[{"text":"📋 الطلبات","callback_data":"admin_orders"}]])
+    clear_state(uid);return
+   send(cid,"ابعت الصورة وانت في خطوة شحن او طلب.",bottom=True);return
+  if not text: return
+  if step=="topup_custom_amount":
+   a=v_amt(text)
+   if not a: send(cid,"ابعت رقم صحيح.",bottom=True);return
+   save_state(uid,{"step":"topup_choose_pay","amount":a});send(cid,f"💰 هتشحن <b>{a} ج</b>\n\nاختر طريقة الدفع:",topup_pay_kb(),bottom=True);return
+  if step=="topup_proof":
+   tops=get_tops();tid=len(tops)+1;tops.append({"id":tid,"user":uid,"amount":st.get("amount"),"method":st.get("method"),"proof":text,"status":"pending","time":time.strftime("%Y-%m-%d %H:%M")});save_tops(tops);clear_state(uid);send(cid,f"✅ طلب الشحن اتسجل! رقم {tid}\n\nبانتظار تأكيد الادمن.",bottom=True)
+   if ADMIN_ID: send(ADMIN_ID,f"🔔 طلب شحن جديد #{tid}\n👤 {uid}\n💰 {st.get('amount')} ج - {st.get('method')}\n📝 {esc(text)}",[[{"text":"📋 الشحن","callback_data":"admin_topups"}]])
+   return
+  if step=="order_qty":
+   q=v_int(text)
+   if not q: send(cid,"ابعت كمية صحيحة (رقم).",bottom=True);return
+   prod=next((x for x in get_services() if str(x["id"])==str(st.get("prod"))),None)
+   if not prod: clear_state(uid);return
+   if q<prod.get("min",100) or q>prod.get("max",10000): send(cid,f"الكمية لازم تكون بين {prod.get('min')} و {prod.get('max')}.",bottom=True);return
+   save_state(uid,{"step":"order_link","prod":st.get("prod"),"qty":q});send(cid,"🔗 ابعت لينك البوست / الحساب:",bottom=True);return
+  if step=="order_link":
+   if "http" not in text and "." not in text: send(cid,"ابعت لينك صحيح.",bottom=True);return
+   prod=next((x for x in get_services() if str(x["id"])==str(st.get("prod"))),None)
+   if not prod: clear_state(uid);return
+   qty=st.get("qty",0);total=round(float(prod["price"])*qty/1000,2)
+   save_state(uid,{"step":"order_choose_pay","prod":st.get("prod"),"qty":qty,"link":text,"total":total})
+   send(cid,f"📦 <b>{esc(prod['name'])}</b>\n🔢 الكمية: {qty}\n🔗 {esc(text)}\n💰 الاجمالي: {total} ج\n\n💰 رصيدك: {get_bal(uid)} ج\n\nاختر طريقة الدفع:",[[{"text":"💰 الدفع من الرصيد","callback_data":"order_pay_balance"}],[{"text":"💳 الدفع كاش","callback_data":"order_pay_cash"}],[{"text":"❌ الغاء","callback_data":"order_cancel"}]],bottom=True);return
+  if step=="order_proof":
+   orders=get_orders();oid=len(orders)+1;prod=next((x for x in get_services() if str(x["id"])==str(st.get("prod"))),None)
+   if prod:
+    orders.append({"id":oid,"user":uid,"prod":prod["name"],"cat":prod["cat"],"subcat":prod.get("subcat"),"qty":st.get("qty"),"link":st.get("link"),"total":st.get("total"),"pay":st.get("method"),"status":"pending_admin","time":time.strftime("%Y-%m-%d %H:%M")});save_orders(orders)
+    send(cid,f"✅ طلبك اتسجل! رقم {oid}\n\nبانتظار تأكيد الادمن.",bottom=True)
+    if ADMIN_ID: send(ADMIN_ID,f"🔔 طلب جديد #{oid}\n👤 {uid}\n📦 {prod['name']}\n🔢 {st.get('qty')}\n🔗 {st.get('link')}\n💰 {st.get('total')} ج - {st.get('method')}\n📝 {esc(text)}",[[{"text":"📋 الطلبات","callback_data":"admin_orders"}]])
+   clear_state(uid);return
+  if step=="admin_add_bal":
+   a=v_amt(text)
+   if not a: send(cid,"ابعت رقم صحيح.",bottom=True);return
+   nb=add_bal(st.get("target"),a);clear_state(uid);send(cid,f"✅ اتضاف {a} ج. الرصيد الجديد: {nb} ج",bottom=True);return
+  if step=="admin_deduct_bal":
+   a=v_amt(text)
+   if not a: send(cid,"ابعت رقم صحيح.",bottom=True);return
+   nb=get_bal(st.get("target"))-a;set_bal(st.get("target"),nb);clear_state(uid);send(cid,f"✅ اتخصم {a} ج. الرصيد الجديد: {nb} ج",bottom=True);return
+  if step=="cat_add_name":
+   cat=clean_cat(text)
+   if not cat: send(cid,"ابعت اسم صحيح.",bottom=True);return
+   if find_cat(cat,True): send(cid,"المنصة دي موجودة اصلا.",bottom=True);clear_state(uid);return
+   cu=get_custom();cu[cat]="📦";save_custom(cu);save_state(uid,{"step":"cat_add_emoji","cat":cat});send(cid,f"✅ اتضافت {esc(cat)}.\n\n🎨 ابعت الايموجي بتاعها:",bottom=True);return
+  if step=="cat_add_emoji":
+   cu=get_custom();cu[st.get("cat")]=text.strip()[:2] or "📦";save_custom(cu);clear_state(uid);send(cid,"✅ اتحفظ الايموجي.",bottom=True);return
+  if step=="cat_rename":
+   old=st.get("old");new=clean_cat(text)
+   if not new: send(cid,"ابعت اسم صحيح.",bottom=True);return
+   prods=get_services()
+   for x in prods:
+    if clean_cat(x["cat"])==old: x["cat"]=new
+   save_services(prods);cu=get_custom()
+   if old in cu: cu[new]=cu.pop(old);save_custom(cu)
+   d=get_subs_data()
+   if old in d: d[new]=d.pop(old);save_subs_data(d)
+   h=get_hidden()
+   if old in h: h.remove(old);h.append(new);save_hidden(h)
+   clear_state(uid);send(cid,f"✅ اتغير الاسم لـ {esc(new)}.",bottom=True);return
+  if step=="cat_emoji_edit":
+   cu=get_custom();cu[st.get("cat")]=text.strip()[:2] or "📦";save_custom(cu);clear_state(uid);send(cid,"✅ اتحفظ الايموجي.",bottom=True);return
+  if step=="subcat_add_name":
+   cat=st.get("cat");name=clean_sub(text)
+   d=get_subs_data();lst=d.get(cat,[])
+   if any((x.get("name") if isinstance(x,dict) else x)==name for x in lst): send(cid,"القسم ده موجود اصلا.",bottom=True);clear_state(uid);return
+   lst.append({"name":name,"emoji":"","hidden":False});d[cat]=lst;save_subs_data(d);clear_state(uid);send(cid,f"✅ اتضاف قسم {esc(name)}.",bottom=True);return
+  if step=="subcat_rename":
+   cat=st.get("cat");old=st.get("old");new=clean_sub(text)
+   d=get_subs_data();lst=d.get(cat,[])
+   for x in lst:
+    if isinstance(x,dict) and x.get("name")==old: x["name"]=new
+   d[cat]=lst;save_subs_data(d)
+   prods=get_services()
+   for x in prods:
+    if clean_cat(x["cat"])==cat and (x.get("subcat") or "عام")==old: x["subcat"]=new
+   save_services(prods);clear_state(uid);send(cid,"✅ اتغير اسم القسم.",bottom=True);return
+  if step=="subcat_emoji_edit":
+   cat=st.get("cat");sub=st.get("sub");d=get_subs_data();lst=d.get(cat,[])
+   for x in lst:
+    if isinstance(x,dict) and x.get("name")==sub: x["emoji"]=text.strip()[:2]
+   d[cat]=lst;save_subs_data(d);clear_state(uid);send(cid,"✅ اتحفظ الايموجي.",bottom=True);return
+  if step.startswith("edit_"):
+   kind=step[5:];pid=st.get("pid");prods=get_services();p=next((x for x in prods if str(x["id"])==pid),None)
+   if not p: clear_state(uid);return
+   if kind=="price":
+    a=v_amt(text)
+    if not a: send(cid,"ابعت سعر صحيح.",bottom=True);return
+    p["price"]=a
+   elif kind in ["min","max"]:
+    a=v_int(text)
+    if not a: send(cid,"ابعت رقم صحيح.",bottom=True);return
+    p[kind]=a
+   elif kind=="name": p["name"]=text.strip()
+   elif kind=="desc": p["desc"]=text.strip()
+   elif kind=="sub":
+    sub=find_sub(p["cat"],text)
+    if not sub: send(cid,"القسم ده مش موجود في المنصة دي.",bottom=True);return
+    p["subcat"]=sub
+   save_services(prods);clear_state(uid);send(cid,"✅ اتعدلت.",bottom=True);return
+  if step=="search_order":
+   q=text.strip().lower();found=None
+   for o in get_orders():
+    if str(o.get("id"))==q or str(o.get("prod","")).lower()==q: found=o;break
+   if not found: send(cid,"مش لاقي طلب بالرقم ده.",bottom=True);clear_state(uid);return
+   send(cid,f"📋 طلب #{found.get('id')}\n📦 {esc(found.get('prod'))}\n🔢 {found.get('qty')}\n🔗 {esc(found.get('link'))}\n💰 {found.get('total')} ج\n⏳ {found.get('status')}",bottom=True);clear_state(uid);return
+  if step=="add_name":
+   save_state(uid,{"step":"add_cat","name":text.strip(),"cat":st.get("cat"),"subcat":st.get("subcat")})
+   kb=[]
+   for c in get_all_cats(): kb.append([{"text":f"{cat_emoji(c)} {c}","callback_data":f"addcat:{c}"}])
+   if st.get("cat"): send(cid,f"الاسم: {esc(text)}\n\nالمنصة: {esc(st.get('cat'))} - {esc(st.get('subcat') or '')}\n\nابعت السعر لكل 1000:",bottom=True);save_state(uid,{"step":"add_price","name":text.strip(),"cat":st.get("cat"),"subcat":st.get("subcat")})
+   else: send(cid,"اختر المنصة:",kb,bottom=True)
+   return
+  if step=="add_cat":
+   cat=find_cat(text,True)
+   if not cat: send(cid,"المنصة مش موجودة. اختر من الازرار.",bottom=True);return
+   save_state(uid,{"step":"add_sub","name":st.get("name"),"cat":cat});send(cid,f"المنصة: {esc(cat)}\n\nابعت اسم القسم الفرعي (مثال: زيادة متابعين):",bottom=True);return
+  if step=="add_sub":
+   sub=find_sub(st.get("cat"),text)
+   if not sub: send(cid,"القسم ده مش موجود. جرب اسم من الاقسام الموجودة.",bottom=True);return
+   save_state(uid,{"step":"add_price","name":st.get("name"),"cat":st.get("cat"),"subcat":sub});send(cid,"💰 ابعت السعر لكل 1000 (رقم بس):",bottom=True);return
+  if step=="add_price":
+   a=v_amt(text)
+   if not a: send(cid,"ابعت سعر صحيح.",bottom=True);return
+   save_state(uid,{"step":"add_min","name":st.get("name"),"cat":st.get("cat"),"subcat":st.get("subcat"),"price":a});send(cid,"📦 ابعت اقل كمية:",bottom=True);return
+  if step=="add_min":
+   a=v_int(text)
+   if not a: send(cid,"ابعت رقم صحيح.",bottom=True);return
+   save_state(uid,{"step":"add_max","name":st.get("name"),"cat":st.get("cat"),"subcat":st.get("subcat"),"price":st.get("price"),"min":a});send(cid,"📦 ابعت اكبر كمية:",bottom=True);return
+  if step=="add_max":
+   a=v_int(text)
+   if not a: send(cid,"ابعت رقم صحيح.",bottom=True);return
+   save_state(uid,{"step":"add_desc","name":st.get("name"),"cat":st.get("cat"),"subcat":st.get("subcat"),"price":st.get("price"),"min":st.get("min"),"max":a});send(cid,"📝 ابعت وصف الخدمة:",bottom=True);return
+  if step=="add_desc":
+   prods=get_services();nid=str(int(time.time())%100000000)
+   prods.append({"id":nid,"name":st.get("name"),"cat":st.get("cat"),"subcat":st.get("subcat") or "عام","price":st.get("price"),"min":st.get("min"),"max":st.get("max"),"desc":text.strip(),"active":True});save_services(prods);clear_state(uid);send(cid,f"✅ اتضافت الخدمة {esc(st.get('name'))}.",bottom=True);return
+  if text.startswith("/"): return
+  send(cid,"استخدم الازرار اللي تحت 👇",bottom=True);return
