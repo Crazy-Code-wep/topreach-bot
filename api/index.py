@@ -21,6 +21,63 @@ try:
 except:
     redis = None
 
+KNOWN_PLATFORMS = ["Instagram","TikTok","【entity-Facebook¦canonical_name=Facebook】","YouTube","Telegram","WhatsApp","X","【entity-Spotify¦canonical_name=Spotify】","Kwai","Snapchat","Threads"]
+
+def clean_cat_name(raw):
+    if raw is None:
+        return ""
+    s = str(raw).strip()
+    if not s:
+        return s
+    # لو الاسم فيه تنسيق بايظ من النسخ القديم، رجع الاسم الصح
+    if "entity" in s or "【" in s or "】" in s or "¦" in s:
+        low = s.lower()
+        for known in KNOWN_PLATFORMS:
+            if known.lower() in low:
+                return known
+        # لو مش منصة معروفة، شيل الرموز
+        s = s.replace("【","").replace("】","").replace("¦"," ").replace("entity-","").replace("canonical_name=","").strip()
+        return s
+    # شيل المسافة اللي في الاول والاخر
+    s = s.strip()
+    # طابق مع المنصات المعروفة من غير حساسية لحالة الحروف
+    for known in KNOWN_PLATFORMS:
+        if s.lower() == known.lower():
+            return known
+    return s
+
+def clean_sub_name(raw):
+    if raw is None:
+        return "عام"
+    s = str(raw).strip()
+    if not s:
+        return "عام"
+    if "entity" in s or "【" in s:
+        s = s.replace("【","").replace("】","").replace("¦"," ").strip()
+    return s
+
+def clean_callback_data(data):
+    if not data:
+        return data
+    if "entity" in data or "【" in data:
+        # مثال: cat:اسم بايظ -> cat:【entity-Facebook¦canonical_name=Facebook】
+        if ":" not in data:
+            return data
+        prefix, rest = data.split(":",1)
+        sub_part = ""
+        if "|" in rest:
+            cat_part, sub_part = rest.split("|",1)
+        else:
+            cat_part = rest
+        cat_clean = clean_cat_name(cat_part)
+        # لو لسه بايظ، دور على منصة معروفة جواه
+        if cat_clean != cat_part:
+            pass
+        if sub_part:
+            return f"{prefix}:{cat_clean}|{clean_sub_name(sub_part)}"
+        return f"{prefix}:{cat_clean}"
+    return data
+
 def is_admin(uid):
     return str(ADMIN_ID) != "" and str(uid) == str(ADMIN_ID)
 
@@ -92,6 +149,7 @@ def wipe_all():
     db_set("boost:users", {})
     db_set("boost:subcats", {})
 
+# اسماء نضيفة من غير مسافات ولا تنسيق
 CAT_EMOJI = {"Instagram":"📸","TikTok":"🎶","【entity-Facebook¦canonical_name=Facebook】":"👥","YouTube":"▶","Telegram":"✈","WhatsApp":"💬","X":"𝕏","【entity-Spotify¦canonical_name=Spotify】":"🎵","Kwai":"🎬","Snapchat":"👻","Threads":"🧵"}
 
 DEFAULT_SUBCATS = {
@@ -113,10 +171,16 @@ def get_services():
     if not isinstance(p, list):
         return []
     cleaned = []
+    changed = False
     for x in p:
         if not isinstance(x, dict):
             continue
         if x.get("cat") and x.get("name"):
+            orig_cat = x.get("cat")
+            new_cat = clean_cat_name(orig_cat)
+            if new_cat != orig_cat:
+                x["cat"] = new_cat
+                changed = True
             if "active" not in x:
                 x["active"] = True
             if "min" not in x:
@@ -125,7 +189,14 @@ def get_services():
                 x["max"] = 10000
             if not x.get("subcat"):
                 x["subcat"] = "عام"
+            else:
+                nc = clean_sub_name(x.get("subcat"))
+                if nc != x.get("subcat"):
+                    x["subcat"] = nc
+                    changed = True
             cleaned.append(x)
+    if changed:
+        db_set("boost:services", cleaned)
     return cleaned
 
 def save_services(p):
@@ -133,26 +204,43 @@ def save_services(p):
 
 def get_hidden_cats():
     v = db_get("boost:hidden_cats", [])
-    return v if isinstance(v, list) else []
+    if not isinstance(v, list):
+        return []
+    return [clean_cat_name(x) for x in v]
 
 def save_hidden_cats(v):
-    db_set("boost:hidden_cats", v)
+    db_set("boost:hidden_cats", [clean_cat_name(x) for x in v])
 
 def get_custom_cats():
     v = db_get("boost:custom_cats", {})
-    return v if isinstance(v, dict) else {}
+    if not isinstance(v, dict):
+        return {}
+    out = {}
+    for k, val in v.items():
+        ck = clean_cat_name(k)
+        if ck and ck not in out:
+            out[ck] = val
+    return out
 
 def save_custom_cats(v):
-    db_set("boost:custom_cats", v)
+    out = {}
+    for k, val in v.items():
+        ck = clean_cat_name(k)
+        if ck:
+            out[ck] = val
+    db_set("boost:custom_cats", out)
 
 def get_deleted_cats():
     v = db_get("boost:deleted_cats", [])
-    return v if isinstance(v, list) else []
+    if not isinstance(v, list):
+        return []
+    return [clean_cat_name(x) for x in v]
 
 def save_deleted_cats(v):
-    db_set("boost:deleted_cats", v)
+    db_set("boost:deleted_cats", [clean_cat_name(x) for x in v])
 
 def cat_emoji(c):
+    c = clean_cat_name(c)
     cc = get_custom_cats()
     if c in cc:
         return cc[c]
@@ -161,22 +249,25 @@ def cat_emoji(c):
 def get_all_cats():
     cats = []
     for c in CAT_EMOJI.keys():
-        if c not in cats:
-            cats.append(c)
+        cc = clean_cat_name(c)
+        if cc not in cats:
+            cats.append(cc)
     for p in get_services():
-        if p["cat"] not in cats:
-            cats.append(p["cat"])
+        cc = clean_cat_name(p["cat"])
+        if cc not in cats:
+            cats.append(cc)
     for c in get_custom_cats():
-        if c not in cats:
-            cats.append(c)
+        cc = clean_cat_name(c)
+        if cc not in cats:
+            cats.append(cc)
     deleted = get_deleted_cats()
-    cats = [c for c in cats if c not in deleted]
+    cats = [c for c in cats if c not in deleted and c != ""]
     return cats
 
 def find_cat(raw, include_hidden=False):
     if not raw:
         return None
-    t = str(raw).strip()
+    t = clean_cat_name(raw)
     low = t.lower()
     mapping = {
         "tiktok":"TikTok","tik tok":"TikTok","تيك توك":"TikTok","تك توك":"TikTok",
@@ -202,42 +293,69 @@ def find_cat(raw, include_hidden=False):
             return c
     return None
 
-# --- اقسام فرعية ---
 def get_subcats_data():
     v = db_get("boost:subcats", {})
-    return v if isinstance(v, dict) else {}
+    if not isinstance(v, dict):
+        return {}
+    out = {}
+    for k, lst in v.items():
+        ck = clean_cat_name(k)
+        if not ck:
+            continue
+        if ck not in out:
+            out[ck] = lst
+        else:
+            # دمج لو فيه مفتاحين اتنضفوا لنفس الاسم
+            if isinstance(lst, list) and isinstance(out[ck], list):
+                out[ck] = out[ck] + lst
+    return out
 
 def save_subcats_data(v):
-    db_set("boost:subcats", v)
+    out = {}
+    for k, lst in v.items():
+        ck = clean_cat_name(k)
+        if ck:
+            out[ck] = lst
+    db_set("boost:subcats", out)
 
 def get_subcats(cat):
+    cat = clean_cat_name(cat)
     data = get_subcats_data()
     lst = []
     if cat in data and isinstance(data[cat], list) and len(data[cat]) > 0:
         for x in data[cat]:
             if isinstance(x, str):
-                lst.append({"name": x, "emoji": "", "hidden": False})
+                lst.append({"name": clean_sub_name(x), "emoji": "", "hidden": False})
             elif isinstance(x, dict) and "name" in x:
                 if "hidden" not in x:
                     x["hidden"] = False
                 if "emoji" not in x:
                     x["emoji"] = ""
+                x["name"] = clean_sub_name(x["name"])
                 lst.append(x)
     elif cat in DEFAULT_SUBCATS:
         lst = [{"name": n, "emoji": "", "hidden": False} for n in DEFAULT_SUBCATS[cat]]
     else:
         lst = [{"name": "عام", "emoji": "", "hidden": False}]
-    # اضف اي قسم فرعي موجود في الخدمات ومش موجود في القايمة
+    # دمج اقسام من الخدمات لو مش موجودة
     names = [s["name"] for s in lst]
     for p in get_services():
         if p["cat"] == cat:
             sc = p.get("subcat") or "عام"
+            sc = clean_sub_name(sc)
             if sc not in names:
                 lst.append({"name": sc, "emoji": "", "hidden": False})
                 names.append(sc)
-    data[cat] = lst
+    # شيل التكرار في الاقسام الفرعية نفسها
+    seen = set()
+    uniq = []
+    for s in lst:
+        if s["name"] not in seen:
+            seen.add(s["name"])
+            uniq.append(s)
+    data[cat] = uniq
     save_subcats_data(data)
-    return lst
+    return uniq
 
 def subcat_emoji(cat, subname):
     for s in get_subcats(cat):
@@ -248,11 +366,78 @@ def subcat_emoji(cat, subname):
 def find_subcat(cat, name):
     if not name:
         return None
-    low = str(name).strip().lower()
+    cat = clean_cat_name(cat)
+    low = clean_sub_name(name).lower()
     for s in get_subcats(cat):
         if s["name"].lower() == low:
             return s["name"]
     return None
+
+def fix_all_cats():
+    fixed = 0
+    # خدمات
+    services = db_get("boost:services", [])
+    if isinstance(services, list):
+        for x in services:
+            if isinstance(x, dict) and x.get("cat"):
+                nc = clean_cat_name(x["cat"])
+                if nc != x["cat"]:
+                    x["cat"] = nc
+                    fixed += 1
+                if x.get("subcat"):
+                    ns = clean_sub_name(x["subcat"])
+                    if ns != x["subcat"]:
+                        x["subcat"] = ns
+                        fixed += 1
+        db_set("boost:services", services)
+    # اقسام مخصصة
+    cc = db_get("boost:custom_cats", {})
+    if isinstance(cc, dict):
+        new_cc = {}
+        for k, v in cc.items():
+            nk = clean_cat_name(k)
+            if nk != k:
+                fixed += 1
+            if nk and nk not in new_cc:
+                new_cc[nk] = v
+        db_set("boost:custom_cats", new_cc)
+    # مخفي ومحذوف
+    for key in ["boost:hidden_cats","boost:deleted_cats"]:
+        v = db_get(key, [])
+        if isinstance(v, list):
+            nv = []
+            for x in v:
+                nx = clean_cat_name(x)
+                if nx != x:
+                    fixed += 1
+                if nx and nx not in nv:
+                    nv.append(nx)
+            db_set(key, nv)
+    # اقسام فرعية
+    subdata = db_get("boost:subcats", {})
+    if isinstance(subdata, dict):
+        new_sub = {}
+        for k, lst in subdata.items():
+            nk = clean_cat_name(k)
+            if nk != k:
+                fixed += 1
+            if not nk:
+                continue
+            if nk not in new_sub:
+                new_sub[nk] = []
+            if isinstance(lst, list):
+                for item in lst:
+                    if isinstance(item, str):
+                        nm = clean_sub_name(item)
+                        if nm not in [s.get("name") for s in new_sub[nk] if isinstance(s, dict)]:
+                            new_sub[nk].append({"name": nm, "emoji": "", "hidden": False})
+                    elif isinstance(item, dict) and "name" in item:
+                        nm = clean_sub_name(item["name"])
+                        if nm not in [s.get("name") for s in new_sub[nk] if isinstance(s, dict)]:
+                            item["name"] = nm
+                            new_sub[nk].append(item)
+        db_set("boost:subcats", new_sub)
+    return fixed
 
 def get_state(uid):
     s = db_get(f"boost:state:{uid}", {})
@@ -338,21 +523,23 @@ def cats_kb():
     cats = []
     hidden = get_hidden_cats()
     for p in prods:
-        if p["cat"] not in cats and p["cat"] not in hidden:
-            cats.append(p["cat"])
+        cc = clean_cat_name(p["cat"])
+        if cc not in cats and cc not in hidden:
+            cats.append(cc)
     for c in get_custom_cats():
-        if c not in cats and c not in hidden:
-            if len([x for x in prods if x["cat"]==c])>0:
-                cats.append(c)
-    # لو مفيش خدمات لسه، اظهر كل المنصات عشان المستخدم يشوف الشكل
+        cc = clean_cat_name(c)
+        if cc not in cats and cc not in hidden:
+            if len([x for x in prods if clean_cat_name(x["cat"])==cc])>0:
+                cats.append(cc)
     if not cats:
         for c in get_all_cats():
-            if c not in hidden:
-                cats.append(c)
+            cc = clean_cat_name(c)
+            if cc not in hidden and cc not in cats:
+                cats.append(cc)
     kb = []
     row = []
     for c in cats:
-        cnt = len([x for x in prods if x["cat"]==c])
+        cnt = len([x for x in prods if clean_cat_name(x["cat"])==c])
         row.append({"text":f"{cat_emoji(c)} {c} ({cnt})","callback_data":f"cat:{c}"})
         if len(row)==2:
             kb.append(row); row=[]
@@ -361,7 +548,8 @@ def cats_kb():
     return kb
 
 def user_subcats_kb(cat):
-    prods = [x for x in get_services() if x["cat"]==cat and x.get("active", True)]
+    cat = clean_cat_name(cat)
+    prods = [x for x in get_services() if clean_cat_name(x["cat"])==cat and x.get("active", True)]
     subs = get_subcats(cat)
     kb = []
     for s in subs:
@@ -374,8 +562,10 @@ def user_subcats_kb(cat):
     return kb
 
 def services_kb(cat, sub):
+    cat = clean_cat_name(cat)
+    sub = clean_sub_name(sub)
     kb = []
-    for p in [x for x in get_services() if x["cat"]==cat and (x.get("subcat") or "عام")==sub and x.get("active", True)]:
+    for p in [x for x in get_services() if clean_cat_name(x["cat"])==cat and (x.get("subcat") or "عام")==sub and x.get("active", True)]:
         kb.append([{"text":f"{cat_emoji(cat)} {esc(p['name'])} - {esc(p['price'])} ج / 1000","callback_data":f"prod:{p['id']}"}])
     kb.append([{"text":"⬅ الاقسام الفرعية","callback_data":f"cat:{cat}"}])
     return kb
@@ -383,7 +573,7 @@ def services_kb(cat, sub):
 def service_card(p, show_admin=False):
     status = "🟢 شغالة" if p.get("active", True) else "🔴 واقفة"
     admin_info = f"\n🆔 <b>ID:</b> {esc(p['id'])}" if show_admin else ""
-    return f"━━━━━━━━━━━━━━\n{esc(cat_emoji(p['cat']))} <b>{esc(p['name'])}</b>\n━━━━━━━━━━━━━━\n\n💰 <b>السعر لكل 1000:</b> {esc(p['price'])} ج\n📦 <b>اقل كمية:</b> {esc(p['min'])}  |  <b>اكبر كمية:</b> {esc(p['max'])}\n📂 <b>المنصة:</b> {esc(p['cat'])}  |  {status}{admin_info}\n📁 <b>القسم الفرعي:</b> {esc(p.get('subcat') or 'عام')}\n\n📝 <b>الوصف:</b>\n{esc(p.get('desc',''))}\n\n⚠ <b>تنبيه:</b>\nالتنفيذ يدوي، بيتم خلال 24 ساعة بعد تأكيد الدفع."
+    return f"━━━━━━━━━━━━━━\n{esc(cat_emoji(p['cat']))} <b>{esc(p['name'])}</b>\n━━━━━━━━━━━━━━\n\n💰 <b>السعر لكل 1000:</b> {esc(p['price'])} ج\n📦 <b>اقل كمية:</b> {esc(p['min'])}  |  <b>اكبر كمية:</b> {esc(p['max'])}\n📂 <b>المنصة:</b> {esc(clean_cat_name(p['cat']))}  |  {status}{admin_info}\n📁 <b>القسم الفرعي:</b> {esc(p.get('subcat') or 'عام')}\n\n📝 <b>الوصف:</b>\n{esc(p.get('desc',''))}\n\n⚠ <b>تنبيه:</b>\nالتنفيذ يدوي، بيتم خلال 24 ساعة بعد تأكيد الدفع."
 
 def topup_amounts_kb():
     return [
@@ -431,6 +621,7 @@ def handle(upd):
             return
         tg("answerCallbackQuery", {"callback_query_id":q["id"]})
         register_user(uid, q["from"].get("username",""), q["from"].get("first_name",""))
+        data = clean_callback_data(data)
         handle_cb(uid, chat_id, msg_id, data)
         return
     if "message" in upd:
@@ -449,8 +640,15 @@ def handle(upd):
                 wipe_all(); send(chat_id, "✅ اتمسح كل حاجة - البوت بقى فاضي.")
             else:
                 send(chat_id, "❌ انت مش أدمن.")
+        elif text.startswith("/clean"):
+            if is_admin(uid):
+                n = fix_all_cats()
+                send(chat_id, f"✅ اتنضف {n} اسم بايظ / مكرر.\nدلوقتي الاقسام كلها نضيفة ومفيش دوبليكيت.")
+            else:
+                send(chat_id, "❌ انت مش أدمن.")
         elif text.startswith("/admin"):
             if is_admin(uid):
+                fix_all_cats()
                 admin_panel(chat_id)
             else:
                 send(chat_id, "❌ انت مش أدمن.")
@@ -474,17 +672,23 @@ def admin_panel(chat_id):
         [{"text":"📂 إدارة المنصات","callback_data":"admin_cats"}],
         [{"text":"🛠 إدارة الخدمات","callback_data":"admin_manage"}],
         [{"text":"➕ إضافة خدمة","callback_data":"admin_add"}],
+        [{"text":"🧹 تنظيف الاقسام المكررة","callback_data":"admin_clean"}],
         [{"text":"🔍 بحث ب ID اوردر","callback_data":"admin_search"}],
         [{"text":"🗑 مسح كل الخدمات","callback_data":"admin_wipe"}],
     ])
 
 def handle_cb(uid, chat_id, msg_id, data):
+    data = clean_callback_data(data)
     admin_prefixes = ("admin_","cat_view:","cat_toggle:","cat_del:","cat_rename:","cat_emoji:","cat_add_new","ao_ok:","ao_no:","ao_done:","mcat:","msub:","mprod:","mdel:","medit_","mtoggle:","del:","topup_ok:","topup_no:","user_view:","user_add:","user_deduct:","subcats_manage:","subcat_view:","subcat_add:","subcat_rename:","subcat_toggle:","subcat_del:","subcat_emoji:","addcat:","addsub:","addsub_new:")
     if data.startswith(admin_prefixes) and not is_admin(uid):
         edit(chat_id, msg_id, "❌ انت مش أدمن.")
         return
 
-    # --- شحن رصيد ---
+    if data=="admin_clean":
+        n = fix_all_cats()
+        edit(chat_id, msg_id, f"✅ اتنضف {n} اسم بايظ / مكرر.\n\nدلوقتي مفيش Facebook مرتين ولا اي اسم فيه entity.\nارجع لإدارة الخدمات هتلاقي كل منصة مرة واحدة بس.", [[{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}]])
+        return
+
     if data=="topup_start":
         bal = get_balance(uid)
         edit(chat_id, msg_id, f"💰 <b>شحن رصيد</b>\n\nرصيدك الحالي: {bal} ج\n\nاختار المبلغ اللي عايز تشحنو:", topup_amounts_kb())
@@ -533,7 +737,6 @@ def handle_cb(uid, chat_id, msg_id, data):
         edit(chat_id, msg_id, f"👤 <b>حسابك</b>\n🆔 {esc(uid)}\n💰 رصيدك: {get_balance(uid)} ج\n📦 عدد طلباتك: {len(orders)}\n💸 اجمالي صرفك: {spent} ج\n💰 اجمالي شحنك: {total_top} ج", [[{"text":"💰 شحن رصيد","callback_data":"topup_start"},{"text":"📋 سجل الشحن","callback_data":"my_topups"}]])
         return
 
-    # --- ادمن: شحن ---
     if data=="admin_topups":
         tops = [x for x in get_topups() if x["status"]=="pending"]
         if not tops:
@@ -569,7 +772,6 @@ def handle_cb(uid, chat_id, msg_id, data):
         edit(chat_id, msg_id, f"❌ تم رفض شحن {esc(tid)}")
         return
 
-    # --- ادمن: مستخدمين ---
     if data=="admin_users":
         users = get_users()
         if not users:
@@ -598,7 +800,6 @@ def handle_cb(uid, chat_id, msg_id, data):
         target = data.split(":",1)[1]; save_state(uid, {"step":"admin_deduct_bal","target":target}); edit(chat_id, msg_id, f"اكتب المبلغ اللي عايز تخصمو من رصيد {esc(target)}:")
         return
 
-    # --- ادمن: اوردرات ---
     if data=="admin_wipe":
         wipe_all(); edit(chat_id, msg_id, "✅ اتمسح كل حاجة.")
     elif data=="admin_orders":
@@ -613,7 +814,7 @@ def handle_cb(uid, chat_id, msg_id, data):
         kb.append([{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}])
         edit(chat_id, msg_id, f"⏳ <b>طلبات بانتظار تأكيد الدفع: {len(lst)}</b>\n\nدوس تأكيد بعد ما تتأكد من التحويل، وبعدين روح اطلب من المنصة بايدك.", kb)
         for x in lst:
-            send(ADMIN_ID, f"📦 <b>اوردر {esc(x['oid'])}</b>\n\n🚀 <b>الخدمة:</b> {esc(x['service_name'])}\n📂 <b>المنصة:</b> {esc(x['cat'])}\n📁 <b>القسم الفرعي:</b> {esc(x.get('subcat') or 'عام')}\n🔗 <b>اللينك:</b> {esc(x['link'])}\n📦 <b>الكمية:</b> {esc(x['qty'])}\n💰 <b>السعر:</b> {esc(x['total'])} ج\n💳 <b>الدفع:</b> {esc(x['pay_method'])}\n🧾 <b>الاثبات:</b> {esc(x['proof'])}\n🆔 <b>العميل:</b> {esc(x['uid'])}")
+            send(ADMIN_ID, f"📦 <b>اوردر {esc(x['oid'])}</b>\n\n🚀 <b>الخدمة:</b> {esc(x['service_name'])}\n📂 <b>المنصة:</b> {esc(clean_cat_name(x['cat']))}\n📁 <b>القسم الفرعي:</b> {esc(x.get('subcat') or 'عام')}\n🔗 <b>اللينك:</b> {esc(x['link'])}\n📦 <b>الكمية:</b> {esc(x['qty'])}\n💰 <b>السعر:</b> {esc(x['total'])} ج\n💳 <b>الدفع:</b> {esc(x['pay_method'])}\n🧾 <b>الاثبات:</b> {esc(x['proof'])}\n🆔 <b>العميل:</b> {esc(x['uid'])}")
     elif data=="admin_inprog":
         orders = get_orders()
         lst = [x for x in orders if x["status"]=="in_progress"]
@@ -655,7 +856,6 @@ def handle_cb(uid, chat_id, msg_id, data):
         edit(chat_id, msg_id, f"✅ تم انهاء اوردر {esc(oid)}")
     elif data=="admin_back":
         admin_panel(chat_id)
-    # --- ادمن: منصات ---
     elif data=="admin_cats":
         cats = get_all_cats()
         hidden = get_hidden_cats()
@@ -666,7 +866,7 @@ def handle_cb(uid, chat_id, msg_id, data):
         kb.append([{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}])
         edit(chat_id, msg_id, "📂 <b>إدارة المنصات</b>\n\nدوس على أي منصة عشان تعدلها وتدير اقسامها الفرعية:", kb)
     elif data.startswith("cat_view:"):
-        cname = data.split(":",1)[1]
+        cname = clean_cat_name(data.split(":",1)[1])
         hidden = get_hidden_cats()
         is_hidden = cname in hidden
         subs = get_subcats(cname)
@@ -680,7 +880,7 @@ def handle_cb(uid, chat_id, msg_id, data):
             [{"text":"⬅ المنصات","callback_data":"admin_cats"}],
         ])
     elif data.startswith("cat_toggle:"):
-        cname = data.split(":",1)[1]
+        cname = clean_cat_name(data.split(":",1)[1])
         hid = get_hidden_cats()
         if cname in hid:
             hid.remove(cname)
@@ -689,8 +889,8 @@ def handle_cb(uid, chat_id, msg_id, data):
         save_hidden_cats(hid)
         edit(chat_id, msg_id, f"✅ تم {'إخفاء' if cname in hid else 'إظهار'} المنصة {esc(cname)}", [[{"text":"⬅ المنصات","callback_data":"admin_cats"}]])
     elif data.startswith("cat_del:"):
-        cname = data.split(":",1)[1]
-        prods = [x for x in get_services() if x["cat"]!=cname]; save_services(prods)
+        cname = clean_cat_name(data.split(":",1)[1])
+        prods = [x for x in get_services() if clean_cat_name(x["cat"])!=cname]; save_services(prods)
         cc = get_custom_cats()
         if cname in cc:
             del cc[cname]; save_custom_cats(cc)
@@ -705,14 +905,13 @@ def handle_cb(uid, chat_id, msg_id, data):
             del subdata[cname]; save_subcats_data(subdata)
         edit(chat_id, msg_id, f"✅ اتحذفت المنصة {esc(cname)} والاقسام الفرعية والخدمات اللي فيها.", [[{"text":"⬅ المنصات","callback_data":"admin_cats"}]])
     elif data.startswith("cat_rename:"):
-        cname = data.split(":",1)[1]; save_state(uid, {"step":"cat_rename","old_cat":cname}); edit(chat_id, msg_id, "✏ ابعت الاسم الجديد للمنصة:")
+        cname = clean_cat_name(data.split(":",1)[1]); save_state(uid, {"step":"cat_rename","old_cat":cname}); edit(chat_id, msg_id, "✏ ابعت الاسم الجديد للمنصة:")
     elif data.startswith("cat_emoji:"):
-        cname = data.split(":",1)[1]; save_state(uid, {"step":"cat_emoji_edit","cat":cname}); edit(chat_id, msg_id, f"🎨 ابعت الايموجي الجديد لمنصة {esc(cname)}:")
+        cname = clean_cat_name(data.split(":",1)[1]); save_state(uid, {"step":"cat_emoji_edit","cat":cname}); edit(chat_id, msg_id, f"🎨 ابعت الايموجي الجديد لمنصة {esc(cname)}:")
     elif data=="cat_add_new":
         save_state(uid, {"step":"cat_add_name"}); edit(chat_id, msg_id, "➕ ابعت اسم المنصة الجديدة بالانجليزي؟ مثال: TikTok")
-    # --- ادمن: اقسام فرعية ---
     elif data.startswith("subcats_manage:"):
-        cname = data.split(":",1)[1]
+        cname = clean_cat_name(data.split(":",1)[1])
         subs = get_subcats(cname)
         kb = []
         for s in subs:
@@ -725,12 +924,12 @@ def handle_cb(uid, chat_id, msg_id, data):
         parts = rest.split("|",1)
         if len(parts) < 2:
             return
-        cname, subname = parts[0], parts[1]
+        cname, subname = clean_cat_name(parts[0]), clean_sub_name(parts[1])
         subs = get_subcats(cname)
         s = next((x for x in subs if x["name"]==subname), None)
         if not s:
             edit(chat_id, msg_id, "القسم الفرعي مش موجود."); return
-        cnt = len([x for x in get_services() if x["cat"]==cname and (x.get("subcat") or "عام")==subname])
+        cnt = len([x for x in get_services() if clean_cat_name(x["cat"])==cname and (x.get("subcat") or "عام")==subname])
         edit(chat_id, msg_id, f"📁 <b>{s.get('emoji') or '📌'} {esc(subname)}</b>\n\nالمنصة: {esc(cname)}\nالحالة: {'مخفي 🙈' if s.get('hidden') else 'ظاهر 👁'}\n📦 الخدمات فيه: {cnt}", [
             [{"text":"✏ تعديل الاسم","callback_data":f"subcat_rename:{cname}|{subname}"}],
             [{"text":"🎨 تعديل الايموجي","callback_data":f"subcat_emoji:{cname}|{subname}"}],
@@ -739,26 +938,26 @@ def handle_cb(uid, chat_id, msg_id, data):
             [{"text":"⬅ الاقسام الفرعية","callback_data":f"subcats_manage:{cname}"}],
         ])
     elif data.startswith("subcat_add:"):
-        cname = data.split(":",1)[1]
+        cname = clean_cat_name(data.split(":",1)[1])
         save_state(uid, {"step":"subcat_add_name","cat":cname}); edit(chat_id, msg_id, f"➕ ابعت اسم القسم الفرعي الجديد لمنصة {esc(cname)}:\nمثال: زيادة متابعين")
     elif data.startswith("subcat_rename:"):
         rest = data.split(":",1)[1]
         parts = rest.split("|",1)
         if len(parts) < 2:
             return
-        save_state(uid, {"step":"subcat_rename","cat":parts[0],"old_sub":parts[1]}); edit(chat_id, msg_id, "✏ ابعت الاسم الجديد للقسم الفرعي:")
+        save_state(uid, {"step":"subcat_rename","cat":clean_cat_name(parts[0]),"old_sub":clean_sub_name(parts[1])}); edit(chat_id, msg_id, "✏ ابعت الاسم الجديد للقسم الفرعي:")
     elif data.startswith("subcat_emoji:"):
         rest = data.split(":",1)[1]
         parts = rest.split("|",1)
         if len(parts) < 2:
             return
-        save_state(uid, {"step":"subcat_emoji_edit","cat":parts[0],"sub":parts[1]}); edit(chat_id, msg_id, f"🎨 ابعت الايموجي الجديد لقسم {esc(parts[1])}:")
+        save_state(uid, {"step":"subcat_emoji_edit","cat":clean_cat_name(parts[0]),"sub":clean_sub_name(parts[1])}); edit(chat_id, msg_id, f"🎨 ابعت الايموجي الجديد لقسم {esc(parts[1])}:")
     elif data.startswith("subcat_toggle:"):
         rest = data.split(":",1)[1]
         parts = rest.split("|",1)
         if len(parts) < 2:
             return
-        cname, subname = parts[0], parts[1]
+        cname, subname = clean_cat_name(parts[0]), clean_sub_name(parts[1])
         subdata = get_subcats_data()
         lst = get_subcats(cname)
         for s in lst:
@@ -771,23 +970,23 @@ def handle_cb(uid, chat_id, msg_id, data):
         parts = rest.split("|",1)
         if len(parts) < 2:
             return
-        cname, subname = parts[0], parts[1]
-        prods = [x for x in get_services() if not (x["cat"]==cname and (x.get("subcat") or "عام")==subname)]; save_services(prods)
+        cname, subname = clean_cat_name(parts[0]), clean_sub_name(parts[1])
+        prods = [x for x in get_services() if not (clean_cat_name(x["cat"])==cname and (x.get("subcat") or "عام")==subname)]; save_services(prods)
         subdata = get_subcats_data()
         lst = [s for s in get_subcats(cname) if s["name"]!=subname]
         subdata[cname] = lst; save_subcats_data(subdata)
         edit(chat_id, msg_id, f"✅ اتحذف القسم الفرعي {esc(subname)} والخدمات اللي فيه.", [[{"text":"⬅ الاقسام الفرعية","callback_data":f"subcats_manage:{cname}"}]])
-    # --- ادمن: خدمات ---
     elif data=="admin_manage":
         prods = get_services(); cats = []
         for p in prods:
-            if p["cat"] not in cats:
-                cats.append(p["cat"])
+            cc = clean_cat_name(p["cat"])
+            if cc not in cats:
+                cats.append(cc)
         if not cats:
             cats = get_all_cats()
         kb = []; row = []
         for c in cats:
-            cnt = len([x for x in prods if x["cat"]==c])
+            cnt = len([x for x in prods if clean_cat_name(x["cat"])==c])
             row.append({"text":f"{cat_emoji(c)} {c} ({cnt})","callback_data":f"mcat:{c}"})
             if len(row)==2:
                 kb.append(row); row=[]
@@ -796,11 +995,11 @@ def handle_cb(uid, chat_id, msg_id, data):
         kb.append([{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}])
         edit(chat_id, msg_id, "🛠 <b>إدارة الخدمات - اختر المنصة:</b>", kb)
     elif data.startswith("mcat:"):
-        cat = data.split(":",1)[1]
+        cat = clean_cat_name(data.split(":",1)[1])
         subs = get_subcats(cat)
         kb = []
         for s in subs:
-            cnt = len([x for x in get_services() if x["cat"]==cat and (x.get("subcat") or "عام")==s["name"]])
+            cnt = len([x for x in get_services() if clean_cat_name(x["cat"])==cat and (x.get("subcat") or "عام")==s["name"]])
             kb.append([{"text":f"{s.get('emoji') or '📌'} {s['name']} ({cnt})","callback_data":f"msub:{cat}|{s['name']}"}])
         kb.append([{"text":"⬅ المنصات","callback_data":"admin_manage"}])
         edit(chat_id, msg_id, f"📁 <b>{esc(cat)} - اختر القسم الفرعي:</b>", kb)
@@ -809,8 +1008,8 @@ def handle_cb(uid, chat_id, msg_id, data):
         parts = rest.split("|",1)
         if len(parts) < 2:
             return
-        cat, sub = parts[0], parts[1]
-        prods = [x for x in get_services() if x["cat"]==cat and (x.get("subcat") or "عام")==sub]
+        cat, sub = clean_cat_name(parts[0]), clean_sub_name(parts[1])
+        prods = [x for x in get_services() if clean_cat_name(x["cat"])==cat and (x.get("subcat") or "عام")==sub]
         kb = []
         for p in prods:
             st = "🟢" if p.get("active", True) else "🔴"
@@ -829,7 +1028,7 @@ def handle_cb(uid, chat_id, msg_id, data):
             [{"text":"📦 تعديل اقل كمية","callback_data":f"medit_min:{pid}"},{"text":"📦 تعديل اكبر كمية","callback_data":f"medit_max:{pid}"}],
             [{"text":"✏ تعديل الاسم","callback_data":f"medit_name:{pid}"},{"text":"📝 تعديل الوصف","callback_data":f"medit_desc:{pid}"}],
             [{"text":"📁 تعديل القسم الفرعي","callback_data":f"medit_sub:{pid}"}],
-            [{"text":"⬅ رجوع","callback_data":f"msub:{p['cat']}|{p.get('subcat') or 'عام'}"}],
+            [{"text":"⬅ رجوع","callback_data":f"msub:{clean_cat_name(p['cat'])}|{p.get('subcat') or 'عام'}"}],
         ])
     elif data.startswith("mdel:"):
         pid = data.split(":",1)[1]; prods = [x for x in get_services() if x["id"]!=pid]; save_services(prods); edit(chat_id, msg_id, "✅ اتحذفت.")
@@ -865,7 +1064,7 @@ def handle_cb(uid, chat_id, msg_id, data):
         parts = rest.split("|",1)
         if len(parts) < 2:
             return
-        pid, new_sub = parts[0], parts[1]
+        pid, new_sub = parts[0], clean_sub_name(parts[1])
         prods = get_services()
         for p in prods:
             if p["id"]==pid:
@@ -877,7 +1076,7 @@ def handle_cb(uid, chat_id, msg_id, data):
     elif data=="admin_add":
         save_state(uid, {"step":"add_name"}); edit(chat_id, msg_id, "➕ ابعت اسم الخدمة:\nمثال: متابعين فيسبوك عربي")
     elif data.startswith("addcat:"):
-        cat = data.split(":",1)[1]
+        cat = clean_cat_name(data.split(":",1)[1])
         st = get_state(uid)
         st["cat"] = cat; st["step"] = "add_sub"; save_state(uid, st)
         subs = get_subcats(cat)
@@ -887,7 +1086,7 @@ def handle_cb(uid, chat_id, msg_id, data):
         kb.append([{"text":"➕ قسم فرعي جديد","callback_data":f"addsub_new:{cat}"}])
         edit(chat_id, msg_id, f"📁 اختار القسم الفرعي لخدمة {esc(st.get('name',''))} في {esc(cat)}:", kb)
     elif data.startswith("addsub_new:"):
-        cat = data.split(":",1)[1]
+        cat = clean_cat_name(data.split(":",1)[1])
         st = get_state(uid)
         st["cat"] = cat; st["step"] = "add_sub_new"; save_state(uid, st)
         edit(chat_id, msg_id, f"✏ ابعت اسم القسم الفرعي الجديد في {esc(cat)}:")
@@ -896,18 +1095,17 @@ def handle_cb(uid, chat_id, msg_id, data):
         parts = rest.split("|",1)
         if len(parts) < 2:
             return
-        cat, sub = parts[0], parts[1]
+        cat, sub = clean_cat_name(parts[0]), clean_sub_name(parts[1])
         st = get_state(uid)
         st["cat"] = cat; st["subcat"] = sub; st["step"] = "add_price"; save_state(uid, st)
         edit(chat_id, msg_id, "ابعت السعر لكل 1000 بالجنيه:")
-    # --- مستخدم: تصفح ---
     elif data=="menu_shop":
         kb = cats_kb()
         if not kb:
             edit(chat_id, msg_id, "🛒 <b>مفيش خدمات خالص لسه</b>"); return
         edit(chat_id, msg_id, "🚀 <b>خدمات التزويد - اختر المنصة:</b>", kb)
     elif data.startswith("cat:"):
-        cat = data.split(":",1)[1]
+        cat = clean_cat_name(data.split(":",1)[1])
         kb = user_subcats_kb(cat)
         edit(chat_id, msg_id, f"📂 <b>{cat_emoji(cat)} {esc(cat)}</b>\n\nاختار القسم الفرعي:", kb)
     elif data.startswith("sub:"):
@@ -915,8 +1113,8 @@ def handle_cb(uid, chat_id, msg_id, data):
         parts = rest.split("|",1)
         if len(parts) < 2:
             return
-        cat, sub = parts[0], parts[1]
-        prods = [x for x in get_services() if x["cat"]==cat and (x.get("subcat") or "عام")==sub and x.get("active", True)]
+        cat, sub = clean_cat_name(parts[0]), clean_sub_name(parts[1])
+        prods = [x for x in get_services() if clean_cat_name(x["cat"])==cat and (x.get("subcat") or "عام")==sub and x.get("active", True)]
         if not prods:
             edit(chat_id, msg_id, f"📁 <b>{esc(cat)} / {esc(sub)}</b>\n\nمفيش خدمات هنا لسه.", [[{"text":"⬅ الاقسام الفرعية","callback_data":f"cat:{cat}"}]]); return
         kb = services_kb(cat, sub)
@@ -925,13 +1123,13 @@ def handle_cb(uid, chat_id, msg_id, data):
         pid = data.split(":",1)[1]; p = next((x for x in get_services() if x["id"]==pid), None)
         if not p:
             return
-        edit(chat_id, msg_id, service_card(p), [[{"text":"🛒 اطلب الآن","callback_data":f"order:{pid}"}],[{"text":"⬅ رجوع","callback_data":f"sub:{p['cat']}|{p.get('subcat') or 'عام'}"}]])
+        edit(chat_id, msg_id, service_card(p), [[{"text":"🛒 اطلب الآن","callback_data":f"order:{pid}"}],[{"text":"⬅ رجوع","callback_data":f"sub:{clean_cat_name(p['cat'])}|{p.get('subcat') or 'عام'}"}]])
     elif data.startswith("order:"):
         pid = data.split(":",1)[1]; p = next((x for x in get_services() if x["id"]==pid), None)
         if not p:
             return
         save_state(uid, {"step":"order_link","service_id":pid})
-        edit(chat_id, msg_id, f"🔗 <b>ابعت لينك الحساب او البوست</b>\n\n🚀 الخدمة: {esc(p['name'])}\n📁 القسم: {esc(p['cat'])} / {esc(p.get('subcat') or 'عام')}\n📦 اقل كمية: {esc(p['min'])} - اكبر كمية: {esc(p['max'])}\n\nتأكد ان اللينك صح وان الحساب عام مش خاص.")
+        edit(chat_id, msg_id, f"🔗 <b>ابعت لينك الحساب او البوست</b>\n\n🚀 الخدمة: {esc(p['name'])}\n📁 القسم: {esc(clean_cat_name(p['cat']))} / {esc(p.get('subcat') or 'عام')}\n📦 اقل كمية: {esc(p['min'])} - اكبر كمية: {esc(p['max'])}\n\nتأكد ان اللينك صح وان الحساب عام مش خاص.")
     elif data.startswith("order_confirm:") or data=="order_pay_cash":
         st = get_state(uid)
         if not st.get("service_id"):
@@ -956,7 +1154,7 @@ def handle_cb(uid, chat_id, msg_id, data):
         set_balance(uid, bal - total)
         orders = get_orders()
         oid = "B" + str(len(orders)+1000)
-        new_order = {"oid":oid,"uid":uid,"service_id":st["service_id"],"service_name":p["name"],"cat":p["cat"],"subcat":p.get("subcat") or "عام","link":st["link"],"qty":st["qty"],"total":total,"pay_method":"الرصيد","proof":"مدفوع بالرصيد","status":"in_progress"}
+        new_order = {"oid":oid,"uid":uid,"service_id":st["service_id"],"service_name":p["name"],"cat":clean_cat_name(p["cat"]),"subcat":p.get("subcat") or "عام","link":st["link"],"qty":st["qty"],"total":total,"pay_method":"الرصيد","proof":"مدفوع بالرصيد","status":"in_progress"}
         orders.append(new_order); save_orders(orders); clear_state(uid)
         edit(chat_id, msg_id, f"✅ <b>تم الطلب بالرصيد!</b>\n\n🆔 الاوردر: {esc(oid)}\n🚀 {esc(p['name'])}\n📦 {esc(st['qty'])}\n💰 اتخصم: {esc(total)} ج\n💰 رصيدك الجديد: {get_balance(uid)} ج\n\nالاوردر قيد التنفيذ.")
         send(ADMIN_ID, f"📦 <b>اوردر جديد بالرصيد {esc(oid)}</b>\n\n🚀 {esc(p['name'])}\n🔗 {esc(st['link'])}\n📦 {esc(st['qty'])}\n💰 {esc(total)} ج - مدفوع بالرصيد\n🆔 {esc(uid)}\n\nروح اطلب من المنصة بايدك.")
@@ -992,7 +1190,7 @@ def handle_text(uid, chat_id, text, has_photo=False):
         status_map = {"pending_admin":"⏳ بانتظار تأكيد الدفع","in_progress":"🔄 قيد التنفيذ","done":"✅ مكتمل","rejected":"❌ مرفوض"}
         txt = "📋 <b>طلباتك:</b>\n\n"
         for o in orders[-10:]:
-            txt += f"━━━━━━━━━━━━━━\n🚀 {esc(o['service_name'])}\n📁 {esc(o.get('cat',''))} / {esc(o.get('subcat') or 'عام')}\n📦 {esc(o['qty'])} - 💰 {esc(o['total'])} ج\n🔗 {esc(o['link'])}\n📌 {status_map.get(o['status'], o['status'])}\n🆔 {esc(o['oid'])}\n"
+            txt += f"━━━━━━━━━━━━━━\n🚀 {esc(o['service_name'])}\n📁 {esc(clean_cat_name(o.get('cat','')))} / {esc(o.get('subcat') or 'عام')}\n📦 {esc(o['qty'])} - 💰 {esc(o['total'])} ج\n🔗 {esc(o['link'])}\n📌 {status_map.get(o['status'], o['status'])}\n🆔 {esc(o['oid'])}\n"
         send(chat_id, txt); return
     if text in ("👤 حسابي","حسابي"):
         orders = [x for x in get_orders() if str(x["uid"])==str(uid)]
@@ -1048,9 +1246,8 @@ def handle_text(uid, chat_id, text, has_photo=False):
             send(str(target), f"➖ تم خصم {v} ج من رصيدك\n💰 رصيدك الجديد: {nb} ج")
         clear_state(uid); return
 
-    # --- منصات ---
     if step=="cat_add_name":
-        new_name = text.strip()
+        new_name = clean_cat_name(text)
         if find_cat(new_name, include_hidden=True):
             send(chat_id, "❌ المنصة دي موجودة اصلا. اكتب اسم تاني:"); return
         dele = get_deleted_cats()
@@ -1060,12 +1257,12 @@ def handle_text(uid, chat_id, text, has_photo=False):
     if step=="cat_add_emoji":
         cc = get_custom_cats(); cc[st.get("cat_name","منصة")] = text.strip(); save_custom_cats(cc); clear_state(uid); send(chat_id, f"✅ اتضافت منصة: {esc(text.strip())} {esc(st.get('cat_name'))}"); return
     if step=="cat_rename":
-        old = st.get("old_cat"); new = text.strip()
+        old = clean_cat_name(st.get("old_cat")); new = clean_cat_name(text)
         if new.lower()!=old.lower() and find_cat(new, include_hidden=True):
             send(chat_id, "❌ المنصة دي موجودة اصلا. اكتب اسم تاني:"); return
         prods = get_services()
         for p in prods:
-            if p["cat"]==old:
+            if clean_cat_name(p["cat"])==old:
                 p["cat"]=new
         save_services(prods)
         cc = get_custom_cats()
@@ -1084,13 +1281,12 @@ def handle_text(uid, chat_id, text, has_photo=False):
             subdata[new] = subdata.pop(old); save_subcats_data(subdata)
         clear_state(uid); send(chat_id, f"✅ اتعدلت المنصة من {esc(old)} لـ {esc(new)}"); return
     if step=="cat_emoji_edit":
-        cname = st.get("cat")
+        cname = clean_cat_name(st.get("cat"))
         cc = get_custom_cats(); cc[cname]=text.strip(); save_custom_cats(cc)
         clear_state(uid); send(chat_id, f"✅ اتعدل الايموجي بتاع منصة {esc(cname)} لـ {esc(text.strip())}"); return
 
-    # --- اقسام فرعية ---
     if step=="subcat_add_name":
-        cname = st.get("cat"); new_name = text.strip()
+        cname = clean_cat_name(st.get("cat")); new_name = clean_sub_name(text)
         if find_subcat(cname, new_name):
             send(chat_id, "❌ القسم الفرعي ده موجود اصلا. اكتب اسم تاني:"); return
         subdata = get_subcats_data()
@@ -1099,7 +1295,7 @@ def handle_text(uid, chat_id, text, has_photo=False):
         subdata[cname] = lst; save_subcats_data(subdata)
         clear_state(uid); send(chat_id, f"✅ اتضاف قسم فرعي: {esc(new_name)} في {esc(cname)}"); return
     if step=="subcat_rename":
-        cname = st.get("cat"); old_sub = st.get("old_sub"); new_name = text.strip()
+        cname = clean_cat_name(st.get("cat")); old_sub = clean_sub_name(st.get("old_sub")); new_name = clean_sub_name(text)
         if new_name.lower()!=old_sub.lower() and find_subcat(cname, new_name):
             send(chat_id, "❌ القسم الفرعي ده موجود اصلا. اكتب اسم تاني:"); return
         subdata = get_subcats_data()
@@ -1110,12 +1306,12 @@ def handle_text(uid, chat_id, text, has_photo=False):
         subdata[cname] = lst; save_subcats_data(subdata)
         prods = get_services()
         for p in prods:
-            if p["cat"]==cname and (p.get("subcat") or "عام")==old_sub:
+            if clean_cat_name(p["cat"])==cname and (p.get("subcat") or "عام")==old_sub:
                 p["subcat"] = new_name
         save_services(prods)
         clear_state(uid); send(chat_id, f"✅ اتعدل القسم الفرعي من {esc(old_sub)} لـ {esc(new_name)}"); return
     if step=="subcat_emoji_edit":
-        cname = st.get("cat"); subname = st.get("sub")
+        cname = clean_cat_name(st.get("cat")); subname = clean_sub_name(st.get("sub"))
         subdata = get_subcats_data()
         lst = get_subcats(cname)
         for s in lst:
@@ -1124,7 +1320,6 @@ def handle_text(uid, chat_id, text, has_photo=False):
         subdata[cname] = lst; save_subcats_data(subdata)
         clear_state(uid); send(chat_id, f"✅ اتعدل الايموجي بتاع قسم {esc(subname)} لـ {esc(text.strip())}"); return
 
-    # --- تعديل خدمة ---
     if step in ("edit_price","edit_min","edit_max","edit_name","edit_desc"):
         pid = st.get("pid"); prods = get_services(); p = next((x for x in prods if x["id"]==pid), None)
         if not p:
@@ -1155,10 +1350,9 @@ def handle_text(uid, chat_id, text, has_photo=False):
         clear_state(uid)
         if not x:
             send(chat_id, f"مفيش اوردر بالـ ID ده: {esc(oid)}"); return
-        send(chat_id, f"📦 <b>اوردر {esc(x['oid'])}</b>\n\n🚀 {esc(x['service_name'])}\n📂 {esc(x.get('cat',''))} / {esc(x.get('subcat') or 'عام')}\n🔗 {esc(x['link'])}\n📦 {esc(x['qty'])}\n💰 {esc(x['total'])} ج\n📌 {esc(x['status'])}\n💳 {esc(x['pay_method'])}\n🧾 {esc(x['proof'])}\n🆔 {esc(x['uid'])}")
+        send(chat_id, f"📦 <b>اوردر {esc(x['oid'])}</b>\n\n🚀 {esc(x['service_name'])}\n📂 {esc(clean_cat_name(x.get('cat','')))} / {esc(x.get('subcat') or 'عام')}\n🔗 {esc(x['link'])}\n📦 {esc(x['qty'])}\n💰 {esc(x['total'])} ج\n📌 {esc(x['status'])}\n💳 {esc(x['pay_method'])}\n🧾 {esc(x['proof'])}\n🆔 {esc(x['uid'])}")
         return
 
-    # --- اضافة خدمة ---
     if step=="add_name":
         st["name"]=text.strip()[:80]; st["step"]="add_cat"; save_state(uid, st)
         cats = get_all_cats()
@@ -1183,14 +1377,14 @@ def handle_text(uid, chat_id, text, has_photo=False):
         kb.append([{"text":"➕ قسم فرعي جديد","callback_data":f"addsub_new:{found}"}])
         send(chat_id, "📁 اختار القسم الفرعي:", kb); return
     if step=="add_sub":
-        cat = st.get("cat")
+        cat = clean_cat_name(st.get("cat"))
         found = find_subcat(cat, text)
         if not found:
             send(chat_id, "❌ مفيش قسم فرعي اسمه كدا. اختار من الزرار."); return
         st["subcat"]=found; st["step"]="add_price"; save_state(uid, st); send(chat_id, "ابعت السعر لكل 1000 بالجنيه:")
         return
     if step=="add_sub_new":
-        cat = st.get("cat"); new_name = text.strip()
+        cat = clean_cat_name(st.get("cat")); new_name = clean_sub_name(text)
         subdata = get_subcats_data()
         lst = get_subcats(cat)
         if not find_subcat(cat, new_name):
@@ -1217,12 +1411,11 @@ def handle_text(uid, chat_id, text, has_photo=False):
         st["max"]=v; st["step"]="add_desc"; save_state(uid, st); send(chat_id, "ابعت الوصف:")
         return
     if step=="add_desc":
-        prods = get_services(); nid = str(len(prods)+1000); cat = find_cat(st.get("cat",""), include_hidden=True) or st.get("cat","TikTok")
-        sub = st.get("subcat") or "عام"
+        prods = get_services(); nid = str(len(prods)+1000); cat = find_cat(st.get("cat",""), include_hidden=True) or clean_cat_name(st.get("cat","TikTok"))
+        sub = clean_sub_name(st.get("subcat") or "عام")
         prods.append({"id":nid,"name":st["name"],"cat":cat,"subcat":sub,"price":st["price"],"min":st["min"],"max":st["max"],"desc":text.strip()[:500],"active":True}); save_services(prods); clear_state(uid); send(chat_id, f"✅ اتحفظت: {esc(st['name'])} - {esc(st['price'])} ج / 1000 في {esc(cat)} / {esc(sub)}")
         return
 
-    # --- اوردر ---
     if step=="order_link":
         link = text.strip()
         if len(link) < 5:
@@ -1258,7 +1451,7 @@ def handle_text(uid, chat_id, text, has_photo=False):
         orders = get_orders()
         oid = "B" + str(len(orders)+1000)
         prods = get_services(); p = next((x for x in prods if x["id"]==st["service_id"]), None)
-        new_order = {"oid":oid,"uid":uid,"service_id":st["service_id"],"service_name":p["name"] if p else "خدمة","cat":p["cat"] if p else "","subcat":p.get("subcat") if p else "عام","link":st["link"],"qty":st["qty"],"total":st["total"],"pay_method":st.get("pay_method",""),"proof":proof[:300],"status":"pending_admin"}
+        new_order = {"oid":oid,"uid":uid,"service_id":st["service_id"],"service_name":p["name"] if p else "خدمة","cat":clean_cat_name(p["cat"]) if p else "","subcat":p.get("subcat") if p else "عام","link":st["link"],"qty":st["qty"],"total":st["total"],"pay_method":st.get("pay_method",""),"proof":proof[:300],"status":"pending_admin"}
         orders.append(new_order); save_orders(orders); clear_state(uid)
         send(chat_id, f"⏳ <b>تم استلام طلبك!</b>\n\n🆔 الاوردر: {esc(oid)}\n🚀 {esc(new_order['service_name'])}\n💰 {esc(new_order['total'])} ج\n\nفي انتظار تأكيد الادمن للدفع، وهبعتلك لما يبدأ التنفيذ.")
         send(ADMIN_ID, f"📦 <b>اوردر جديد {esc(oid)}</b>\n\n🚀 {esc(new_order['service_name'])}\n🔗 {esc(new_order['link'])}\n📦 {esc(new_order['qty'])}\n💰 {esc(new_order['total'])} ج\n💳 {esc(new_order['pay_method'])}\n🧾 {esc(new_order['proof'])}\n🆔 {esc(uid)}")
