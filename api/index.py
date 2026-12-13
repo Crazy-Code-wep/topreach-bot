@@ -86,7 +86,7 @@ def wipe_all():
     db_set("boost:deleted_cats", [])
     db_set("boost:orders", [])
 
-CAT_EMOJI = {"【entity-Instagram¦canonical_name=Instagram】":"📸","TikTok":"🎶","【entity-Facebook¦canonical_name=Facebook】":"👥","YouTube":"▶","Telegram":"✈","WhatsApp":"💬","X":"𝕏","Spotify":"🎵","Kwai":"🎬","Snapchat":"👻","Threads":"🧵"}
+CAT_EMOJI = {"Instagram":"📸","TikTok":"🎶","Facebook":"👥","YouTube":"▶","Telegram":"✈","【entity-WhatsApp¦canonical_name=WhatsApp】":"💬","X":"𝕏","【entity-Spotify¦canonical_name=Spotify】":"🎵","Kwai":"🎬","Snapchat":"👻","Threads":"🧵"}
 
 def get_services():
     p = db_get("boost:services", [])
@@ -159,7 +159,7 @@ def find_cat(raw, include_hidden=False):
     mapping = {
         "tiktok":"TikTok","tik tok":"TikTok","تيك توك":"TikTok","تك توك":"TikTok",
         "instagram":"Instagram","انستا":"Instagram","انستجرام":"Instagram","insta":"Instagram",
-        "【entity-facebook¦canonical_name=Facebook】":"【entity-Facebook¦canonical_name=Facebook】","فيسبوك":"【entity-Facebook¦canonical_name=Facebook】","فيس":"【entity-Facebook¦canonical_name=Facebook】",
+        "facebook":"Facebook","فيسبوك":"Facebook","فيس":"Facebook",
         "youtube":"YouTube","يوتيوب":"YouTube",
         "telegram":"Telegram","تيليجرام":"Telegram","تليجرام":"Telegram",
         "whatsapp":"WhatsApp","واتساب":"WhatsApp",
@@ -283,7 +283,7 @@ def handle(upd):
         if not check_rate(uid):
             return
         if text.startswith("/start"):
-            send(chat_id, "👋 أهلاً بيك في <b>Hoot Boost</b>\n\n🚀 خدمات تزويد لكل المنصات\n💰 الدفع فودافون كاش و اتصالات كاش\n⚡ التنفيذ يدوي بعد تأكيد الدفع", bottom=True)
+            send(chat_id, "👋 أهلاً بيك في <b>TopReach</b>\n\n🚀 خدمات تزويد لكل المنصات\n💰 الدفع فودافون كاش و اتصالات كاش\n⚡ التنفيذ يدوي بعد تأكيد الدفع", bottom=True)
             clear_state(uid)
         elif text.startswith("/wipe"):
             if is_admin(uid):
@@ -302,7 +302,7 @@ def admin_panel(chat_id):
     orders = get_orders()
     pending = [x for x in orders if x["status"]=="pending_admin"]
     inprog = [x for x in orders if x["status"]=="in_progress"]
-    send(chat_id, f"🛠 <b>لوحة الأدمن - Hoot Boost</b>\n\n⏳ طلبات بانتظار تأكيد الدفع: {len(pending)}\n🔄 طلبات قيد التنفيذ: {len(inprog)}\n📦 إجمالي الخدمات: {len(get_services())}\n📋 إجمالي الاوردرات: {len(orders)}", [
+    send(chat_id, f"🛠 <b>لوحة الأدمن - TopReach</b>\n\n⏳ طلبات بانتظار تأكيد الدفع: {len(pending)}\n🔄 طلبات قيد التنفيذ: {len(inprog)}\n📦 إجمالي الخدمات: {len(get_services())}\n📋 إجمالي الاوردرات: {len(orders)}", [
         [{"text":f"⏳ طلبات الدفع ({len(pending)})","callback_data":"admin_orders"}],
         [{"text":f"🔄 قيد التنفيذ ({len(inprog)})","callback_data":"admin_inprog"}],
         [{"text":"📂 إدارة الأقسام","callback_data":"admin_cats"}],
@@ -371,7 +371,7 @@ def handle_cb(uid, chat_id, msg_id, data):
         if not x:
             edit(chat_id, msg_id, "الاوردر مش موجود."); return
         x["status"] = "done"; save_orders(orders)
-        send(str(x["uid"]), f"🎉 <b>تم تنفيذ اوردرك!</b>\n\n🚀 {esc(x['service_name'])}\n📦 {esc(x['qty'])}\n🔗 {esc(x['link'])}\n\nشكراً لاستخدامك Hoot Boost ❤")
+        send(str(x["uid"]), f"🎉 <b>تم تنفيذ اوردرك!</b>\n\n🚀 {esc(x['service_name'])}\n📦 {esc(x['qty'])}\n🔗 {esc(x['link'])}\n\nشكراً لاستخدامك TopReach ❤")
         edit(chat_id, msg_id, f"✅ تم انهاء اوردر {esc(oid)}")
     elif data=="admin_back":
         admin_panel(chat_id)
