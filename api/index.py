@@ -80,13 +80,18 @@ def db_set(k, v):
         REDIS_DOWN = True
 
 def wipe_all():
+    users = get_users()
+    for uid in list(users.keys()):
+        db_set(f"boost:bal:{uid}", 0)
     db_set("boost:services", [])
     db_set("boost:custom_cats", {})
     db_set("boost:hidden_cats", [])
     db_set("boost:deleted_cats", [])
     db_set("boost:orders", [])
+    db_set("boost:topups", [])
+    db_set("boost:users", {})
 
-CAT_EMOJI = {"Instagram":"📸","TikTok":"🎶","Facebook":"👥","YouTube":"▶","Telegram":"✈","【entity-WhatsApp¦canonical_name=WhatsApp】":"💬","X":"𝕏","【entity-Spotify¦canonical_name=Spotify】":"🎵","Kwai":"🎬","Snapchat":"👻","Threads":"🧵"}
+CAT_EMOJI = {"【entity-Instagram¦canonical_name=Instagram】":"📸","TikTok":"🎶","【entity-Facebook¦canonical_name=Facebook】":"👥","YouTube":"▶","Telegram":"✈","【entity-WhatsApp¦canonical_name=WhatsApp】":"💬","X":"𝕏","【entity-Spotify¦canonical_name=Spotify】":"🎵","Kwai":"🎬","Snapchat":"👻","Threads":"🧵"}
 
 def get_services():
     p = db_get("boost:services", [])
@@ -197,13 +202,54 @@ def get_orders():
 def save_orders(v):
     db_set("boost:orders", v)
 
+# --- رصيد وشحن ومستخدمين ---
+def get_balance(uid):
+    v = db_get(f"boost:bal:{uid}", 0)
+    try:
+        return float(v)
+    except:
+        return 0
+
+def set_balance(uid, v):
+    db_set(f"boost:bal:{uid}", float(v))
+
+def add_balance(uid, amount):
+    nb = get_balance(uid) + float(amount)
+    set_balance(uid, nb)
+    return nb
+
+def get_topups():
+    v = db_get("boost:topups", [])
+    return v if isinstance(v, list) else []
+
+def save_topups(v):
+    db_set("boost:topups", v)
+
+def get_users():
+    v = db_get("boost:users", {})
+    return v if isinstance(v, dict) else {}
+
+def save_users(v):
+    db_set("boost:users", v)
+
+def register_user(uid, username="", first_name=""):
+    users = get_users()
+    uid = str(uid)
+    if uid not in users:
+        users[uid] = {"username": username or "", "name": first_name or "", "joined": time.strftime("%Y-%m-%d")}
+        save_users(users)
+    else:
+        if username and users[uid].get("username") != username:
+            users[uid]["username"] = username
+            save_users(users)
+
 def tg(m, d):
     try:
         requests.post(f"{API}/{m}", json=d, timeout=10)
     except:
         pass
 
-BOTTOM_KB = {"keyboard":[[{"text":"🏠 القائمة"},{"text":"🚀 خدمات التزويد"},{"text":"📋 طلباتي"}],[{"text":"👤 حسابي"},{"text":"🆘 الدعم"}]],"resize_keyboard":True,"is_persistent":True}
+BOTTOM_KB = {"keyboard":[[{"text":"🏠 القائمة"},{"text":"🚀 خدمات التزويد"},{"text":"📋 طلباتي"}],[{"text":"💰 شحن رصيد"},{"text":"👤 حسابي"}],[{"text":"🆘 الدعم"}]],"resize_keyboard":True,"is_persistent":True}
 
 def send(chat_id, text, kb=None, bottom=False):
     d = {"chat_id":chat_id,"text":text,"parse_mode":"HTML"}
@@ -246,6 +292,21 @@ def service_card(p, show_admin=False):
     admin_info = f"\n🆔 <b>ID:</b> {esc(p['id'])}" if show_admin else ""
     return f"━━━━━━━━━━━━━━\n{esc(cat_emoji(p['cat']))} <b>{esc(p['name'])}</b>\n━━━━━━━━━━━━━━\n\n💰 <b>السعر لكل 1000:</b> {esc(p['price'])} ج\n📦 <b>اقل كمية:</b> {esc(p['min'])}  |  <b>اكبر كمية:</b> {esc(p['max'])}\n📂 <b>القسم:</b> {esc(p['cat'])}  |  {status}{admin_info}\n\n📝 <b>الوصف:</b>\n{esc(p.get('desc',''))}\n\n⚠ <b>تنبيه:</b>\nالتنفيذ يدوي، بيتم خلال 24 ساعة بعد تأكيد الدفع."
 
+def topup_amounts_kb():
+    return [
+        [{"text":"50 ج","callback_data":"topup_amt:50"},{"text":"100 ج","callback_data":"topup_amt:100"}],
+        [{"text":"200 ج","callback_data":"topup_amt:200"},{"text":"500 ج","callback_data":"topup_amt:500"}],
+        [{"text":"1000 ج","callback_data":"topup_amt:1000"},{"text":"✏ مبلغ تاني","callback_data":"topup_custom"}],
+        [{"text":"❌ الغاء","callback_data":"topup_cancel"}],
+    ]
+
+def topup_pay_kb(amount):
+    return [
+        [{"text":"🟣 فودافون كاش","callback_data":"topup_pay_vod"}],
+        [{"text":"🟢 اتصالات كاش","callback_data":"topup_pay_ets"}],
+        [{"text":"⬅ رجوع","callback_data":"topup_start"}],
+    ]
+
 @app.route("/", methods=["GET","POST"])
 @app.route("/webhook", methods=["GET","POST"])
 @app.route("/api/index", methods=["GET","POST"])
@@ -276,14 +337,19 @@ def handle(upd):
         if not check_rate(uid):
             return
         tg("answerCallbackQuery", {"callback_query_id":q["id"]})
+        register_user(uid, q["from"].get("username",""), q["from"].get("first_name",""))
         handle_cb(uid, chat_id, msg_id, data)
         return
     if "message" in upd:
-        m = upd["message"]; uid = str(m["from"]["id"]); chat_id = m["chat"]["id"]; text = m.get("text","") or ""
+        m = upd["message"]; uid = str(m["from"]["id"]); chat_id = m["chat"]["id"]
+        text = m.get("text","") or m.get("caption","") or ""
+        has_photo = "photo" in m
         if not check_rate(uid):
             return
+        register_user(uid, m["from"].get("username",""), m["from"].get("first_name",""))
         if text.startswith("/start"):
-            send(chat_id, "👋 أهلاً بيك في <b>TopReach</b>\n\n🚀 خدمات تزويد لكل المنصات\n💰 الدفع فودافون كاش و اتصالات كاش\n⚡ التنفيذ يدوي بعد تأكيد الدفع", bottom=True)
+            bal = get_balance(uid)
+            send(chat_id, f"👋 أهلاً بيك في <b>TopReach</b>\n\n🚀 خدمات تزويد لكل المنصات\n💰 رصيدك: {bal} ج\n💳 الدفع فودافون كاش و اتصالات كاش\n⚡ التنفيذ يدوي بعد تأكيد الدفع", bottom=True)
             clear_state(uid)
         elif text.startswith("/wipe"):
             if is_admin(uid):
@@ -295,16 +361,23 @@ def handle(upd):
                 admin_panel(chat_id)
             else:
                 send(chat_id, "❌ انت مش أدمن.")
+        elif text.startswith("/balance"):
+            send(chat_id, f"💰 رصيدك: {get_balance(uid)} ج")
         else:
-            handle_text(uid, chat_id, text)
+            handle_text(uid, chat_id, text, has_photo)
 
 def admin_panel(chat_id):
     orders = get_orders()
     pending = [x for x in orders if x["status"]=="pending_admin"]
     inprog = [x for x in orders if x["status"]=="in_progress"]
-    send(chat_id, f"🛠 <b>لوحة الأدمن - TopReach</b>\n\n⏳ طلبات بانتظار تأكيد الدفع: {len(pending)}\n🔄 طلبات قيد التنفيذ: {len(inprog)}\n📦 إجمالي الخدمات: {len(get_services())}\n📋 إجمالي الاوردرات: {len(orders)}", [
+    topups = get_topups()
+    pending_top = [x for x in topups if x["status"]=="pending"]
+    users = get_users()
+    send(chat_id, f"🛠 <b>لوحة الأدمن - TopReach</b>\n\n⏳ طلبات بانتظار تأكيد الدفع: {len(pending)}\n🔄 طلبات قيد التنفيذ: {len(inprog)}\n💰 طلبات شحن معلقة: {len(pending_top)}\n👥 عدد المستخدمين: {len(users)}\n📦 إجمالي الخدمات: {len(get_services())}\n📋 إجمالي الاوردرات: {len(orders)}", [
         [{"text":f"⏳ طلبات الدفع ({len(pending)})","callback_data":"admin_orders"}],
         [{"text":f"🔄 قيد التنفيذ ({len(inprog)})","callback_data":"admin_inprog"}],
+        [{"text":f"💰 طلبات الشحن ({len(pending_top)})","callback_data":"admin_topups"}],
+        [{"text":"👥 المستخدمين","callback_data":"admin_users"}],
         [{"text":"📂 إدارة الأقسام","callback_data":"admin_cats"}],
         [{"text":"🛠 إدارة الخدمات","callback_data":"admin_manage"}],
         [{"text":"➕ إضافة خدمة","callback_data":"admin_add"}],
@@ -313,9 +386,123 @@ def admin_panel(chat_id):
     ])
 
 def handle_cb(uid, chat_id, msg_id, data):
-    admin_prefixes = ("admin_","cat_view:","cat_toggle:","cat_del:","cat_rename:","cat_emoji:","cat_add_new","ao_ok:","ao_no:","ao_done:","mcat:","mprod:","mdel:","medit_","mtoggle:","del:")
+    admin_prefixes = ("admin_","cat_view:","cat_toggle:","cat_del:","cat_rename:","cat_emoji:","cat_add_new","ao_ok:","ao_no:","ao_done:","mcat:","mprod:","mdel:","medit_","mtoggle:","del:","topup_ok:","topup_no:","user_view:","user_add:","user_deduct:")
     if data.startswith(admin_prefixes) and not is_admin(uid):
         edit(chat_id, msg_id, "❌ انت مش أدمن.")
+        return
+
+    # --- شحن رصيد - مستخدم ---
+    if data=="topup_start":
+        bal = get_balance(uid)
+        edit(chat_id, msg_id, f"💰 <b>شحن رصيد</b>\n\nرصيدك الحالي: {bal} ج\n\nاختار المبلغ اللي عايز تشحنو:", topup_amounts_kb())
+        return
+    if data.startswith("topup_amt:"):
+        try:
+            amt = float(data.split(":")[1])
+        except:
+            return
+        save_state(uid, {"step":"topup_choose_pay","topup_amount":amt})
+        edit(chat_id, msg_id, f"💰 هتشحن <b>{amt} ج</b>\n\nاختار طريقة الدفع:", topup_pay_kb(amt))
+        return
+    if data=="topup_custom":
+        save_state(uid, {"step":"topup_custom_amount"})
+        edit(chat_id, msg_id, "✏ اكتب المبلغ اللي عايز تشحنو بالجنيه:")
+        return
+    if data in ("topup_pay_vod","topup_pay_ets"):
+        st = get_state(uid)
+        if not st.get("topup_amount"):
+            edit(chat_id, msg_id, "ابدأ الشحن من الاول."); return
+        method = "فودافون كاش" if data=="topup_pay_vod" else "اتصالات كاش"
+        num = VOD_NUMBER if data=="topup_pay_vod" else ETS_NUMBER
+        st["pay_method"] = method
+        st["step"] = "topup_proof"
+        save_state(uid, st)
+        edit(chat_id, msg_id, f"حول {esc(st.get('topup_amount'))} ج على الرقم ده:\n{num}\n\nبعد ما تحول، ابعت هنا رقم العملية او صورة التحويل / رسالة التأكيد:")
+        return
+    if data=="topup_cancel":
+        clear_state(uid); edit(chat_id, msg_id, "❌ اتلغى الشحن.")
+        return
+    if data=="my_topups":
+        tops = [x for x in get_topups() if str(x["uid"])==str(uid)]
+        if not tops:
+            edit(chat_id, msg_id, "💰 مفيش طلبات شحن لسه."); return
+        mp = {"pending":"⏳ معلق","approved":"✅ تم","rejected":"❌ مرفوض"}
+        txt = "💰 <b>سجل الشحن:</b>\n\n"
+        for t in tops[-10:]:
+            txt += f"━━━━━━━━━━━━━━\n💰 {esc(t['amount'])} ج - {mp.get(t['status'], t['status'])}\n💳 {esc(t.get('pay_method',''))}\n🆔 {esc(t['tid'])}\n"
+        edit(chat_id, msg_id, txt, [[{"text":"⬅ حسابي","callback_data":"my_account"}]])
+        return
+    if data=="my_account":
+        orders = [x for x in get_orders() if str(x["uid"])==str(uid)]
+        tops = [x for x in get_topups() if str(x["uid"])==str(uid) and x["status"]=="approved"]
+        spent = sum([float(o.get("total",0)) for o in orders if o["status"]!="rejected"])
+        total_top = sum([float(t.get("amount",0)) for t in tops])
+        edit(chat_id, msg_id, f"👤 <b>حسابك</b>\n🆔 {esc(uid)}\n💰 رصيدك: {get_balance(uid)} ج\n📦 عدد طلباتك: {len(orders)}\n💸 اجمالي صرفك: {spent} ج\n💰 اجمالي شحنك: {total_top} ج", [[{"text":"💰 شحن رصيد","callback_data":"topup_start"},{"text":"📋 سجل الشحن","callback_data":"my_topups"}]])
+        return
+
+    # --- ادمن: شحن ---
+    if data=="admin_topups":
+        tops = [x for x in get_topups() if x["status"]=="pending"]
+        if not tops:
+            edit(chat_id, msg_id, "مفيش طلبات شحن معلقة.", [[{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}]]); return
+        kb = []
+        for t in tops:
+            kb.append([{"text":f"✅ قبول {esc(t['amount'])} ج - {esc(t['tid'])}","callback_data":f"topup_ok:{t['tid']}"}])
+            kb.append([{"text":f"❌ رفض - {esc(t['tid'])}","callback_data":f"topup_no:{t['tid']}"}])
+        kb.append([{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}])
+        edit(chat_id, msg_id, f"💰 <b>طلبات شحن معلقة: {len(tops)}</b>\n\nدوس قبول بعد ما تتأكد من التحويل.", kb)
+        for t in tops:
+            send(ADMIN_ID, f"💰 <b>طلب شحن {esc(t['tid'])}</b>\n\n💰 المبلغ: {esc(t['amount'])} ج\n💳 الدفع: {esc(t.get('pay_method',''))}\n🧾 الاثبات: {esc(t.get('proof',''))}\n🆔 العميل: {esc(t['uid'])}")
+        return
+    if data.startswith("topup_ok:"):
+        tid = data[9:]
+        tops = get_topups()
+        x = next((o for o in tops if o["tid"]==tid), None)
+        if not x:
+            edit(chat_id, msg_id, "طلب الشحن مش موجود."); return
+        x["status"] = "approved"; save_topups(tops)
+        nb = add_balance(x["uid"], x["amount"])
+        send(str(x["uid"]), f"✅ <b>تم شحن رصيدك!</b>\n\n💰 المبلغ: {esc(x['amount'])} ج\n💰 رصيدك الجديد: {nb} ج\n\nدلوقتي تقدر تطلب بالرصيد.")
+        edit(chat_id, msg_id, f"✅ تم قبول شحن {esc(tid)} - {esc(x['amount'])} ج للعميل {esc(x['uid'])}")
+        return
+    if data.startswith("topup_no:"):
+        tid = data[9:]
+        tops = get_topups()
+        x = next((o for o in tops if o["tid"]==tid), None)
+        if not x:
+            edit(chat_id, msg_id, "طلب الشحن مش موجود."); return
+        x["status"] = "rejected"; save_topups(tops)
+        send(str(x["uid"]), f"❌ <b>تم رفض طلب الشحن {esc(tid)}</b>\n\nتواصل مع الدعم: {SUPPORT}")
+        edit(chat_id, msg_id, f"❌ تم رفض شحن {esc(tid)}")
+        return
+
+    # --- ادمن: مستخدمين ---
+    if data=="admin_users":
+        users = get_users()
+        if not users:
+            edit(chat_id, msg_id, "مفيش مستخدمين لسه.", [[{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}]]); return
+        kb = []
+        for u, info in list(users.items())[-10:]:
+            kb.append([{"text":f"👤 {esc(info.get('name') or info.get('username') or u)} - {get_balance(u)} ج","callback_data":f"user_view:{u}"}])
+        kb.append([{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}])
+        edit(chat_id, msg_id, f"👥 <b>اخر {len(kb)-1} مستخدمين:</b>\n\nدوس على اي مستخدم عشان تعدل رصيده:", kb)
+        return
+    if data.startswith("user_view:"):
+        target = data[10:]
+        users = get_users()
+        info = users.get(target, {})
+        orders = [x for x in get_orders() if str(x["uid"])==str(target)]
+        edit(chat_id, msg_id, f"👤 <b>مستخدم {esc(target)}</b>\n\nالاسم: {esc(info.get('name',''))}\nاليوزر: @{esc(info.get('username',''))}\n💰 الرصيد: {get_balance(target)} ج\n📦 طلباته: {len(orders)}", [
+            [{"text":"➕ اضافة رصيد","callback_data":f"user_add:{target}"}],
+            [{"text":"➖ خصم رصيد","callback_data":f"user_deduct:{target}"}],
+            [{"text":"⬅ المستخدمين","callback_data":"admin_users"}],
+        ])
+        return
+    if data.startswith("user_add:"):
+        target = data[9:]; save_state(uid, {"step":"admin_add_bal","target":target}); edit(chat_id, msg_id, f"اكتب المبلغ اللي عايز تضيفو لرصيد {esc(target)}:")
+        return
+    if data.startswith("user_deduct:"):
+        target = data[12:]; save_state(uid, {"step":"admin_deduct_bal","target":target}); edit(chat_id, msg_id, f"اكتب المبلغ اللي عايز تخصمو من رصيد {esc(target)}:")
         return
 
     # --- ادمن: اوردرات ---
@@ -505,7 +692,7 @@ def handle_cb(uid, chat_id, msg_id, data):
             return
         save_state(uid, {"step":"order_link","service_id":pid})
         edit(chat_id, msg_id, f"🔗 <b>ابعت لينك الحساب او البوست</b>\n\n🚀 الخدمة: {esc(p['name'])}\n📦 اقل كمية: {esc(p['min'])} - اكبر كمية: {esc(p['max'])}\n\nتأكد ان اللينك صح وان الحساب عام مش خاص.")
-    elif data.startswith("order_confirm:"):
+    elif data.startswith("order_confirm:") or data=="order_pay_cash":
         st = get_state(uid)
         if not st.get("service_id"):
             edit(chat_id, msg_id, "الطلب اتلغى، ابدأ من الاول."); return
@@ -514,6 +701,25 @@ def handle_cb(uid, chat_id, msg_id, data):
             [{"text":"🟢 اتصالات كاش","callback_data":"pay_ets"}],
             [{"text":"❌ الغاء","callback_data":"order_cancel"}],
         ])
+    elif data=="order_pay_balance":
+        st = get_state(uid)
+        if not st.get("service_id"):
+            edit(chat_id, msg_id, "الطلب اتلغى، ابدأ من الاول."); return
+        prods = get_services(); p = next((x for x in prods if x["id"]==st["service_id"]), None)
+        if not p:
+            edit(chat_id, msg_id, "الخدمة مش موجودة."); return
+        bal = get_balance(uid)
+        total = st.get("total", 0)
+        if bal < total:
+            edit(chat_id, msg_id, f"❌ رصيدك غير كافي!\n\n💰 رصيدك: {bal} ج\n💰 المطلوب: {total} ج\n\nاشحن الاول.", [[{"text":"💰 شحن رصيد","callback_data":"topup_start"}]])
+            return
+        set_balance(uid, bal - total)
+        orders = get_orders()
+        oid = "B" + str(len(orders)+1000)
+        new_order = {"oid":oid,"uid":uid,"service_id":st["service_id"],"service_name":p["name"],"cat":p["cat"],"link":st["link"],"qty":st["qty"],"total":total,"pay_method":"الرصيد","proof":"مدفوع بالرصيد","status":"in_progress"}
+        orders.append(new_order); save_orders(orders); clear_state(uid)
+        edit(chat_id, msg_id, f"✅ <b>تم الطلب بالرصيد!</b>\n\n🆔 الاوردر: {esc(oid)}\n🚀 {esc(p['name'])}\n📦 {esc(st['qty'])}\n💰 اتخصم: {esc(total)} ج\n💰 رصيدك الجديد: {get_balance(uid)} ج\n\nالاوردر قيد التنفيذ.")
+        send(ADMIN_ID, f"📦 <b>اوردر جديد بالرصيد {esc(oid)}</b>\n\n🚀 {esc(p['name'])}\n🔗 {esc(st['link'])}\n📦 {esc(st['qty'])}\n💰 {esc(total)} ج - مدفوع بالرصيد\n🆔 {esc(uid)}\n\nروح اطلب من المنصة بايدك.")
     elif data in ("pay_vod","pay_ets"):
         st = get_state(uid)
         method = "فودافون كاش" if data=="pay_vod" else "اتصالات كاش"
@@ -525,7 +731,7 @@ def handle_cb(uid, chat_id, msg_id, data):
     elif data=="order_cancel":
         clear_state(uid); edit(chat_id, msg_id, "❌ اتلغى الطلب.")
 
-def handle_text(uid, chat_id, text):
+def handle_text(uid, chat_id, text, has_photo=False):
     if text in ("🏠 القائمة","القائمة"):
         kb = cats_kb()
         if not kb:
@@ -536,6 +742,9 @@ def handle_text(uid, chat_id, text):
         if not kb:
             send(chat_id, "🛒 <b>مفيش خدمات خالص لسه</b>"); return
         send(chat_id, "🚀 <b>خدمات التزويد - اختر قسم:</b>", kb); return
+    if text in ("💰 شحن رصيد","شحن رصيد"):
+        bal = get_balance(uid)
+        send(chat_id, f"💰 <b>شحن رصيد</b>\n\nرصيدك الحالي: {bal} ج\n\nاختار المبلغ:", topup_amounts_kb()); return
     if text in ("📋 طلباتي","طلباتي"):
         orders = [x for x in get_orders() if str(x["uid"])==str(uid)]
         if not orders:
@@ -547,13 +756,61 @@ def handle_text(uid, chat_id, text):
         send(chat_id, txt); return
     if text in ("👤 حسابي","حسابي"):
         orders = [x for x in get_orders() if str(x["uid"])==str(uid)]
-        send(chat_id, f"👤 <b>حسابك</b>\n🆔 {esc(uid)}\n📦 عدد طلباتك: {len(orders)}"); return
+        tops = [x for x in get_topups() if str(x["uid"])==str(uid) and x["status"]=="approved"]
+        spent = sum([float(o.get("total",0)) for o in orders if o["status"]!="rejected"])
+        total_top = sum([float(t.get("amount",0)) for t in tops])
+        send(chat_id, f"👤 <b>حسابك</b>\n🆔 {esc(uid)}\n💰 رصيدك: {get_balance(uid)} ج\n📦 عدد طلباتك: {len(orders)}\n💸 اجمالي صرفك: {spent} ج\n💰 اجمالي شحنك: {total_top} ج", [[{"text":"💰 شحن رصيد","callback_data":"topup_start"},{"text":"📋 سجل الشحن","callback_data":"my_topups"}]]); return
     if text in ("🆘 الدعم","الدعم"):
         send(chat_id, f"🆘 الدعم: {SUPPORT}"); return
 
     st = get_state(uid); step = st.get("step")
     if not step:
+        # لو بعت صورة من غير طلب، تجاهل
+        if has_photo:
+            return
         send(chat_id, "استخدم القائمة بالأسفل."); return
+
+    # --- شحن: مبلغ مخصص ---
+    if step=="topup_custom_amount":
+        v = valid_amount(text)
+        if v is None:
+            send(chat_id, "اكتب رقم أكبر من صفر"); return
+        st["topup_amount"] = v; st["step"] = "topup_choose_pay"; save_state(uid, st)
+        send(chat_id, f"💰 هتشحن <b>{v} ج</b>\n\nاختار طريقة الدفع:", topup_pay_kb(v)); return
+    # --- شحن: اثبات ---
+    if step=="topup_proof":
+        proof = text.strip() if text.strip() else "صورة اثبات"
+        if has_photo and not text.strip():
+            proof = "صورة اثبات التحويل"
+        if len(proof) < 2:
+            send(chat_id, "ابعت اثبات صح - رقم العملية او صورة التحويل."); return
+        tops = get_topups()
+        tid = "T" + str(len(tops)+1000)
+        new_top = {"tid":tid,"uid":uid,"amount":st.get("topup_amount"),"pay_method":st.get("pay_method",""),"proof":proof[:300],"status":"pending"}
+        tops.append(new_top); save_topups(tops); clear_state(uid)
+        send(chat_id, f"⏳ <b>تم استلام طلب الشحن!</b>\n\n🆔 {esc(tid)}\n💰 {esc(new_top['amount'])} ج\n\nفي انتظار تأكيد الادمن، وهبعتلك لما يضاف الرصيد.")
+        send(ADMIN_ID, f"💰 <b>طلب شحن جديد {esc(tid)}</b>\n\n💰 {esc(new_top['amount'])} ج\n💳 {esc(new_top['pay_method'])}\n🧾 {esc(proof)}\n🆔 {esc(uid)}")
+        return
+    # --- ادمن: تعديل رصيد ---
+    if step in ("admin_add_bal","admin_deduct_bal"):
+        if not is_admin(uid):
+            clear_state(uid); return
+        v = valid_amount(text)
+        if v is None:
+            send(chat_id, "اكتب رقم أكبر من صفر"); return
+        target = st.get("target")
+        if step=="admin_add_bal":
+            nb = add_balance(target, v)
+            send(chat_id, f"✅ اتضاف {v} ج لرصيد {target}\nرصيده الجديد: {nb} ج")
+            send(str(target), f"✅ تم اضافة {v} ج لرصيدك\n💰 رصيدك الجديد: {nb} ج")
+        else:
+            nb = get_balance(target) - v
+            if nb < 0:
+                nb = 0
+            set_balance(target, nb)
+            send(chat_id, f"✅ اتخصم {v} ج من رصيد {target}\nرصيده الجديد: {nb} ج")
+            send(str(target), f"➖ تم خصم {v} ج من رصيدك\n💰 رصيدك الجديد: {nb} ج")
+        clear_state(uid); return
 
     # --- اقسام ---
     if step=="cat_add_name":
@@ -678,13 +935,23 @@ def handle_text(uid, chat_id, text):
             send(chat_id, f"الكمية لازم تبقا بين {esc(p['min'])} و {esc(p['max'])}"); return
         total = round(p["price"] * qty / 1000, 2)
         st["qty"]=qty; st["total"]=total; st["step"]="order_confirm"; save_state(uid, st)
-        send(chat_id, f"🧾 <b>تأكيد الطلب</b>\n\n🚀 {esc(p['name'])}\n🔗 {esc(st['link'])}\n📦 الكمية: {esc(qty)}\n💰 <b>السعر النهائي: {esc(total)} ج</b>\n\nلو تمام دوس تأكيد واختار طريقة الدفع.", [[{"text":"✅ تأكيد واختيار الدفع","callback_data":"order_confirm:ok"}],[{"text":"❌ الغاء","callback_data":"order_cancel"}]])
+        bal = get_balance(uid)
+        kb = []
+        if bal >= total:
+            kb.append([{"text":f"✅ اطلب بالرصيد - {total} ج (رصيدك {bal} ج)","callback_data":"order_pay_balance"}])
+        kb.append([{"text":"💳 دفع كاش للاوردر ده","callback_data":"order_pay_cash"}])
+        kb.append([{"text":"💰 شحن رصيد","callback_data":"topup_start"}])
+        kb.append([{"text":"❌ الغاء","callback_data":"order_cancel"}])
+        send(chat_id, f"🧾 <b>تأكيد الطلب</b>\n\n🚀 {esc(p['name'])}\n🔗 {esc(st['link'])}\n📦 الكمية: {esc(qty)}\n💰 <b>السعر النهائي: {esc(total)} ج</b>\n💰 <b>رصيدك: {esc(bal)} ج</b>\n\nاختار طريقة الدفع:", kb)
         return
     if step=="order_proof":
+        proof = text.strip() if text.strip() else "صورة اثبات"
+        if has_photo and not text.strip():
+            proof = "صورة اثبات التحويل"
         orders = get_orders()
         oid = "B" + str(len(orders)+1000)
         prods = get_services(); p = next((x for x in prods if x["id"]==st["service_id"]), None)
-        new_order = {"oid":oid,"uid":uid,"service_id":st["service_id"],"service_name":p["name"] if p else "خدمة","cat":p["cat"] if p else "","link":st["link"],"qty":st["qty"],"total":st["total"],"pay_method":st.get("pay_method",""),"proof":text[:300],"status":"pending_admin"}
+        new_order = {"oid":oid,"uid":uid,"service_id":st["service_id"],"service_name":p["name"] if p else "خدمة","cat":p["cat"] if p else "","link":st["link"],"qty":st["qty"],"total":st["total"],"pay_method":st.get("pay_method",""),"proof":proof[:300],"status":"pending_admin"}
         orders.append(new_order); save_orders(orders); clear_state(uid)
         send(chat_id, f"⏳ <b>تم استلام طلبك!</b>\n\n🆔 الاوردر: {esc(oid)}\n🚀 {esc(new_order['service_name'])}\n💰 {esc(new_order['total'])} ج\n\nفي انتظار تأكيد الادمن للدفع، وهبعتلك لما يبدأ التنفيذ.")
         send(ADMIN_ID, f"📦 <b>اوردر جديد {esc(oid)}</b>\n\n🚀 {esc(new_order['service_name'])}\n🔗 {esc(new_order['link'])}\n📦 {esc(new_order['qty'])}\n💰 {esc(new_order['total'])} ج\n💳 {esc(new_order['pay_method'])}\n🧾 {esc(new_order['proof'])}\n🆔 {esc(uid)}")
