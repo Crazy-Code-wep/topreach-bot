@@ -195,7 +195,9 @@ def ckb():
  kb=[];row=[]
  for idx,c in enumerate(cats):
   cnt=len([x for x in ps if cc(x["cat"])==c])
-  row.append({"text":f"{cem(c)} {c} ({cnt})","callback_data":f"c{idx}"})
+  # FIX: use gall() index, not filtered-list index - else Facebook (filtered 0) opens Instagram (gall 0)
+  gi=gall().index(c) if c in gall() else idx
+  row.append({"text":f"{cem(c)} {c} ({cnt})","callback_data":f"c{gi}"})
   if len(row)==2: kb.append(row);row=[]
  if row: kb.append(row)
  kb.append([{"text":"🏠 القائمة","callback_data":"home"}])
