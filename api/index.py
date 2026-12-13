@@ -286,7 +286,7 @@ def handle(upd):
     if str(x["id"])==pid: p=x;break
    if not p: edit(cid,mid,"الخدمة مش موجودة",ckb());return
    sst(uid,{"step":"ord_link","pid":pid})
-   edit(cid,mid,card(p)+"\n\n🔗 <b>ابعت لينك البوست / الحساب لخدمة التزويد</b>\nلازم يبدأ بـ https://",[[{"text":"❌ الغاء","callback_data":"cx"}]]);return
+   edit(cid,mid,card(p)+"\n\n1️⃣ <b>الخطوة 1 من 3: ابعت لينك البوست / الحساب</b>\n👇 ابعته في رسالة لوحده ولازم يبدأ بـ https://\nمثال: https://facebook.com/username",[[{"text":"❌ الغاء","callback_data":"cx"}]]);return
   if data=="cx": cst(uid);edit(cid,mid,start_msg(uid),[[{"text":"🚀 خدمات التزويد","callback_data":"shop"}]]);return
   # order pay buttons - THE FIXED ONES
   if data=="opb":
@@ -544,7 +544,7 @@ def handle(upd):
    if str(x["id"])==str(pid): p=x;break
   if not p: cst(uid);send(cid,"الخدمة مش موجودة");return
   sst(uid,{**st,"step":"ord_qty","link":text})
-  send(cid,f"📦 <b>اكتب الكمية من {p['min']} لـ {p['max']}:</b>");return
+  send(cid,f"2️⃣ <b>الخطوة 2 من 3: اكتب الكمية من {p['min']} لـ {p['max']}:</b>\n👇 اكتب رقم بس، مثال: 1000");return
  if step=="ord_qty":
   q=vi(text);pid=st.get("pid");p=None
   for x in gsv():
@@ -554,7 +554,7 @@ def handle(upd):
   total=round(float(p["price"])*q/1000,2)
   sst(uid,{**st,"step":"ord_pay","qty":q,"total":total})
   bal=gbal(uid)
-  send(cid,f"💰 <b>الاجمالي: {total} ج</b>\n\nاختر طريقة الدفع:",kb=[[{"text":f"💰 ادفع من الرصيد ({bal} ج)","callback_data":"opb"}],[{"text":"💳 ادفع كاش (فودافون / اتصالات)","callback_data":"opc"}],[{"text":"❌ الغاء","callback_data":"cx"}]]);return
+  send(cid,f"3️⃣ <b>الخطوة 3 من 3: الاجمالي: {total} ج</b>\n\nاختر طريقة الدفع:",kb=[[{"text":f"💰 ادفع من الرصيد ({bal} ج)","callback_data":"opb"}],[{"text":"💳 ادفع كاش (فودافون / اتصالات)","callback_data":"opc"}],[{"text":"❌ الغاء","callback_data":"cx"}]]);return
  if step=="ord_proof":
   if len(text)<3: send(cid,"ابعت رقم العملية او صورة الاثبات");return
   pid=st.get("pid");p=None
