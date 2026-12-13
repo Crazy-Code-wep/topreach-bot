@@ -173,10 +173,8 @@ def ans(cb,text=""):
 BT={"keyboard":[[{"text":"🏠 القائمة"},{"text":"🚀 خدمات التزويد"},{"text":"📋 طلباتي"}],[{"text":"💰 شحن رصيد"},{"text":"👤 حسابي"}],[{"text":"🆘 الدعم"}]],"resize_keyboard":True,"is_persistent":True}
 def send(cid,t,kb=None,bt=False):
  d={"chat_id":cid,"text":t,"parse_mode":"HTML"}
- # FIX: inline wins - BT was overwriting inline keyboards and made 'اختر المنصة' empty
- # bottom keyboard is persistent, it stays even when we send inline only
  if kb: d["reply_markup"]={"inline_keyboard":kb}
- elif bt: d["reply_markup"]=BT
+ if bt: d["reply_markup"]=BT
  tg("sendMessage",d)
 def edit(cid,mid,t,kb=None):
  d={"chat_id":cid,"message_id":mid,"text":t,"parse_mode":"HTML"}
@@ -349,22 +347,18 @@ def handle(upd):
   edit(cid,mid,"الزرار ده مش شغال دلوقتي، جرب /start",[[{"text":"🏠 القائمة","callback_data":"home"}]]);return
 
 def handle_admin_cb(uid,cid,mid,data,q):
- # robust toggle: handle old/new formats: mt189885, mt:189885, toggle:189885, tog189885, تشغيل...
+ # fix toggle old/new formats without changing design
  import re as _re
  _m=_re.search(r'(\d{4,})', data or "")
  _low=(data or "").lower()
- if ("toggle" in _low or "tog" in _low or _low.startswith("mt") or _low.startswith("t:") or "تشغيل" in data) and _m and not data.startswith("tk") and not data.startswith("tn") and not data.startswith("tv"):
+ if ("toggle" in _low or "tog" in _low or _low.startswith("mt") or "تشغيل" in data) and _m and not data.startswith("tk") and not data.startswith("tn") and not data.startswith("tv"):
   pid=_m.group(1);sv=gsv()
   for pp in sv:
    if str(pp["id"])==pid:
     pp["active"]=not pp.get("active",True);ssv(sv)
     edit(cid,mid,f"تم {'تشغيل' if pp['active'] else 'ايقاف'} {pp['name']}")
-    # show card again
     return handle_admin_cb(uid,cid,mid,f"mv{pid}",q)
   edit(cid,mid,"الخدمة مش موجودة");return True
- # robust delete/edit old formats
- if ("delete" in _low or "del" in _low or "حذف" in data) and _m and not data.startswith("md"):
-  pid=_m.group(1);sv=[x for x in gsv() if str(x["id"])!=pid];ssv(sv);edit(cid,mid,"🗑 تم حذف الخدمة");return handle_admin_cb(uid,cid,mid,"am",q)
 
  if data=="ao":
   ords=[o for o in god() if o.get("status") in ["pending","waiting","in_progress"]]
@@ -514,7 +508,7 @@ def handle(upd):
   send(cid,"ابعت الصورة وانت في خطوة الدفع");return
  if not text: return
  if text=="/start":
-  cst(uid);send(cid,start_msg(uid),kb=[[{"text":"🚀 خدمات التزويد","callback_data":"shop"}],[{"text":"💰 شحن رصيد","callback_data":"tst"},{"text":"👤 حسابي","callback_data":"acc"}],[{"text":"📋 طلباتي","callback_data":"my"}]],bt=True);return
+  cst(uid);send(cid,start_msg(uid),bt=True);return
  if text=="/admin":
   if adm(uid): apanel(cid)
   else: send(cid,"❌ مش مسموح ليك تدخل لوحة الادمن");return
@@ -523,8 +517,8 @@ def handle(upd):
   return
  # bottom keyboard
  if text in ["🏠 القائمة","القائمة"]:
-  send(cid,start_msg(uid),kb=[[{"text":"🚀 خدمات التزويد","callback_data":"shop"}],[{"text":"💰 شحن رصيد","callback_data":"tst"},{"text":"👤 حسابي","callback_data":"acc"}]],bt=True);return
- if text in ["🚀 خدمات التزويد","خدمات التزويد"]: send(cid,"🚀 <b>اختر المنصة:</b>",ckb(),bt=True);return
+  send(cid,start_msg(uid),bt=True);return
+ if text in ["🚀 خدمات التزويد","خدمات التزويد"]: send(cid,"🚀 <b>اختر المنصة:</b>",ckb());return
  if text in ["📋 طلباتي","طلباتي"]:
   ords=[o for o in god() if str(o.get("user"))==uid]
   if not ords: send(cid,"📋 ماعندكش طلبات لسه",bt=True);return
@@ -626,7 +620,6 @@ def handle(upd):
    tuid=text.strip();info=gus().get(tuid)
    if not info: send(cid,"❌ المستخدم مش موجود");cst(uid);return
    bal=gbal(tuid);send(cid,f"👤 <b>مستخدم {tuid}</b>\n\nاسم: {es(info.get('name',''))}\nيوزر: @{es(info.get('username',''))}\n💰 الرصيد: {bal} ج",kb=[[{"text":"➕ إضافة رصيد","callback_data":f"ub{tuid}"},{"text":"➖ خصم","callback_data":f"ud{tuid}"}]]);cst(uid);return
- # text fallback for old keyboard buttons: تشغيل/ايقاف - حذف - تعديل السعر
  if "تشغيل" in text or "ايقاف" in text or text.strip() in ["🔄 تشغيل / ايقاف","تشغيل / ايقاف"]:
   st2=gst(uid);pid2=st2.get("pid")
   if pid2:
@@ -634,10 +627,4 @@ def handle(upd):
    for pp in sv2:
     if str(pp["id"])==str(pid2): pp["active"]=not pp.get("active",True);ssv(sv2);send(cid,f"تم {'تشغيل' if pp['active'] else 'ايقاف'} {pp['name']} ✅",bt=True);return
   send(cid,"افتح الخدمة من إدارة المنتجات الأول وبعدين دوس تشغيل / ايقاف",bt=True);return
- if "حذف" in text and gst(uid).get("pid"):
-  pid2=gst(uid).get("pid");sv2=[x for x in gsv() if str(x["id"])!=str(pid2)];ssv(sv2);cst(uid);send(cid,"🗑 تم حذف الخدمة",bt=True);return
- if "تعديل السعر" in text and gst(uid).get("pid"):
-  sst(uid,{"step":"edit_price","pid":gst(uid).get("pid")});send(cid,"✏ اكتب السعر الجديد لكل 1000:",bt=True);return
- if "المنتجات" in text and adm(uid):
-  apanel(cid);return
  send(cid,"مش فاهم الرسالة دي، دوس /start",bt=True)
