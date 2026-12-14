@@ -932,10 +932,11 @@ def handle_cb(uid, cid, mid, data):
         pl = data[5:]
         services = get_services()
         counts = {}
+        hidden_subs = set(get_hidden_subs())
         for item in services:
             if item.get("platform") == pl and not item.get("hidden"):
                 sub_name = item.get("sub", "")
-                if sub_name and not is_sub_hidden(pl, sub_name):
+                if sub_name and f"{pl}|{sub_name}" not in hidden_subs:
                     counts[sub_name] = counts.get(sub_name, 0) + 1
         kb = []
         for sub, cnt in counts.items():
