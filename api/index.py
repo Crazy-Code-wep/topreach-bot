@@ -1057,8 +1057,8 @@ def handle_cb(uid, cid, mid, data):
         s = next((x for x in get_services() if x["id"] == sid), None)
         if not s or s.get("hidden") or is_sub_hidden(s["platform"], s.get("sub", "")): return
         key = __import__("hashlib").sha1((str(s["platform"]) + "\0" + str(s.get("sub", ""))).encode("utf-8")).hexdigest()[:12]
-        tg("deleteMessage", {"chat_id": cid, "message_id": mid})
         send(cid, service_card(s), [[{"text": "🛒 اطلب الآن", "callback_data": f"buy:{sid}"}], [{"text": "⬅ رجوع", "callback_data": f"subp:{key}:{page}"}]])
+        tg("deleteMessage", {"chat_id": cid, "message_id": mid})
     elif data.startswith("buy:"):
         sid = data[4:]; s = next((x for x in get_services() if x["id"] == sid), None)
         if not s or s.get("hidden"): return
