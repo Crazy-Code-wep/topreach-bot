@@ -671,6 +671,23 @@ def plats_kb(prefix="plat:"):
         if len(row) == 2: kb.append(row); row = []
     if row: kb.append(row)
     return kb
+
+def customer_plats_page(page=0):
+    # Keep the customer platform menu short enough to fit on a phone screen.
+    all_rows = plats_kb()
+    per_page = 8
+    total_pages = max(1, (len(all_rows) + per_page - 1) // per_page)
+    page = max(0, min(int(page), total_pages - 1))
+    kb = all_rows[page * per_page:(page + 1) * per_page]
+    if total_pages > 1:
+        nav = []
+        if page > 0:
+            nav.append({"text": "⬅ السابق", "callback_data": f"plats_page:{page - 1}"})
+        nav.append({"text": f"{page + 1}/{total_pages}", "callback_data": "plats_page:0"})
+        if page < total_pages - 1:
+            nav.append({"text": "التالي ➡", "callback_data": f"plats_page:{page + 1}"})
+        kb.append(nav)
+    return kb
 @app.route("/", methods=["GET", "POST"])
 @app.route("/webhook", methods=["GET", "POST"])
 @app.route("/api/index", methods=["GET", "POST"])
@@ -1077,8 +1094,13 @@ def handle_cb(uid, cid, mid, data):
         edit(cid, mid, txt, [[{"text": "⬅ لوحة الأدمن", "callback_data": "admin_back"}]])
     elif data == "admin_add": save_state(uid, {"step": "add_name"}); edit(cid, mid, "➕ ابعت اسم الخدمة:")
     elif data in ("menu_services", "menu_shop"):
-        kb = plats_kb()
+        kb = customer_plats_page(0)
         if not kb: edit(cid, mid, "🛒 <b>المتجر فاضي</b>"); return
+        edit(cid, mid, "🚀 <b>خدمات التزويد - اختر المنصة:</b>", kb)
+    elif data.startswith("plats_page:"):
+        try: page = int(data.split(":", 1)[1])
+        except: page = 0
+        kb = customer_plats_page(page)
         edit(cid, mid, "🚀 <b>خدمات التزويد - اختر المنصة:</b>", kb)
     elif data.startswith("plat:"):
         pl = data[5:]
@@ -1214,7 +1236,7 @@ def handle_text(uid, cid, text):
             else: send(cid, "❌ انت مش أدمن.")
             return
     if text in ("🏠 القائمة", "القائمة", "🚀 خدمات التزويد", "خدمات التزويد"):
-        kb = plats_kb()
+        kb = customer_plats_page(0)
         if not kb: send(cid, "🛒 <b>المتجر فاضي</b>"); return
         send(cid, "🚀 <b>خدمات التزويد - اختر المنصة:</b>", kb); return
     if text in ("💰 شحن رصيد", "شحن رصيد"): send(cid, "💰 <b>شحن رصيد</b>", [[{"text": "🟣 فودافون كاش", "callback_data": "topup_vod"}, {"text": "🟢 اتصالات كاش", "callback_data": "topup_ets"}]]); return
