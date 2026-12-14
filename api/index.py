@@ -2,7 +2,7 @@ import os,json,requests,html,time
 from flask import Flask,request,jsonify
 app=Flask(__name__)
 BOT=os.environ.get("BOT_TOKEN","");AID=os.environ.get("ADMIN_ID","");UURL=os.environ.get("UPSTASH_REDIS_REST_URL","");UTOK=os.environ.get("UPSTASH_REDIS_REST_TOKEN","")
-API="https://api."+"tele"+"gram"+".org/bot"+BOT;SUP="@hamedanany";VOD="01001399284";ETS="01116335907"
+API="https://api."+"tele"+"gram"+".org/bot"+BOT+"/";SUP="@hamedanany";VOD="01001399284";ETS="01116335907"
 MEM={};RATE={};DOWN=False
 try:
  from upstash_redis import Redis
