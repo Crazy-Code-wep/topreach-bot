@@ -468,6 +468,16 @@ def supplier_rate_egp(rate):
     cfg = supplier_cfg()
     fx = float(cfg.get("usd_egp", 0) or 0)
     return round(float(rate) * fx, 4) if fx > 0 else 0.0
+def supplier_sale_price(cost, margin=None, minimum_profit=None):
+    cfg = supplier_cfg()
+    if margin is None:
+        margin = float(cfg.get("default_margin_pct", 50) or 50)
+    if minimum_profit is None:
+        minimum_profit = float(cfg.get("minimum_profit_per_1000", 3) or 3)
+    cost = max(0.0, float(cost or 0))
+    margin_price = cost * (1 + max(0.0, float(margin)) / 100)
+    minimum_price = cost + max(0.0, float(minimum_profit))
+    return round(max(margin_price, minimum_price), 2)
 def import_all_supplier_services():
     catalog = db_get("topreach:supplier:jtsmmpanel:services", [])
     if not isinstance(catalog, list) or not catalog:
@@ -475,7 +485,8 @@ def import_all_supplier_services():
     services = get_services()
     linked = {str(x.get("supplier_service_id")) for x in services if x.get("supplier") == "jtsmmpanel"}
     cfg = supplier_cfg()
-    margin = float(cfg.get("default_margin_pct", 30) or 30)
+    margin = float(cfg.get("default_margin_pct", 50) or 50)
+    minimum_profit = float(cfg.get("minimum_profit_per_1000", 3) or 3)
     fx = float(cfg.get("usd_egp", 0) or 0)
     activated = 0
     for item in services:
@@ -487,7 +498,7 @@ def import_all_supplier_services():
             rate_usd = float(item.get("supplier_rate_usd", 0) or 0)
             if rate_usd > 0 and fx > 0:
                 item["cost"] = round(rate_usd * fx, 4)
-                item["price"] = round(item["cost"] * (1 + margin / 100), 2)
+                item["price"] = supplier_sale_price(item["cost"], margin, minimum_profit)
         except (TypeError, ValueError): pass
     added = 0
     skipped = 0
@@ -519,19 +530,20 @@ def import_all_supplier_services():
             rate_usd = float(x.get("rate", 0) or 0)
             cost_egp = round(rate_usd * fx, 4)
             if rate_usd <= 0 or cost_egp <= 0: raise ValueError("تكلفة المورد غير صالحة")
-            sale_price = round(cost_egp * (1 + margin / 100), 2)
+            sale_price = supplier_sale_price(cost_egp, margin, minimum_profit)
             minimum = max(1, int(float(x.get("min", 1) or 1)))
             maximum = max(minimum, int(float(x.get("max", 100000) or 100000)))
         except (TypeError, ValueError):
             skipped += 1
             continue
-        services.append({"id":str(next_id),"name":name,"platform":platform,"sub":sub,"price":sale_price,"cost":cost_egp,"supplier_rate_usd":rate_usd,"min":minimum,"max":maximum,"desc":f"خدمة مستوردة | زيادة سعر افتراضية {margin:g}% فوق التكلفة | معرف المورد: {sid}","hidden":False,"supplier":"jtsmmpanel","supplier_service_id":sid,"api_enabled":True,"needs_review":False})
+        services.append({"id":str(next_id),"name":name,"platform":platform,"sub":sub,"price":sale_price,"cost":cost_egp,"supplier_rate_usd":rate_usd,"min":minimum,"max":maximum,"desc":f"خدمة مستوردة | زيادة {margin:g}% أو حد أدنى ربح {minimum_profit:g} ج/1000 أيهما أعلى | معرف المورد: {sid}","hidden":False,"supplier":"jtsmmpanel","supplier_service_id":sid,"api_enabled":True,"needs_review":False})
         next_id += 1
         linked.add(sid)
         added += 1
     if custom_changed: save_custom(custom)
     save_services(services)
     cfg["default_margin_pct"] = margin
+    cfg["minimum_profit_per_1000"] = minimum_profit
     cfg["bulk_imported_at"] = int(time.time())
     save_supplier_cfg(cfg)
     return added, skipped, margin, activated, len(catalog)
@@ -551,6 +563,7 @@ def api_settings_text():
             f"🗓 آخر تحديث لسعر الصرف: {fx_time}\n"
             f"🧾 المصدر: <a href='https://www.exchangerate-api.com'>ExchangeRate-API</a>\n"
             f"🧪 حالة الاتصال: {tested}{bal_txt}\n"
+            f"📈 تسعير الخدمات: زيادة {float(cfg.get('default_margin_pct', 50) or 50):g}% أو ربح أدنى {float(cfg.get('minimum_profit_per_1000', 3) or 3):g} ج لكل 1000 (الأعلى)\n"
             f"⚙️ وضع التشغيل الحالي: {'🤖 تلقائي' if mode == 'automatic' else '🖐 يدوي'}\n\n"
             "ملحوظة: اختبار الاتصال وجلب الخدمات لا يرسلان أي طلبات شراء.")
 def api_settings_kb():
@@ -1081,7 +1094,7 @@ def handle_cb(uid, cid, mid, data):
         try:
             added, skipped, margin, activated, catalog_total = import_all_supplier_services()
             current_total = len([x for x in get_services() if x.get("supplier") == "jtsmmpanel"])
-            edit(cid,mid,f"✅ <b>اكتمل استيراد ومزامنة الخدمات</b>\n\n📥 خدمات المورد في القائمة: {catalog_total}\n🆕 خدمات جديدة تمت إضافتها: {added}\n♻️ خدمات قديمة تم تفعيلها: {activated}\n⏭ خدمات تم تخطيها (مكررة أو بياناتها غير صالحة): {skipped}\n📦 إجمالي خدمات المورد المحفوظة: {current_total}\n\n💰 هامش الربح المطبق: {margin:g}% فوق تكلفة المورد.\n👁 الخدمات الصالحة مفعّلة للظهور للعملاء.",[[{"text":"🛍 إدارة الخدمات","callback_data":"admin_products"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
+            edit(cid,mid,f"✅ <b>اكتمل استيراد ومزامنة الخدمات</b>\n\n📥 خدمات المورد في القائمة: {catalog_total}\n🆕 خدمات جديدة تمت إضافتها: {added}\n♻️ خدمات قديمة تم تفعيلها: {activated}\n⏭ خدمات تم تخطيها (مكررة أو بياناتها غير صالحة): {skipped}\n📦 إجمالي خدمات المورد المحفوظة: {current_total}\n\n💰 طريقة التسعير: زيادة {margin:g}% أو ربح أدنى {minimum_profit:g} ج لكل 1000 (يُطبّق السعر الأعلى).\n👁 الخدمات الصالحة مفعّلة للظهور للعملاء.",[[{"text":"🛍 إدارة الخدمات","callback_data":"admin_products"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
         except Exception as e:
             edit(cid,mid,"❌ فشل استيراد الخدمات: "+esc(str(e)[:350])+"\n\nلم يتم تأكيد اكتمال العملية. راجع إعدادات المورد ثم أعد المحاولة.",[[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}],[{"text":"📥 جلب خدمات المورد","callback_data":"api_fetch"}]])
     elif data.startswith("api_page:"):
