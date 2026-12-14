@@ -64,13 +64,14 @@ def wipe_all():
     db_set("topreach:services", [])
     db_set("topreach:custom_plats", {})
     db_set("topreach:hidden_plats", [])
+    db_set("topreach:hidden_subs", [])
     db_set("topreach:deleted_plats", [])
     db_set("topreach:pending_orders", [])
     db_set("topreach:pending_topup", [])
     db_set("topreach:all_orders", [])
     db_set("topreach:all_topups", [])
     db_set("topreach:counter", 0)
-PLAT_EMOJI = {"【entity-Insta¦canonical_name=Insta】" + "gram": "📸", "Tik" + "Tok": "🎶", "Face" + "book": "👥", "You" + "Tube": "▶", "Tele" + "gram": "✈", "Twit" + "ter": "🐦", "Kw" + "ai": "🧡", "Thre" + "ads": "🧵"}
+PLAT_EMOJI = {"Insta" + "gram": "📸", "Tik" + "Tok": "🎶", "Face" + "book": "👥", "You" + "Tube": "▶", "Tele" + "gram": "✈", "Twit" + "ter": "🐦", "Kw" + "ai": "🧡", "Thre" + "ads": "🧵"}
 def get_services():
     p = db_get("topreach:services", None)
     if not isinstance(p, list) or not p: return []
@@ -82,6 +83,7 @@ def get_services():
         x["platform"] = clean_text(x.get("platform", ""))
         x["sub"] = clean_text(x.get("sub", ""))
         x["name"] = clean_text(x.get("name", ""))
+        if "hidden" not in x: x["hidden"] = False
         if x["platform"] != o1: changed = True
         if x.get("platform") and x.get("name"): out.append(x)
     if changed: save_services(out)
@@ -91,6 +93,26 @@ def get_hidden():
     v = db_get("topreach:hidden_plats", [])
     return [clean_text(x) for x in v] if isinstance(v, list) else []
 def save_hidden(v): db_set("topreach:hidden_plats", v)
+def get_hidden_subs():
+    v = db_get("topreach:hidden_subs", [])
+    return v if isinstance(v, list) else []
+def save_hidden_subs(v): db_set("topreach:hidden_subs", v)
+def is_sub_hidden(pl, sub): return f"{pl}|{sub}" in get_hidden_subs()
+def toggle_sub_hidden(pl, sub):
+    lst = get_hidden_subs()
+    key = f"{pl}|{sub}"
+    if key in lst: lst.remove(key)
+    else: lst.append(key)
+    save_hidden_subs(lst)
+    return key in lst
+def toggle_svc_hidden(sid):
+    servs = get_services()
+    for s in servs:
+        if str(s.get("id")) == str(sid):
+            s["hidden"] = not s.get("hidden", False)
+            save_services(servs)
+            return s.get("hidden")
+    return False
 def get_custom():
     v = db_get("topreach:custom_plats", {})
     if not isinstance(v, dict): return {}
@@ -214,7 +236,7 @@ def service_card(s): return f"━━━━━━━━━━━━━━\n{plat_
 def plats_kb(prefix="plat:"):
     kb = []; row = []
     for p in [x for x in get_all_plats() if x not in get_hidden()]:
-        cnt = len([x for x in get_services() if x["platform"] == p])
+        cnt = len([x for x in get_services() if x["platform"] == p and not x.get("hidden") and not is_sub_hidden(p, x.get("sub", ""))])
         row.append({"text": f"{plat_emoji(p)} {p} ({cnt})", "callback_data": f"{prefix}{p}"})
         if len(row) == 2: kb.append(row); row = []
     if row: kb.append(row)
@@ -267,7 +289,7 @@ def admin_panel(cid):
     po = get_list("topreach:pending_orders"); pt = get_list("topreach:pending_topup")
     send(cid, f"🛠 <b>لوحة الأدمن - TopReach</b>\n\n📦 طلبات معلقة: {len(po)}\n⏳ شحن معلق: {len(pt)}\n📦 إجمالي الخدمات: {len(get_services())}", [[{"text": "📦 إدارة المنتجات", "callback_data": "admin_products"}], [{"text": f"💰 شحن معلق ({len(pt)})", "callback_data": "admin_topup"}], [{"text": "➕ إضافة خدمة", "callback_data": "admin_add"}], [{"text": "🔍 بحث ب ID مستخدم", "callback_data": "admin_search"}], [{"text": "🔍 بحث برقم الطلب", "callback_data": "admin_search_order"}], [{"text": "👥 المستخدمين", "callback_data": "admin_users"}], [{"text": "📂 إدارة المنصات", "callback_data": "admin_cats"}], [{"text": f"📦 طلبات معلقة ({len(po)})", "callback_data": "admin_orders"}], [{"text": "🧹 تنظيف", "callback_data": "admin_cleanup"}], [{"text": "🗑 مسح كل حاجة", "callback_data": "admin_wipe"}]])
 def handle_cb(uid, cid, mid, data):
-    adm = ("admin_", "cat_view:", "cat_toggle:", "cat_del:", "cat_rename:", "cat_emoji:", "cat_add_new", "ao_ok:", "ao_no:", "mplat:", "mserv:", "mdel:", "medit_", "at_ok:", "at_no:", "del:")
+    adm = ("admin_", "cat_view:", "cat_toggle:", "cat_del:", "cat_rename:", "cat_emoji:", "cat_add_new", "ao_ok:", "ao_no:", "mplat:", "mserv:", "mdel:", "medit_", "at_ok:", "at_no:", "del:", "sub_toggle:", "svc_toggle:")
     if data.startswith(adm) and not is_admin(uid):
         edit(cid, mid, "❌ انت مش أدمن."); return
     if data == "admin_wipe": wipe_all(); edit(cid, mid, "✅ اتمسح كل حاجة.")
@@ -312,13 +334,25 @@ def handle_cb(uid, cid, mid, data):
         if not get_services(): edit(cid, mid, "🛠 <b>مفيش خدمات خالص</b>", kb); return
         edit(cid, mid, "🛠 <b>إدارة المنتجات - اختر المنصة:</b>", kb)
     elif data.startswith("mplat:"):
-        pl = data[6:]; servs = [x for x in get_services() if x["platform"] == pl]; kb = []
-        for s in servs: kb.append([{"text": f"{plat_emoji(pl)} {esc(s['name'])} - {esc(s['price'])} ج", "callback_data": f"mserv:{s['id']}"}])
-        kb.append([{"text": "⬅ المنصات", "callback_data": "admin_products"}]); edit(cid, mid, f"📂 <b>{esc(pl)}</b> - {len(servs)} خدمة", kb)
+        pl = data[6:]; servs = [x for x in get_services() if x["platform"] == pl]; subs = get_subs(pl); kb = []
+        for sub in subs:
+            hid = is_sub_hidden(pl, sub)
+            kb.append([{"text": f"📂 {esc(sub)} {'🙈 مخفي' if hid else '👁 ظاهر'} - اضغط للإخفاء/إظهار", "callback_data": f"sub_toggle:{pl}|{sub}"}])
+        for s in servs: kb.append([{"text": f"{plat_emoji(pl)} {esc(s['name'])} - {esc(s['price'])} ج {'🙈 مخفي' if s.get('hidden') else ''}", "callback_data": f"mserv:{s['id']}"}])
+        kb.append([{"text": "⬅ المنصات", "callback_data": "admin_products"}]); edit(cid, mid, f"📂 <b>{esc(pl)}</b> - {len(servs)} خدمة\n\nالأقسام فوق: دوس على القسم عشان تخفيه أو تظهره", kb)
+    elif data.startswith("sub_toggle:"):
+        rest = data[11:]; pl, sub = rest.split("|", 1); now_hidden = toggle_sub_hidden(pl, sub)
+        edit(cid, mid, f"✅ تم {'إخفاء' if now_hidden else 'إظهار'} قسم {esc(sub)} في {esc(pl)}", [[{"text": "⬅ رجوع للمنصة", "callback_data": f"mplat:{pl}"}]])
     elif data.startswith("mserv:"):
         sid = data[6:]; s = next((x for x in get_services() if x["id"] == sid), None)
         if not s: edit(cid, mid, "الخدمة مش موجودة."); return
-        edit(cid, mid, service_card(s), [[{"text": "🗑 حذف", "callback_data": f"mdel:{sid}"}], [{"text": "💰 تعديل السعر", "callback_data": f"medit_price:{sid}"}, {"text": "📝 تعديل الوصف", "callback_data": f"medit_desc:{sid}"}], [{"text": "⬅ رجوع", "callback_data": f"mplat:{s['platform']}"}]])
+        hid_txt = "🙈 مخفي" if s.get("hidden") else "👁 ظاهر"
+        edit(cid, mid, service_card(s) + f"\n\n📌 الحالة: {hid_txt}", [[{"text": "👁 إظهار" if s.get("hidden") else "🙈 إخفاء", "callback_data": f"svc_toggle:{sid}"}], [{"text": "🗑 حذف", "callback_data": f"mdel:{sid}"}], [{"text": "💰 تعديل السعر", "callback_data": f"medit_price:{sid}"}, {"text": "📝 تعديل الوصف", "callback_data": f"medit_desc:{sid}"}], [{"text": "⬅ رجوع", "callback_data": f"mplat:{s['platform']}"}]])
+    elif data.startswith("svc_toggle:"):
+        sid = data[11:]; now_hidden = toggle_svc_hidden(sid)
+        s = next((x for x in get_services() if str(x.get("id")) == str(sid)), None)
+        if not s: edit(cid, mid, "الخدمة مش موجودة."); return
+        edit(cid, mid, f"✅ تم {'إخفاء' if now_hidden else 'إظهار'} الخدمة: {esc(s['name'])}", [[{"text": "⬅ رجوع للخدمة", "callback_data": f"mserv:{sid}"}]])
     elif data.startswith("mdel:"): save_services([x for x in get_services() if x["id"] != data[5:]]); edit(cid, mid, "✅ اتحذفت.")
     elif data.startswith("medit_price:"): save_state(uid, {"step": "edit_price", "sid": data[12:]}); edit(cid, mid, "ابعت السعر الجديد لكل 1000:")
     elif data.startswith("medit_desc:"): save_state(uid, {"step": "edit_desc", "sid": data[11:]}); edit(cid, mid, "ابعت الوصف الجديد:")
@@ -370,24 +404,27 @@ def handle_cb(uid, cid, mid, data):
         if not kb: edit(cid, mid, "🛒 <b>المتجر فاضي</b>"); return
         edit(cid, mid, "🚀 <b>خدمات التزويد - اختر المنصة:</b>", kb)
     elif data.startswith("plat:"):
-        pl = data[5:]; subs = get_subs(pl); kb = []
+        pl = data[5:]; subs = [s for s in get_subs(pl) if not is_sub_hidden(pl, s)]; kb = []
         for sub in subs:
-            cnt = len([x for x in get_services() if x["platform"] == pl and x.get("sub") == sub])
+            cnt = len([x for x in get_services() if x["platform"] == pl and x.get("sub") == sub and not x.get("hidden")])
+            if cnt == 0: continue
             kb.append([{"text": f"📂 {esc(sub)} ({cnt})", "callback_data": f"sub:{pl}|{sub}"}])
         kb.append([{"text": "⬅ المنصات", "callback_data": "menu_services"}])
-        if not subs: edit(cid, mid, "مفيش أقسام في المنصة دي."); return
+        if not kb or len(kb) == 1: edit(cid, mid, "مفيش أقسام في المنصة دي."); return
         edit(cid, mid, f"{plat_emoji(pl)} <b>{esc(pl)} - اختر القسم:</b>", kb)
     elif data.startswith("sub:"):
-        pl, sub = data[4:].split("|", 1); servs = [x for x in get_services() if x["platform"] == pl and x.get("sub") == sub]; kb = []
+        pl, sub = data[4:].split("|", 1)
+        if is_sub_hidden(pl, sub): edit(cid, mid, "القسم ده مخفي."); return
+        servs = [x for x in get_services() if x["platform"] == pl and x.get("sub") == sub and not x.get("hidden")]; kb = []
         for s in servs: kb.append([{"text": f"{plat_emoji(pl)} {esc(s['name'])} - {esc(s['price'])} ج / 1000", "callback_data": f"serv:{s['id']}"}])
         kb.append([{"text": "⬅ الأقسام", "callback_data": f"plat:{pl}"}]); edit(cid, mid, f"📂 <b>{esc(pl)} - {esc(sub)}</b>", kb)
     elif data.startswith("serv:"):
         sid = data[5:]; s = next((x for x in get_services() if x["id"] == sid), None)
-        if not s: return
+        if not s or s.get("hidden") or is_sub_hidden(s["platform"], s.get("sub", "")): return
         edit(cid, mid, service_card(s), [[{"text": "🛒 اطلب الآن", "callback_data": f"buy:{sid}"}], [{"text": "⬅ رجوع", "callback_data": f"sub:{s['platform']}|{s.get('sub', '')}"}]])
     elif data.startswith("buy:"):
         sid = data[4:]; s = next((x for x in get_services() if x["id"] == sid), None)
-        if not s: return
+        if not s or s.get("hidden"): return
         save_state(uid, {"step": "order_link", "sid": sid}); edit(cid, mid, f"🛒 <b>{esc(s['name'])}</b>\n\nابعت لينك صح يبدأ بـ https://\n\nمثال:\nhttps://example.com/username")
     elif data == "menu_topup": edit(cid, mid, "💰 <b>شحن رصيد</b>", [[{"text": "🟣 فودافون كاش", "callback_data": "topup_vod"}, {"text": "🟢 اتصالات كاش", "callback_data": "topup_ets"}]])
     elif data in ("topup_vod", "topup_ets"):
@@ -396,7 +433,7 @@ def handle_cb(uid, cid, mid, data):
         st = get_state(uid)
         if st.get("step") != "order_confirm": edit(cid, mid, "الطلب انتهى."); return
         s = next((x for x in get_services() if x["id"] == st["sid"]), None)
-        if not s: edit(cid, mid, "الخدمة مش موجودة."); return
+        if not s or s.get("hidden"): edit(cid, mid, "الخدمة مش موجودة."); return
         total = round(s["price"] * st["qty"] / 1000, 2); u = get_user(uid); avail = u["topup"]
         if avail < total: edit(cid, mid, f"❌ رصيدك مش كافي.\nالمتاح: {esc(avail)} ج\nالمطلوب: {esc(total)} ج"); return
         u["topup"] -= total; u["held"] = u.get("held", 0) + total; save_user(u)
@@ -512,7 +549,7 @@ def handle_text(uid, cid, text):
         try: qty = int(float(text.strip()))
         except: send(cid, "اكتب رقم صحيح للكمية"); return
         s = next((x for x in get_services() if x["id"] == st["sid"]), None)
-        if not s: send(cid, "الخدمة مش موجودة."); clear_state(uid); return
+        if not s or s.get("hidden"): send(cid, "الخدمة مش موجودة."); clear_state(uid); return
         if qty < s.get("min", 1) or qty > s.get("max", 100000): send(cid, f"❌ الكمية لازم تكون من {esc(s.get('min', 1))} لـ {esc(s.get('max', 100000))}"); return
         total = round(s["price"] * qty / 1000, 2); st["qty"] = qty; st["step"] = "order_confirm"; save_state(uid, st)
         send(cid, f"📋 <b>تأكيد الطلب</b>\n\n🛒 {esc(s['name'])}\n🔗 {esc(st['link'])}\n📊 الكمية: {esc(qty)}\n💰 الإجمالي: {esc(total)} ج", [[{"text": "✅ تأكيد", "callback_data": "confirm_order"}, {"text": "❌ إلغاء", "callback_data": "cancel_order"}]])
@@ -536,4 +573,4 @@ def handle_text(uid, cid, text):
         st["max"] = int(v); st["step"] = "add_desc"; save_state(uid, st); send(cid, "ابعت الوصف:")
     elif step == "add_desc":
         servs = get_services(); nid = str(len(servs) + 1000); pl = find_plat(st.get("platform", ""), True) or st.get("platform", "Insta" + "gram")
-        servs.append({"id": nid, "name": st["name"], "platform": pl, "sub": st["sub"], "price": st["price"], "min": st["min"], "max": st["max"], "desc": text.strip()[:500]}); save_services(servs); clear_state(uid); send(cid, f"✅ اتحفظت: {esc(st['name'])} - {esc(st['price'])} ج / 1000 في {esc(pl)} - {esc(st['sub'])}")
+        servs.append({"id": nid, "name": st["name"], "platform": pl, "sub": st["sub"], "price": st["price"], "min": st["min"], "max": st["max"], "desc": text.strip()[:500], "hidden": False}); save_services(servs); clear_state(uid); send(cid, f"✅ اتحفظت: {esc(st['name'])} - {esc(st['price'])} ج / 1000 في {esc(pl)} - {esc(st['sub'])}")
