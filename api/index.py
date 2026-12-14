@@ -228,7 +228,7 @@ def update_all_topup(no, status):
             x["status"] = status
     save_list("topreach:all_topups", lst)
 def fmt_full_order(x):
-    return f"📦 <b>طلب #{x.get('no')}</b>\n🛒 {esc(x.get('name'))}\n🔗 {esc(x.get('link'))}\n📊 الكمية: {esc(x.get('qty'))}\n💰 الإجمالي: {esc(x.get('total'))} ج\n🆔 العميل: <code>{esc(x.get('uid'))}</code>\n📌 الحالة: {esc(x.get('status'))}"
+    return f"📦 <b>طلب #{x.get('no')}</b>\n🛒 {esc(x.get('name'))}\n🔗 {esc(x.get('link'))}\n📊 الكمية: {esc(x.get('qty'))}\n💰 سعر العميل: {esc(x.get('total'))} ج\n💸 تكلفة المورد: {esc(x.get('actual_cost', x.get('supplier_cost', 0)))} ج\n🧾 رقم طلب المورد: {esc(x.get('supplier_order_id', '—'))}\n🆔 العميل: <code>{esc(x.get('uid'))}</code>\n📌 الحالة: {esc(x.get('status'))}\n📈 الربح المحقق: {esc(x.get('profit', 'لم يُحسب بعد'))} ج"
 def fmt_full_topup(x):
     return f"💳 <b>شحن #{x.get('no')}</b>\n🆔 العميل: <code>{esc(x.get('uid'))}</code>\n💰 المبلغ: {esc(x.get('amount'))} ج\n💳 الطريقة: {esc(x.get('method'))}\n🔑 إثبات: {esc(x.get('proof'))}\n📌 الحالة: {esc(x.get('status'))}"
 def tg(m, d):
@@ -309,7 +309,8 @@ def admin_panel(cid):
     if has_perm(uid, "search"): kb.append([{"text": "🔍 بحث برقم الطلب", "callback_data": "admin_search_order"}])
     if has_perm(uid, "users"): kb.append([{"text": "👥 المستخدمين", "callback_data": "admin_users"}])
     if has_perm(uid, "cats"): kb.append([{"text": "📂 إدارة المنصات", "callback_data": "admin_cats"}])
-    if has_perm(uid, "orders"): kb.append([{"text": f"📦 طلبات معلقة ({len(po)})", "callback_data": "admin_orders"}])
+    if has_perm(uid, "orders"): kb.append([{"text": f"📦 إدارة الطلبات ({len(po)})", "callback_data": "admin_orders"}])
+    if is_admin(uid): kb.append([{"text": "📊 الأرباح والتقارير", "callback_data": "admin_profit"}])
     if is_admin(uid):
         kb.append([{"text": "👥 المشرفين", "callback_data": "admin_mods"}])
         kb.append([{"text": "🧹 تنظيف", "callback_data": "admin_cleanup"}])
@@ -325,11 +326,11 @@ def mods_kb():
     kb.append([{"text": "⬅ لوحة الأدمن", "callback_data": "admin_back"}])
     return kb
 def handle_cb(uid, cid, mid, data):
-    adm = ("admin_", "cat_view:", "cat_toggle:", "cat_del:", "cat_rename:", "cat_emoji:", "cat_add_new", "ao_ok:", "ao_no:", "mplat:", "mserv:", "mdel:", "medit_", "at_ok:", "at_no:", "del:", "sub_toggle:", "svc_toggle:", "mod_", "admin_mods")
+    adm = ("admin_", "cat_view:", "cat_toggle:", "cat_del:", "cat_rename:", "cat_emoji:", "cat_add_new", "ao_ok:", "ao_no:", "mplat:", "mserv:", "mdel:", "medit_", "at_ok:", "at_no:", "del:", "sub_toggle:", "svc_toggle:", "mod_", "admin_mods", "ao_view:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "admin_profit")
     if data.startswith(adm):
-        if data.startswith(("mod_", "admin_mods", "admin_wipe", "admin_cleanup")) and not is_admin(uid):
+        if data.startswith(("mod_", "admin_mods", "admin_wipe", "admin_cleanup", "admin_profit")) and not is_admin(uid):
             edit(cid, mid, "❌ انت مش أدمن."); return
-        if data.startswith(("ao_ok:", "ao_no:", "admin_orders")) and not has_perm(uid, "orders"):
+        if data.startswith(("ao_ok:", "ao_no:", "ao_view:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "admin_orders")) and not has_perm(uid, "orders"):
             edit(cid, mid, "❌ ماعندكش صلاحية الطلبات."); return
         if data.startswith(("at_ok:", "at_no:", "admin_topup")) and not has_perm(uid, "topup"):
             edit(cid, mid, "❌ ماعندكش صلاحية الشحن."); return
@@ -430,7 +431,7 @@ def handle_cb(uid, cid, mid, data):
         sid = data[6:]; s = next((x for x in get_services() if x["id"] == sid), None)
         if not s: edit(cid, mid, "الخدمة مش موجودة."); return
         hid_txt = "🙈 مخفي" if s.get("hidden") else "👁 ظاهر"
-        edit(cid, mid, service_card(s) + f"\n\n📌 الحالة: {hid_txt}", [[{"text": "👁 إظهار" if s.get("hidden") else "🙈 إخفاء", "callback_data": f"svc_toggle:{sid}"}], [{"text": "🗑 حذف", "callback_data": f"mdel:{sid}"}], [{"text": "💰 تعديل السعر", "callback_data": f"medit_price:{sid}"}, {"text": "📝 تعديل الوصف", "callback_data": f"medit_desc:{sid}"}], [{"text": "⬅ رجوع", "callback_data": f"mplat:{s['platform']}"}]])
+        edit(cid, mid, service_card(s) + f"\n💸 <b>تكلفة المورد لكل 1000:</b> {esc(s.get('cost', 0))} ج\n\n📌 الحالة: {hid_txt}", [[{"text": "👁 إظهار" if s.get("hidden") else "🙈 إخفاء", "callback_data": f"svc_toggle:{sid}"}], [{"text": "🗑 حذف", "callback_data": f"mdel:{sid}"}], [{"text": "💰 سعر البيع", "callback_data": f"medit_price:{sid}"}, {"text": "💸 تكلفة المورد", "callback_data": f"medit_cost:{sid}"}, {"text": "📝 الوصف", "callback_data": f"medit_desc:{sid}"}], [{"text": "⬅ رجوع", "callback_data": f"mplat:{s['platform']}"}]])
     elif data.startswith("svc_toggle:"):
         sid = data[11:]; now_hidden = toggle_svc_hidden(sid)
         s = next((x for x in get_services() if str(x.get("id")) == str(sid)), None)
@@ -438,32 +439,65 @@ def handle_cb(uid, cid, mid, data):
         edit(cid, mid, f"✅ تم {'إخفاء' if now_hidden else 'إظهار'} الخدمة: {esc(s['name'])}", [[{"text": "⬅ رجوع للخدمة", "callback_data": f"mserv:{sid}"}]])
     elif data.startswith("mdel:"): save_services([x for x in get_services() if x["id"] != data[5:]]); edit(cid, mid, "✅ اتحذفت.")
     elif data.startswith("medit_price:"): save_state(uid, {"step": "edit_price", "sid": data[12:]}); edit(cid, mid, "ابعت السعر الجديد لكل 1000:")
+    elif data.startswith("medit_cost:"): save_state(uid, {"step": "edit_cost", "sid": data[11:]}); edit(cid, mid, "💸 ابعت تكلفة المورد لكل 1000 بالجنيه (اكتب 0 لو غير محددة):")
     elif data.startswith("medit_desc:"): save_state(uid, {"step": "edit_desc", "sid": data[11:]}); edit(cid, mid, "ابعت الوصف الجديد:")
     elif data == "admin_orders":
-        lst = get_list("topreach:pending_orders")
-        if not lst: edit(cid, mid, "مفيش طلبات معلقة."); return
+        lst = get_list("topreach:all_orders")
+        if not lst: edit(cid, mid, "مفيش طلبات مسجلة."); return
         kb = []
-        for i, x in enumerate(lst):
-            kb.append([{"text": f"✅ تأكيد - {esc(x['name'])[:20]} - {esc(x['total'])} ج", "callback_data": f"ao_ok:{i}"}])
-            kb.append([{"text": f"❌ رفض - ID: {esc(x['uid'])}", "callback_data": f"ao_no:{i}"}])
-        kb.append([{"text": "⬅ لوحة الأدمن", "callback_data": "admin_back"}]); edit(cid, mid, f"📦 <b>طلبات معلقة: {len(lst)}</b>", kb)
-        for i, x in enumerate(lst): send(ADMIN_ID, f"📦 <b>طلب #{x.get('no', i+1)}</b>\n🛒 {esc(x['name'])}\n🔗 {esc(x['link'])}\n📊 {esc(x['qty'])}\n💰 {esc(x['total'])} ج\n🆔 {esc(x['uid'])}")
-    elif data.startswith("ao_ok:"):
-        i = int(data[6:]); lst = get_list("topreach:pending_orders")
-        if i >= len(lst): edit(cid, mid, "اتعالج خلاص."); return
-        x = lst.pop(i); save_list("topreach:pending_orders", lst)
-        update_all_order(x.get("no"), "done")
-        u = get_user(str(x["uid"])); u["held"] = max(0, u.get("held", 0) - x["total"]); u["orders"].append({"name": x["name"], "total": x["total"], "status": "done", "no": x.get("no")}); save_user(u)
-        send(str(x["uid"]), f"✅ <b>تم استلام طلبك وبدأنا العمل عليه</b>\n\n🛒 {esc(x['name'])}\n🔗 {esc(x['link'])}\n📊 الكمية: {esc(x['qty'])}\n\n⏳ <b>حالة الطلب:</b> قيد التنفيذ\n🕐 <b>مدة التنفيذ:</b> خلال 24 ساعة كحد أقصى\n\nللاستفسار: {SUPPORT}")
-        edit(cid, mid, f"✅ تم التأكيد طلب #{x.get('no')}.")
-    elif data.startswith("ao_no:"):
-        i = int(data[6:]); lst = get_list("topreach:pending_orders")
-        if i >= len(lst): edit(cid, mid, "اتعالج خلاص."); return
-        x = lst.pop(i); save_list("topreach:pending_orders", lst)
-        update_all_order(x.get("no"), "rejected")
-        u = get_user(str(x["uid"])); u["topup"] += x["total"]; u["held"] = max(0, u.get("held", 0) - x["total"]); save_user(u)
-        send(str(x["uid"]), f"❌ <b>تم رفض طلبك #{x.get('no')}</b>\n🛒 {esc(x['name'])}\n💰 {esc(x['total'])} ج رجعت لرصيدك\nتواصل مع الدعم: {SUPPORT}")
-        edit(cid, mid, f"❌ تم الرفض ورجعت الفلوس طلب #{x.get('no')}.")
+        for x in lst[-20:][::-1]:
+            kb.append([{"text": f"#{x.get('no')} | {str(x.get('name',''))[:18]} | {x.get('status','pending')}", "callback_data": f"ao_view:{x.get('no')}"}])
+        kb.append([{"text": "⬅ لوحة الأدمن", "callback_data": "admin_back"}])
+        edit(cid, mid, f"📦 <b>سجل الطلبات: {len(lst)}</b>\nاختر طلبًا لإدارته:", kb)
+    elif data.startswith("ao_view:"):
+        no = data[8:]; x = next((z for z in get_list("topreach:all_orders") if str(z.get('no')) == no), None)
+        if not x: edit(cid, mid, "الطلب غير موجود."); return
+        kb = []
+        if x.get("status") in ("pending", "waiting_supplier"):
+            kb.append([{"text":"📨 تم إرسال الطلب للمورد / قيد التنفيذ", "callback_data":f"ao_proc:{no}"}])
+            kb.append([{"text":"❌ إلغاء + رد الرصيد", "callback_data":f"ao_refund:{no}"}])
+        elif x.get("status") == "processing":
+            kb.append([{"text":"🧾 تسجيل رقم طلب المورد", "callback_data":f"ao_supplierid:{no}"}])
+            kb.append([{"text":"✅ اكتمل التنفيذ وتسجيل التكلفة", "callback_data":f"ao_done:{no}"}])
+            kb.append([{"text":"❌ إلغاء + رد الرصيد", "callback_data":f"ao_refund:{no}"}])
+        kb.append([{"text":"⬅ سجل الطلبات", "callback_data":"admin_orders"}])
+        edit(cid, mid, fmt_full_order(x), kb)
+    elif data.startswith("ao_proc:"):
+        no=data[8:]; orders=get_list("topreach:all_orders"); x=next((z for z in orders if str(z.get('no'))==no),None)
+        if not x or x.get("status") not in ("pending", "waiting_supplier"):
+            edit(cid,mid,"لا يمكن تغيير حالة الطلب."); return
+        x["status"]="processing"; x["sent_to_supplier_at"]=int(time.time()); save_list("topreach:all_orders",orders)
+        pend=get_list("topreach:pending_orders")
+        for po in pend:
+            if str(po.get("no"))==no: po["status"]="processing"
+        save_list("topreach:pending_orders",pend)
+        send(str(x["uid"]),f"📨 تم تجهيز طلبك #{no} وإرساله للتنفيذ اليدوي. سنحدثك عند اكتماله.")
+        edit(cid,mid,"✅ تم تحديث الطلب إلى قيد التنفيذ.",[[{"text":"⬅ الطلب", "callback_data":f"ao_view:{no}"}]])
+    elif data.startswith("ao_supplierid:"):
+        no=data[14:]; x=next((z for z in get_list("topreach:all_orders") if str(z.get("no"))==no),None)
+        if not x or x.get("status") != "processing": edit(cid,mid,"الطلب ليس قيد التنفيذ."); return
+        save_state(uid,{"step":"order_supplier_id","order_no":no}); edit(cid,mid,f"🧾 ابعت رقم الطلب الذي أعطاه لك المورد للطلب #{no}.")
+    elif data.startswith("ao_done:"):
+        no=data[8:]; x=next((z for z in get_list("topreach:all_orders") if str(z.get('no'))==no),None)
+        if not x or x.get("status") != "processing": edit(cid,mid,"الطلب ليس قيد التنفيذ."); return
+        save_state(uid,{"step":"order_actual_cost","order_no":no}); edit(cid,mid,f"💸 ابعت التكلفة الفعلية التي دفعتها للمورد للطلب #{no} بالجنيه.\nاكتب 0 إذا لم تدفع تكلفة.")
+    elif data.startswith("ao_refund:"):
+        no=data[10:]; orders=get_list("topreach:all_orders"); x=next((z for z in orders if str(z.get('no'))==no),None)
+        if not x or x.get("status") in ("completed", "refunded"):
+            edit(cid,mid,"الطلب غير قابل للاسترداد أو تمت معالجته."); return
+        u=get_user(str(x["uid"])); amount=float(x.get("total",0)); held=float(u.get("held",0))
+        u["held"]=max(0,held-amount); u["topup"]=float(u.get("topup",0))+amount; save_user(u)
+        x["status"]="refunded"; x["profit"]=0; x["refunded_at"]=int(time.time()); save_list("topreach:all_orders",orders)
+        pend=get_list("topreach:pending_orders"); pend=[z for z in pend if str(z.get('no'))!=no]; save_list("topreach:pending_orders",pend)
+        send(str(x["uid"]),f"↩️ تم إلغاء طلبك #{no} وإرجاع {amount:.2f} جنيه إلى رصيدك.")
+        edit(cid,mid,"✅ تم الإلغاء وإرجاع الرصيد.",[[{"text":"⬅ سجل الطلبات", "callback_data":"admin_orders"}]])
+    elif data == "admin_profit":
+        orders=get_list("topreach:all_orders")
+        done=[x for x in orders if x.get("status")=="completed"]
+        sales=sum(float(x.get("total",0)) for x in done); costs=sum(float(x.get("actual_cost",0)) for x in done); profit=sum(float(x.get("profit",0)) for x in done)
+        reserved=sum(float(x.get("total",0)) for x in orders if x.get("status") in ("pending","waiting_supplier","processing"))
+        refunded=sum(float(x.get("total",0)) for x in orders if x.get("status")=="refunded")
+        edit(cid,mid,f"📊 <b>تقارير TopReach</b>\n\n✅ الطلبات المكتملة: {len(done)}\n💰 إجمالي المبيعات المكتملة: {sales:.2f} ج\n💸 إجمالي تكاليف الموردين: {costs:.2f} ج\n📈 الربح الإجمالي المحقق: {profit:.2f} ج\n🔒 مبالغ محجوزة لطلبات مفتوحة: {reserved:.2f} ج\n↩️ مبالغ مستردة: {refunded:.2f} ج\n\n⚠️ الأرباح قبل رسوم الدفع والتشغيل.",[[{"text":"⬅ لوحة الأدمن", "callback_data":"admin_back"}]])
     elif data == "admin_topup":
         lst = get_list("topreach:pending_topup")
         if not lst: edit(cid, mid, "مفيش شحن معلق."); return
@@ -521,7 +555,7 @@ def handle_cb(uid, cid, mid, data):
         if avail < total: edit(cid, mid, f"❌ رصيدك مش كافي.\nالمتاح: {esc(avail)} ج\nالمطلوب: {esc(total)} ج"); return
         u["topup"] -= total; u["held"] = u.get("held", 0) + total; save_user(u)
         no = next_no()
-        ord_obj = {"no": no, "uid": uid, "sid": st["sid"], "name": s["name"], "link": st["link"], "qty": st["qty"], "total": total, "status": "pending"}
+        ord_obj = {"no": no, "uid": uid, "sid": st["sid"], "name": s["name"], "link": st["link"], "qty": st["qty"], "total": total, "estimated_cost": round(float(s.get("cost", 0)) * st["qty"] / 1000, 2), "actual_cost": None, "profit": None, "supplier": s.get("supplier", "manual"), "supplier_service_id": s.get("supplier_service_id", ""), "api_enabled": False, "supplier_order_id": "", "status": "pending"}
         lst = get_list("topreach:pending_orders"); lst.append(ord_obj); save_list("topreach:pending_orders", lst)
         save_all_order(dict(ord_obj))
         clear_state(uid); edit(cid, mid, f"⏳ <b>تم استلام طلبك #{no} وهو في انتظار تأكيد الأدمن</b>\n\n🛒 {esc(s['name'])}\n🔗 {esc(st['link'])}\n📊 {esc(st['qty'])}\n💰 {esc(total)} ج اتحجزت من رصيدك")
@@ -611,19 +645,40 @@ def handle_text(uid, cid, text):
         clear_state(uid); send(cid, f"✅ اتعدلت من {esc(old)} لـ {esc(new)}"); return
     if step == "cat_emoji_edit":
         cc = get_custom(); cc[st.get("plat")] = text.strip(); save_custom(cc); clear_state(uid); send(cid, f"✅ اتعدل الايموجي لـ {esc(text.strip())}"); return
-    if step in ("edit_price", "edit_desc"):
+    if step in ("edit_price", "edit_cost", "edit_desc"):
         sid = st.get("sid"); servs = get_services(); s = next((x for x in servs if x["id"] == sid), None)
         if not s: send(cid, "الخدمة مش موجودة."); clear_state(uid); return
         if step == "edit_price":
             v = valid_amount(text)
             if v is None: send(cid, "اكتب رقم أكبر من صفر"); return
             s["price"] = v
+        elif step == "edit_cost":
+            try: v=float(text.strip())
+            except: send(cid,"اكتب رقم صحيح."); return
+            if v < 0: send(cid,"التكلفة لا يمكن أن تكون سالبة."); return
+            s["cost"] = v
         else: s["desc"] = text.strip()[:500]
         save_services(servs); clear_state(uid); send(cid, f"✅ اتعدلت: {esc(s['name'])}"); return
     if step == "search_user":
         target = text.strip(); u = get_user(target) if target.isdigit() else None; clear_state(uid)
         if u: send(cid, f"👤 <b>مستخدم {esc(target)}</b>\n💰 رصيده: {esc(u['topup'])} ج")
         else: send(cid, f"مفيش مستخدم {esc(target)}")
+        return
+    if step == "order_supplier_id":
+        no=str(st.get("order_no")); orders=get_list("topreach:all_orders"); x=next((z for z in orders if str(z.get("no"))==no),None)
+        if not x or x.get("status") != "processing": clear_state(uid); send(cid,"الطلب غير موجود أو تمت معالجته."); return
+        x["supplier_order_id"]=text.strip()[:100]; save_list("topreach:all_orders",orders); clear_state(uid); send(cid,f"✅ تم حفظ رقم طلب المورد للطلب #{no}."); return
+    if step == "order_actual_cost":
+        try: actual=float(text.strip())
+        except: send(cid,"اكتب تكلفة صحيحة بالجنيه."); return
+        if actual < 0: send(cid,"التكلفة لا يمكن أن تكون سالبة."); return
+        no=str(st.get("order_no")); orders=get_list("topreach:all_orders"); x=next((z for z in orders if str(z.get("no"))==no),None)
+        if not x or x.get("status") != "processing": clear_state(uid); send(cid,"الطلب غير موجود أو تمت معالجته."); return
+        x["actual_cost"]=round(actual,2); x["profit"]=round(float(x.get("total",0))-actual,2); x["status"]="completed"; x["completed_at"]=int(time.time()); save_list("topreach:all_orders",orders)
+        pend=get_list("topreach:pending_orders"); pend=[z for z in pend if str(z.get("no"))!=no]; save_list("topreach:pending_orders",pend)
+        u=get_user(str(x["uid"])); u["held"]=max(0,float(u.get("held",0))-float(x.get("total",0))); u.setdefault("orders",[]).append({"name":x["name"],"total":x["total"],"status":"completed","no":x.get("no"),"profit":x["profit"]}); save_user(u)
+        clear_state(uid); send(str(x["uid"]),f"✅ اكتمل طلبك #{no}. شكرًا لثقتك في TopReach.")
+        send(cid,f"✅ اكتمل الطلب #{no}\nالمبيعات: {x['total']} ج\nتكلفة المورد: {actual:.2f} ج\nالربح: {x['profit']:.2f} ج")
         return
     if step == "topup_amount":
         amt = valid_amount(text)
@@ -664,6 +719,10 @@ def handle_text(uid, cid, text):
         v = valid_amount(text)
         if v is None: send(cid, "اكتب رقم أكبر من صفر"); return
         st["max"] = int(v); st["step"] = "add_desc"; save_state(uid, st); send(cid, "ابعت الوصف:")
-    elif step == "add_desc":
-        servs = get_services(); nid = str(len(servs) + 1000); pl = find_plat(st.get("platform", ""), True) or st.get("platform", "Insta" + "gram")
-        servs.append({"id": nid, "name": st["name"], "platform": pl, "sub": st["sub"], "price": st["price"], "min": st["min"], "max": st["max"], "desc": text.strip()[:500], "hidden": False}); save_services(servs); clear_state(uid); send(cid, f"✅ اتحفظت: {esc(st['name'])} - {esc(st['price'])} ج / 1000 في {esc(pl)} - {esc(st['sub'])}")
+    elif step == "add_desc": st["desc"] = text.strip()[:500]; st["step"] = "add_cost"; save_state(uid, st); send(cid, "💸 ابعت تكلفة المورد لكل 1000 بالجنيه (اكتب 0 لو لسه مش عارف):")
+    elif step == "add_cost":
+        try: cost=float(text.strip())
+        except: send(cid,"اكتب رقم صحيح."); return
+        if cost < 0: send(cid,"التكلفة لا يمكن أن تكون سالبة."); return
+        servs=get_services(); nid=str(max([int(x.get("id",999)) for x in servs if str(x.get("id","")).isdigit()] + [999])+1); pl=find_plat(st.get("platform", ""), True) or st.get("platform", "Instagram")
+        servs.append({"id":nid,"name":st["name"],"platform":pl,"sub":st["sub"],"price":st["price"],"cost":cost,"min":st["min"],"max":st["max"],"desc":st.get("desc",""),"hidden":False,"supplier":"manual","supplier_service_id":"","api_enabled":False}); save_services(servs); clear_state(uid); send(cid,f"✅ اتحفظت الخدمة {esc(st['name'])}\nسعر البيع: {st['price']} ج / 1000\nتكلفة المورد: {cost} ج / 1000\nالمورد: يدوي")
