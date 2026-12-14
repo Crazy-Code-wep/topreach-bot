@@ -1239,17 +1239,27 @@ def handle_cb(uid, cid, mid, data):
             pl, sub = data[4:].split("|", 1)
         if is_sub_hidden(pl, sub): edit(cid, mid, "القسم ده مخفي."); return
         servs = keyed_services if keyed_services is not None else [x for x in services if x["platform"] == pl and x.get("sub") == sub and not x.get("hidden")]
-        size = 10; total_pages = max(1, (len(servs) + size - 1) // size); page = min(page, total_pages - 1)
-        start = page * size; chunk = servs[start:start + size]; kb = []
-        key = __import__("hashlib").sha1((str(pl) + "\0" + str(sub)).encode("utf-8")).hexdigest()[:12]
+        size = 8
+        total_pages = max(1, (len(servs) + size - 1) // size)
+        page = max(0, min(page, total_pages - 1))
+        start = page * size
+        chunk = servs[start:start + size]
+        kb = []
+        key = __import__("hashlib").sha1((str(pl) + "\\0" + str(sub)).encode("utf-8")).hexdigest()[:12]
         for item in chunk:
             kb.append([{"text": f"{plat_emoji(pl)} {esc(item['name'])} - {esc(item['price'])} ج / 1000", "callback_data": f"servp:{item['id']}|{page}"}])
-        nav = []
-        if page > 0: nav.append({"text": "⬅ السابق", "callback_data": f"subp:{key}:{page-1}"})
-        if start + size < len(servs): nav.append({"text": "التالي ➡", "callback_data": f"subp:{key}:{page+1}"})
-        if nav: kb.append(nav)
+
+        if total_pages > 1:
+            nav = []
+            if page > 0:
+                nav.append({"text": "⬅ السابق", "callback_data": f"subp:{key}:{page - 1}"})
+            nav.append({"text": f"{page + 1}/{total_pages}", "callback_data": f"subp:{key}:0"})
+            if page < total_pages - 1:
+                nav.append({"text": "التالي ➡", "callback_data": f"subp:{key}:{page + 1}"})
+            kb.append(nav)
+
         kb.append([{"text": "⬅ الأقسام", "callback_data": f"plat:{pl}"}])
-        edit(cid, mid, f"📂 <b>{esc(pl)} - {esc(sub)}</b>\nعدد الخدمات: {len(servs)}\nالصفحة: {page+1} من {total_pages}", kb)
+        edit(cid, mid, f"📂 <b>{esc(pl)} - {esc(sub)}</b>\\nعدد الخدمات: {len(servs)}\\nالصفحة: {page + 1}/{total_pages}", kb)
     elif data.startswith("servp:") or data.startswith("serv:"):
         if data.startswith("servp:"):
             try: sid, page_txt = data[6:].rsplit("|", 1); page = max(0, int(page_txt))
