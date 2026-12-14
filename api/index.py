@@ -436,9 +436,13 @@ def refresh_usd_egp(force=False):
         data = response.json()
         if data.get("result") != "success" or data.get("base_code") != "USD":
             raise ValueError("مصدر أسعار الصرف لم يرجع بيانات صالحة.")
-        rate = float((data.get("rates") or {}).get("EGP", 0) or 0)
-        if rate <= 0 or rate > 1000:
+        market_rate = float((data.get("rates") or {}).get("EGP", 0) or 0)
+        if market_rate <= 0 or market_rate > 1000:
             raise ValueError("قيمة USD/EGP غير صالحة.")
+        # Apply a fixed EGP 2 markup to automatic rates only.
+        rate = market_rate + 2.0
+        cfg["usd_egp_market_rate"] = market_rate
+        cfg["usd_egp_markup"] = 2.0
         cfg["usd_egp"] = rate
         cfg["usd_egp_auto"] = True
         cfg["usd_egp_updated_at"] = int(data.get("time_last_update_unix") or now)
@@ -538,7 +542,7 @@ def api_settings_text():
     bal = cfg.get("balance")
     bal_txt = f"\n💳 رصيد المورد: {esc(bal)} {esc(cfg.get('currency','USD'))}" if bal is not None else ""
     fx = cfg.get("usd_egp", 0)
-    fx_mode = "تلقائي يومي" if cfg.get("usd_egp_auto") else "يدوي"
+    fx_mode = "تلقائي يومي (+2 جنيه)" if cfg.get("usd_egp_auto") else "يدوي"
     fx_updated = int(cfg.get("usd_egp_updated_at", 0) or 0)
     fx_time = time.strftime("%Y-%m-%d", time.gmtime(fx_updated)) if fx_updated else "غير متاح"
     return ("🔌 <b>إدارة المورد - JTSMMPANEL</b>\n\n"
