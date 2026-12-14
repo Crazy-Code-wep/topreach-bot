@@ -298,6 +298,18 @@ def refresh_usd_egp(force=False):
         cfg["usd_egp_next_update"] = int(data.get("time_next_update_unix") or (now + 86400))
         cfg["usd_egp_source"] = "ExchangeRate-API"
         save_supplier_cfg(cfg)
+        # Recalculate stored supplier costs so imported services use the refreshed FX rate.
+        services = get_services()
+        changed = False
+        for item in services:
+            if item.get("supplier") == "jtsmmpanel":
+                try:
+                    item["cost"] = round(float(item.get("supplier_rate_usd", 0) or 0) * rate, 4)
+                    changed = True
+                except (TypeError, ValueError):
+                    pass
+        if changed:
+            save_services(services)
         return True, None
     except Exception as e:
         return False, str(e)[:180]
