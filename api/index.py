@@ -248,7 +248,11 @@ def supplier_request(action, **params):
     payload = {"key": key, "action": action}
     payload.update(params)
     try:
-        r = requests.post(JTSMMPANEL_URL, data=payload, timeout=25)
+        headers = {
+            "User-Agent": "curl/8",
+            "Accept": "application/json, */*",
+        }
+        r = requests.post(JTSMMPANEL_URL, data=payload, headers=headers, timeout=25)
     except requests.exceptions.Timeout:
         raise ValueError("انتهت مهلة الاتصال بمورد JTSMMPANEL قبل وصول رد. لم نعد إرسال الطلب تلقائيًا لتجنب التكرار.")
     except requests.exceptions.RequestException as e:
