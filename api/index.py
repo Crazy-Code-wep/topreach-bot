@@ -764,11 +764,11 @@ def mods_kb():
     kb.append([{"text": "⬅ لوحة الأدمن", "callback_data": "admin_back"}])
     return kb
 def handle_cb(uid, cid, mid, data):
-    adm = ("admin_", "cat_view:", "cat_toggle:", "cat_del:", "cat_rename:", "cat_emoji:", "cat_add_new", "ao_ok:", "ao_no:", "mplat:", "mserv:", "mdel:", "medit_", "at_ok:", "at_no:", "del:", "sub_toggle:", "svc_toggle:", "svc_input:", "mod_", "admin_mods", "ao_view:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_profit", "admin_api", "api_")
+    adm = ("admin_", "ao_filter:", "cat_view:", "cat_toggle:", "cat_del:", "cat_rename:", "cat_emoji:", "cat_add_new", "ao_ok:", "ao_no:", "mplat:", "mserv:", "mdel:", "medit_", "at_ok:", "at_no:", "del:", "sub_toggle:", "svc_toggle:", "svc_input:", "mod_", "admin_mods", "ao_view:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_profit", "admin_api", "api_")
     if data.startswith(adm):
         if data.startswith(("mod_", "admin_mods", "admin_wipe", "admin_cleanup", "admin_profit", "admin_api", "api_")) and not is_admin(uid):
             edit(cid, mid, "❌ انت مش أدمن."); return
-        if data.startswith(("ao_ok:", "ao_no:", "ao_view:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_orders")) and not has_perm(uid, "orders"):
+        if data.startswith(("ao_ok:", "ao_no:", "ao_view:", "ao_filter:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_orders")) and not has_perm(uid, "orders"):
             edit(cid, mid, "❌ ماعندكش صلاحية الطلبات."); return
         if data.startswith(("at_ok:", "at_no:", "admin_topup")) and not has_perm(uid, "topup"):
             edit(cid, mid, "❌ ماعندكش صلاحية الشحن."); return
@@ -907,11 +907,48 @@ def handle_cb(uid, cid, mid, data):
     elif data == "admin_orders":
         lst = get_list("topreach:all_orders")
         if not lst: edit(cid, mid, "مفيش طلبات مسجلة."); return
+        counts = {
+            "pending": sum(1 for x in lst if x.get("status") in ("pending", "waiting_supplier")),
+            "processing": sum(1 for x in lst if x.get("status") == "processing"),
+            "completed": sum(1 for x in lst if x.get("status") == "completed"),
+            "refunded": sum(1 for x in lst if x.get("status") in ("refunded", "cancelled", "canceled", "rejected", "failed")),
+        }
+        kb = [
+            [{"text": f"⏳ قيد الانتظار ({counts['pending']})", "callback_data": "ao_filter:pending"}],
+            [{"text": f"🔄 قيد التنفيذ ({counts['processing']})", "callback_data": "ao_filter:processing"}],
+            [{"text": f"✅ مكتملة ({counts['completed']})", "callback_data": "ao_filter:completed"}],
+            [{"text": f"❌ ملغاة / مرفوضة ({counts['refunded']})", "callback_data": "ao_filter:refunded"}],
+            [{"text": f"📋 كل الطلبات ({len(lst)})", "callback_data": "ao_filter:all"}],
+            [{"text": "⬅ لوحة الأدمن", "callback_data": "admin_back"}],
+        ]
+        edit(cid, mid, f"📦 <b>إدارة الطلبات</b>\n\n⏳ انتظار: {counts['pending']}  |  🔄 تنفيذ: {counts['processing']}\n✅ مكتملة: {counts['completed']}  |  ❌ ملغاة/مرفوضة: {counts['refunded']}\n\nاختر الحالة لعرض طلباتها:", kb)
+    elif data.startswith("ao_filter:"):
+        flt = data.split(":", 1)[1]
+        lst = get_list("topreach:all_orders")
+        labels = {
+            "all": ("📋 كل الطلبات", lambda x: True),
+            "pending": ("⏳ الطلبات قيد الانتظار", lambda x: x.get("status") in ("pending", "waiting_supplier")),
+            "processing": ("🔄 الطلبات قيد التنفيذ", lambda x: x.get("status") == "processing"),
+            "completed": ("✅ الطلبات المكتملة", lambda x: x.get("status") == "completed"),
+            "refunded": ("❌ الطلبات الملغاة / المرفوضة", lambda x: x.get("status") in ("refunded", "cancelled", "canceled", "rejected", "failed")),
+        }
+        if flt not in labels:
+            edit(cid, mid, "حالة غير معروفة.", [[{"text": "⬅ إدارة الطلبات", "callback_data": "admin_orders"}]]); return
+        label, matches = labels[flt]
+        selected = [x for x in lst if matches(x)][-20:][::-1]
         kb = []
-        for x in lst[-20:][::-1]:
-            kb.append([{"text": f"#{x.get('no')} | {str(x.get('name',''))[:18]} | {x.get('status','pending')}", "callback_data": f"ao_view:{x.get('no')}"}])
-        kb.append([{"text": "⬅ لوحة الأدمن", "callback_data": "admin_back"}])
-        edit(cid, mid, f"📦 <b>سجل الطلبات: {len(lst)}</b>\nاختر طلبًا لإدارته:", kb)
+        status_labels = {
+            "pending": "⏳ انتظار", "waiting_supplier": "⏳ انتظار",
+            "processing": "🔄 تنفيذ", "completed": "✅ مكتمل",
+            "refunded": "↩️ مسترد", "cancelled": "❌ ملغى",
+            "canceled": "❌ ملغى", "rejected": "❌ مرفوض", "failed": "❌ فشل",
+        }
+        for x in selected:
+            st = str(x.get("status", "pending"))
+            status_text = status_labels.get(st, "❔ " + st)
+            kb.append([{"text": f"{status_text} | #{x.get('no')} | {str(x.get('name',''))[:18]}", "callback_data": f"ao_view:{x.get('no')}"}])
+        kb.append([{"text": "⬅ إدارة الطلبات", "callback_data": "admin_orders"}])
+        edit(cid, mid, f"{label}\nعدد الطلبات: <b>{sum(1 for x in lst if matches(x))}</b>\nاختر طلبًا لعرض تفاصيله:", kb if selected else [[{"text": "⬅ إدارة الطلبات", "callback_data": "admin_orders"}]])
     elif data.startswith("ao_view:"):
         no = data[8:]; x = next((z for z in get_list("topreach:all_orders") if str(z.get('no')) == no), None)
         if not x: edit(cid, mid, "الطلب غير موجود."); return
