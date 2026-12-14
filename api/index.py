@@ -1041,18 +1041,21 @@ def handle_cb(uid, cid, mid, data):
     elif data.startswith(("sub:", "sub_page:", "subk:", "subp:")):
         page = 0
         pl = sub = ""
+        services = get_services()
+        keyed_services = None
         if data.startswith("subk:") or data.startswith("subp:"):
             parts = data.split(":")
             key = parts[1] if len(parts) > 1 else ""
             try: page = max(0, int(parts[2])) if len(parts) > 2 else 0
             except: page = 0
-            for item in get_services():
+            keyed_services = []
+            for item in services:
                 item_pl = str(item.get("platform", ""))
                 item_sub = str(item.get("sub", ""))
                 item_key = __import__("hashlib").sha1((item_pl + "\0" + item_sub).encode("utf-8")).hexdigest()[:12]
                 if item_key == key and not item.get("hidden"):
                     pl, sub = item_pl, item_sub
-                    break
+                    keyed_services.append(item)
             if not pl:
                 edit(cid, mid, "القسم غير موجود أو لم تعد به خدمات متاحة.", [[{"text": "⬅ المنصات", "callback_data": "menu_services"}]])
                 return
@@ -1063,7 +1066,7 @@ def handle_cb(uid, cid, mid, data):
         else:
             pl, sub = data[4:].split("|", 1)
         if is_sub_hidden(pl, sub): edit(cid, mid, "القسم ده مخفي."); return
-        servs = [x for x in get_services() if x["platform"] == pl and x.get("sub") == sub and not x.get("hidden")]
+        servs = keyed_services if keyed_services is not None else [x for x in services if x["platform"] == pl and x.get("sub") == sub and not x.get("hidden")]
         size = 10; total_pages = max(1, (len(servs) + size - 1) // size); page = min(page, total_pages - 1)
         start = page * size; chunk = servs[start:start + size]; kb = []
         key = __import__("hashlib").sha1((str(pl) + "\0" + str(sub)).encode("utf-8")).hexdigest()[:12]
@@ -1084,8 +1087,7 @@ def handle_cb(uid, cid, mid, data):
         s = next((x for x in get_services() if x["id"] == sid), None)
         if not s or s.get("hidden") or is_sub_hidden(s["platform"], s.get("sub", "")): return
         key = __import__("hashlib").sha1((str(s["platform"]) + "\0" + str(s.get("sub", ""))).encode("utf-8")).hexdigest()[:12]
-        send(cid, service_card(s), [[{"text": "🛒 اطلب الآن", "callback_data": f"buy:{sid}"}], [{"text": "⬅ رجوع", "callback_data": f"subp:{key}:{page}"}]])
-        tg("deleteMessage", {"chat_id": cid, "message_id": mid})
+        edit(cid, mid, service_card(s), [[{"text": "🛒 اطلب الآن", "callback_data": f"buy:{sid}"}], [{"text": "⬅ رجوع", "callback_data": f"subp:{key}:{page}"}]])
     elif data.startswith("buy:"):
         sid = data[4:]; s = next((x for x in get_services() if x["id"] == sid), None)
         if not s or s.get("hidden"): return
