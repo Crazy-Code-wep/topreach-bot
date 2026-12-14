@@ -15,6 +15,9 @@ ETS = "01116335907"
 MEM = {}
 MEM_TS = {}
 DB_CACHE_TTL = 3.0
+# Keep the normalized service catalog warm between menu requests.
+# db_set() refreshes this cache immediately when services are changed locally.
+SERVICES_CACHE_TTL = 30.0
 SERVICES_MEM = None
 SERVICES_MEM_TS = 0.0
 RATE = {}
@@ -178,7 +181,7 @@ def ar_service_text(value):
 def get_services():
     global SERVICES_MEM, SERVICES_MEM_TS
     now = time.monotonic()
-    if SERVICES_MEM is not None and now - SERVICES_MEM_TS < DB_CACHE_TTL:
+    if SERVICES_MEM is not None and now - SERVICES_MEM_TS < SERVICES_CACHE_TTL:
         return SERVICES_MEM
     p = db_get("topreach:services", None)
     if not isinstance(p, list) or not p:
@@ -610,20 +613,23 @@ def plats_kb(prefix="plat:"):
     counts = {}
     visible_counts = {}
     set_hidden_subs = set(get_hidden_subs())
+    platforms = list(PLAT_EMOJI.keys())
+    platform_set = set(platforms)
     for item in services:
         p = item.get("platform", "")
         if not p: continue
         counts[p] = counts.get(p, 0) + 1
+        if p not in platform_set:
+            platforms.append(p)
+            platform_set.add(p)
         if not item.get("hidden") and f"{p}|{item.get('sub', '')}" not in set_hidden_subs:
             visible_counts[p] = visible_counts.get(p, 0) + 1
     hidden_plats = set(get_hidden())
     custom_plats = get_custom()
-    platforms = list(PLAT_EMOJI.keys())
-    for item in services:
-        p = item.get("platform", "")
-        if p and p not in platforms: platforms.append(p)
     for p in custom_plats:
-        if p not in platforms: platforms.append(p)
+        if p not in platform_set:
+            platforms.append(p)
+            platform_set.add(p)
     deleted = set(get_deleted())
     for p in platforms:
         if p in hidden_plats or p in deleted: continue
