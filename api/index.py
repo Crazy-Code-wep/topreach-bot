@@ -287,11 +287,13 @@ def ensure_numbers():
     changed = False
     for key in ["topreach:pending_orders", "topreach:pending_topup", "topreach:all_orders", "topreach:all_topups"]:
         lst = get_list(key)
+        list_changed = False
         for x in lst:
             if isinstance(x, dict) and not x.get("no"):
                 x["no"] = next_no()
                 changed = True
-        if changed:
+                list_changed = True
+        if list_changed:
             save_list(key, lst)
     return changed
 def save_all_order(o):
@@ -566,21 +568,33 @@ def plats_kb(prefix="plat:"):
     kb = []; row = []
     services = get_services()
     counts = {}
+    visible_counts = {}
+    set_hidden_subs = set(get_hidden_subs())
     for item in services:
         p = item.get("platform", "")
         if not p: continue
         counts[p] = counts.get(p, 0) + 1
+        if not item.get("hidden") and f"{p}|{item.get('sub', '')}" not in set_hidden_subs:
+            visible_counts[p] = visible_counts.get(p, 0) + 1
     hidden_plats = set(get_hidden())
-    hidden_subs = set(get_hidden_subs())
-    for p in [x for x in get_all_plats() if x not in hidden_plats]:
+    set_hidden_subs = set(get_hidden_subs())
+    platforms = list(PLAT_EMOJI.keys())
+    for item in services:
+        p = item.get("platform", "")
+        if p and p not in platforms: platforms.append(p)
+    for p in get_custom():
+        if p not in platforms: platforms.append(p)
+    deleted = set(get_deleted())
+    for p in platforms:
+        if p in hidden_plats or p in deleted: continue
         all_count = counts.get(p, 0)
         if prefix == "plat:":
-            if all_count == 0: continue
-            visible_count = sum(1 for item in services if item.get("platform") == p and not item.get("hidden") and f"{p}|{item.get('sub', '')}" not in hidden_subs)
-            if visible_count == 0: continue
-            cnt = visible_count
+            cnt = visible_counts.get(p, 0)
+            if cnt == 0: continue
         else:
             cnt = all_count
+        if prefix != "plat:" and all_count == 0 and p not in PLAT_EMOJI and p not in get_custom():
+            continue
         row.append({"text": f"{plat_emoji(p)} {ar_platform(p)} ({cnt})", "callback_data": f"{prefix}{p}"})
         if len(row) == 2: kb.append(row); row = []
     if row: kb.append(row)
@@ -606,7 +620,6 @@ def catch_all(path):
     if request.method == "GET": return jsonify({"ok": True})
     return webhook()
 def handle(upd):
-    ensure_numbers()
     if "callback_query" in upd:
         q = upd["callback_query"]; uid = str(q["from"]["id"]); data = q.get("data", ""); cid = q["message"]["chat"]["id"]; mid = q["message"]["message_id"]
         if not check_rate(uid, 0.15):
