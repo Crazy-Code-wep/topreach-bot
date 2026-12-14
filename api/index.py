@@ -390,6 +390,21 @@ def import_all_supplier_services():
     linked = {str(x.get("supplier_service_id")) for x in services if x.get("supplier") == "jtsmmpanel"}
     cfg = supplier_cfg()
     margin = float(cfg.get("default_margin_pct", 30) or 30)
+    # Activate and reprice services imported earlier, so bulk import is one-step.
+    fx = float(cfg.get("usd_egp", 0) or 0)
+    for item in services:
+        if item.get("supplier") != "jtsmmpanel":
+            continue
+        item["hidden"] = False
+        item["needs_review"] = False
+        try:
+            rate_usd = float(item.get("supplier_rate_usd", 0) or 0)
+            if rate_usd > 0 and fx > 0:
+                cost_egp = round(rate_usd * fx, 4)
+                item["cost"] = cost_egp
+                item["price"] = round(cost_egp * (1 + margin / 100), 2)
+        except (TypeError, ValueError):
+            pass
     added = 0
     skipped = 0
     for x in catalog:
@@ -426,8 +441,8 @@ def import_all_supplier_services():
             "price": sale_price, "cost": cost_egp, "supplier_rate_usd": rate_usd,
             "min": minimum, "max": maximum,
             "desc": f"خدمة مستوردة | زيادة سعر افتراضية {margin:g}% فوق التكلفة | معرف المورد: {sid}",
-            "hidden": True, "supplier": "jtsmmpanel", "supplier_service_id": sid,
-            "api_enabled": True, "needs_review": True
+            "hidden": False, "supplier": "jtsmmpanel", "supplier_service_id": sid,
+            "api_enabled": True, "needs_review": False
         })
         linked.add(sid)
         added += 1
@@ -836,7 +851,7 @@ def handle_cb(uid, cid, mid, data):
             return
         added, skipped, margin = import_all_supplier_services()
         if added:
-            edit(cid,mid,f"✅ تم استيراد {added} خدمة جديدة باللغة العربية.\n⏭ تم تخطي {skipped} خدمة موجودة أو غير صالحة.\n\n💰 التسعير المقترح: التكلفة + {margin:g}%.\n🙈 كل الخدمات الجديدة مخفية عن العملاء لحين مراجعتها وإظهار المناسب منها.",[[{"text":"📦 مراجعة الخدمات المستوردة","callback_data":"admin_products"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
+            edit(cid,mid,f"✅ تمت إضافة {added} خدمة جديدة وتفعيل الخدمات المستوردة سابقًا تلقائيًا.\n⏭ تم تخطي {skipped} خدمة موجودة أو غير صالحة.\n\n💰 تم ضبط سعر البيع تلقائيًا على التكلفة + {margin:g}%.\n🌐 الخدمات الصالحة أصبحت ظاهرة للعملاء مباشرة دون مراجعة يدوية.",[[{"text":"🛍 عرض الخدمات","callback_data":"admin_products"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
         else:
             edit(cid,mid,f"ℹ️ لم تتم إضافة خدمات جديدة. الخدمات التي تم تخطيها: {skipped}.\nتأكد من جلب قائمة المورد أولًا، أو أن الخدمات ربما استوردت بالفعل.",[[{"text":"📥 جلب الخدمات من جديد","callback_data":"api_fetch"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
     elif data.startswith("api_page:"):
