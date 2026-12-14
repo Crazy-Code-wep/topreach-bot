@@ -626,12 +626,26 @@ def handle_cb(uid, cid, mid, data):
         if not get_services(): edit(cid, mid, "🛠 <b>مفيش خدمات خالص</b>", kb); return
         edit(cid, mid, "🛠 <b>إدارة المنتجات - اختر المنصة:</b>", kb)
     elif data.startswith("mplat:"):
-        pl = data[6:]; servs = [x for x in get_services() if x["platform"] == pl]; subs = get_subs(pl); kb = []
-        for sub in subs:
+        rest = data[6:].rsplit("|", 1)
+        pl = rest[0]
+        try: page = max(0, int(rest[1])) if len(rest) > 1 else 0
+        except: page = 0
+        servs = [x for x in get_services() if x["platform"] == pl]
+        subs = get_subs(pl)
+        kb = []
+        for sub in subs[:20]:
             hid = is_sub_hidden(pl, sub)
             kb.append([{"text": f"📂 {esc(sub)} {'🙈 مخفي' if hid else '👁 ظاهر'} - اضغط للإخفاء/إظهار", "callback_data": f"sub_toggle:{pl}|{sub}"}])
-        for s in servs: kb.append([{"text": f"{plat_emoji(pl)} {esc(s['name'])} - {esc(s['price'])} ج {'🙈 مخفي' if s.get('hidden') else ''}", "callback_data": f"mserv:{s['id']}"}])
-        kb.append([{"text": "⬅ المنصات", "callback_data": "admin_products"}]); edit(cid, mid, f"📂 <b>{esc(ar_platform(pl))}</b> - {len(servs)} خدمة\n\nالأقسام فوق: دوس على القسم عشان تخفيه أو تظهره", kb)
+        size = 12
+        start = page * size
+        for s in servs[start:start + size]:
+            kb.append([{"text": f"{plat_emoji(pl)} {esc(s['name'])} - {esc(s['price'])} ج {'🙈 مخفي' if s.get('hidden') else ''}", "callback_data": f"mserv:{s['id']}"}])
+        nav = []
+        if page > 0: nav.append({"text": "⬅ السابق", "callback_data": f"mplat:{pl}|{page-1}"})
+        if start + size < len(servs): nav.append({"text": "التالي ➡", "callback_data": f"mplat:{pl}|{page+1}"})
+        if nav: kb.append(nav)
+        kb.append([{"text": "⬅ المنصات", "callback_data": "admin_products"}])
+        edit(cid, mid, f"📂 <b>{esc(ar_platform(pl))}</b> - {len(servs)} خدمة\nالصفحة: {page+1}\n\nالأقسام فوق: دوس على القسم عشان تخفيه أو تظهره", kb)
     elif data.startswith("sub_toggle:"):
         rest = data[11:]; pl, sub = rest.split("|", 1); now_hidden = toggle_sub_hidden(pl, sub)
         edit(cid, mid, f"✅ تم {'إخفاء' if now_hidden else 'إظهار'} قسم {esc(sub)} في {esc(pl)}", [[{"text": "⬅ رجوع للمنصة", "callback_data": f"mplat:{pl}"}]])
