@@ -786,7 +786,7 @@ def handle_cb(uid, cid, mid, data):
                 if str(x.get("supplier_status","")).strip().lower() in ("canceled","cancelled","refunded","failed"):
                     kb.append([{"text":"↩️ رد رصيد العميل بعد إلغاء المورد","callback_data":f"ao_refund:{no}"}])
             else:
-                kb.append([{"text":"🧾 تسجيل رقم طلب المورد", "callback_data":f"ao_supplierid:{no}"}])
+                # Manual fulfillment does not require a supplier order ID.
                 kb.append([{"text":"❌ إلغاء + رد الرصيد", "callback_data":f"ao_refund:{no}"}])
             kb.append([{"text":"✅ اكتمل التنفيذ وتسجيل التكلفة", "callback_data":f"ao_done:{no}"}])
         kb.append([{"text":"⬅ سجل الطلبات", "callback_data":"admin_orders"}])
