@@ -396,16 +396,19 @@ def supplier_rate_egp(rate):
 def import_all_supplier_services():
     catalog = db_get("topreach:supplier:jtsmmpanel:services", [])
     if not isinstance(catalog, list) or not catalog:
-        return 0, 0, 0
+        return 0, 0, 0, 0, 0
     services = get_services()
     linked = {str(x.get("supplier_service_id")) for x in services if x.get("supplier") == "jtsmmpanel"}
     cfg = supplier_cfg()
     margin = float(cfg.get("default_margin_pct", 30) or 30)
     # Activate and reprice services imported earlier, so bulk import is one-step.
     fx = float(cfg.get("usd_egp", 0) or 0)
+    activated = 0
     for item in services:
         if item.get("supplier") != "jtsmmpanel":
             continue
+        if item.get("hidden") or item.get("needs_review"):
+            activated += 1
         item["hidden"] = False
         item["needs_review"] = False
         try:
@@ -461,7 +464,7 @@ def import_all_supplier_services():
     cfg["default_margin_pct"] = margin
     cfg["bulk_imported_at"] = int(time.time())
     save_supplier_cfg(cfg)
-    return added, skipped, margin
+    return added, skipped, margin, activated, len(catalog)
 def api_settings_text():
     cfg = supplier_cfg(); mode = cfg.get("mode", "manual")
     key_state = "✅ محفوظ" if cfg.get("api_key") else "❌ غير مضاف"
@@ -870,11 +873,12 @@ def handle_cb(uid, cid, mid, data):
         if not supplier_cfg().get("usd_egp"):
             edit(cid,mid,"⚠️ حدّث سعر الدولار أولًا حتى تُحسب تكلفة وسعر بيع الخدمات بالجنيه بشكل صحيح.",[[{"text":"🔄 تحديث سعر الدولار","callback_data":"api_auto_fx"}],[{"text":"⬅ إعدادات المورد","callback_data":"admin_api"}]])
             return
-        added, skipped, margin = import_all_supplier_services()
-        if added:
-            edit(cid,mid,f"✅ تمت إضافة {added} خدمة جديدة وتفعيل الخدمات المستوردة سابقًا تلقائيًا.\n⏭ تم تخطي {skipped} خدمة موجودة أو غير صالحة.\n\n💰 تم ضبط سعر البيع تلقائيًا على التكلفة + {margin:g}%.\n🌐 الخدمات الصالحة أصبحت ظاهرة للعملاء مباشرة دون مراجعة يدوية.",[[{"text":"🛍 عرض الخدمات","callback_data":"admin_products"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
+        added, skipped, margin, activated, catalog_total = import_all_supplier_services()
+        if catalog_total:
+            current_total = len([x for x in get_services() if x.get("supplier") == "jtsmmpanel"])
+            edit(cid,mid,f"✅ <b>اكتمل استيراد ومزامنة الخدمات بنجاح</b>\n\n📥 خدمات المورد في القائمة: {catalog_total}\n🆕 خدمات جديدة تمت إضافتها: {added}\n♻️ خدمات قديمة تم تفعيلها: {activated}\n⏭ خدمات تم تخطيها (مكررة أو بياناتها غير صالحة): {skipped}\n📦 إجمالي خدمات المورد المحفوظة: {current_total}\n\n💰 هامش الربح المطبق: {margin:g}% فوق تكلفة المورد.\n👁 الخدمات الصالحة مفعّلة للظهور للعملاء.",[[{"text":"🛍 إدارة الخدمات","callback_data":"admin_products"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
         else:
-            edit(cid,mid,f"ℹ️ لم تتم إضافة خدمات جديدة. الخدمات التي تم تخطيها: {skipped}.\nتأكد من جلب قائمة المورد أولًا، أو أن الخدمات ربما استوردت بالفعل.",[[{"text":"📥 جلب الخدمات من جديد","callback_data":"api_fetch"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
+            edit(cid,mid,"⚠️ لم يتم الاستيراد: قائمة خدمات المورد فارغة. اضغط «جلب الخدمات من جديد» أولًا، ثم أعد الاستيراد.",[[{"text":"📥 جلب الخدمات من جديد","callback_data":"api_fetch"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
     elif data.startswith("api_page:"):
         try: page=max(0,int(data.split(":",1)[1]))
         except: page=0
