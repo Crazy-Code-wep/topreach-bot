@@ -967,16 +967,34 @@ def handle_cb(uid, cid, mid, data):
         kb.append([{"text": "⬅ المنصات", "callback_data": "menu_services"}])
         if not kb or len(kb) == 1: edit(cid, mid, "مفيش أقسام في المنصة دي."); return
         edit(cid, mid, f"{plat_emoji(pl)} <b>{esc(pl)} - اختر القسم:</b>", kb)
-    elif data.startswith("sub:"):
-        pl, sub = data[4:].split("|", 1)
+    elif data.startswith("sub:") or data.startswith("sub_page:"):
+        if data.startswith("sub_page:"):
+            rest = data[len("sub_page:"):]
+            try: pl, sub, page_txt = rest.rsplit("|", 2); page = max(0, int(page_txt))
+            except: edit(cid, mid, "تعذر فتح صفحة الخدمات."); return
+        else:
+            pl, sub = data[4:].split("|", 1); page = 0
         if is_sub_hidden(pl, sub): edit(cid, mid, "القسم ده مخفي."); return
-        servs = [x for x in get_services() if x["platform"] == pl and x.get("sub") == sub and not x.get("hidden")]; kb = []
-        for s in servs: kb.append([{"text": f"{plat_emoji(pl)} {esc(s['name'])} - {esc(s['price'])} ج / 1000", "callback_data": f"serv:{s['id']}"}])
-        kb.append([{"text": "⬅ الأقسام", "callback_data": f"plat:{pl}"}]); edit(cid, mid, f"📂 <b>{esc(pl)} - {esc(sub)}</b>", kb)
-    elif data.startswith("serv:"):
-        sid = data[5:]; s = next((x for x in get_services() if x["id"] == sid), None)
+        servs = [x for x in get_services() if x["platform"] == pl and x.get("sub") == sub and not x.get("hidden")]
+        size = 10; total_pages = max(1, (len(servs) + size - 1) // size); page = min(page, total_pages - 1)
+        start = page * size; chunk = servs[start:start + size]; kb = []
+        for s in chunk:
+            kb.append([{"text": f"{plat_emoji(pl)} {esc(s['name'])} - {esc(s['price'])} ج / 1000", "callback_data": f"servp:{s['id']}|{page}"}])
+        nav = []
+        if page > 0: nav.append({"text": "⬅ السابق", "callback_data": f"sub_page:{pl}|{sub}|{page-1}"})
+        if start + size < len(servs): nav.append({"text": "التالي ➡", "callback_data": f"sub_page:{pl}|{sub}|{page+1}"})
+        if nav: kb.append(nav)
+        kb.append([{"text": "⬅ الأقسام", "callback_data": f"plat:{pl}"}])
+        edit(cid, mid, f"📂 <b>{esc(pl)} - {esc(sub)}</b>\\nعدد الخدمات: {len(servs)}\\nالصفحة: {page+1} من {total_pages}", kb)
+    elif data.startswith("servp:") or data.startswith("serv:"):
+        if data.startswith("servp:"):
+            try: sid, page_txt = data[6:].rsplit("|", 1); page = max(0, int(page_txt))
+            except: edit(cid, mid, "تعذر فتح الخدمة."); return
+        else:
+            sid = data[5:]; page = 0
+        s = next((x for x in get_services() if x["id"] == sid), None)
         if not s or s.get("hidden") or is_sub_hidden(s["platform"], s.get("sub", "")): return
-        edit(cid, mid, service_card(s), [[{"text": "🛒 اطلب الآن", "callback_data": f"buy:{sid}"}], [{"text": "⬅ رجوع", "callback_data": f"sub:{s['platform']}|{s.get('sub', '')}"}]])
+        edit(cid, mid, service_card(s), [[{"text": "🛒 اطلب الآن", "callback_data": f"buy:{sid}"}], [{"text": "⬅ رجوع", "callback_data": f"sub_page:{s['platform']}|{s.get('sub', '')}|{page}"}]])
     elif data.startswith("buy:"):
         sid = data[4:]; s = next((x for x in get_services() if x["id"] == sid), None)
         if not s or s.get("hidden"): return
