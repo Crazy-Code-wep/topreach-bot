@@ -485,8 +485,8 @@ def import_all_supplier_services():
     services = get_services()
     linked = {str(x.get("supplier_service_id")) for x in services if x.get("supplier") == "jtsmmpanel"}
     cfg = supplier_cfg()
-    margin = float(cfg.get("default_margin_pct", 50) or 50)
-    minimum_profit = float(cfg.get("minimum_profit_per_1000", 3) or 3)
+    margin = 50.0
+    minimum_profit = 3.0
     fx = float(cfg.get("usd_egp", 0) or 0)
     activated = 0
     for item in services:
@@ -563,7 +563,7 @@ def api_settings_text():
             f"🗓 آخر تحديث لسعر الصرف: {fx_time}\n"
             f"🧾 المصدر: <a href='https://www.exchangerate-api.com'>ExchangeRate-API</a>\n"
             f"🧪 حالة الاتصال: {tested}{bal_txt}\n"
-            f"📈 تسعير الخدمات: زيادة {float(cfg.get('default_margin_pct', 50) or 50):g}% أو ربح أدنى {float(cfg.get('minimum_profit_per_1000', 3) or 3):g} ج لكل 1000 (الأعلى)\n"
+            f"📈 تسعير الخدمات: زيادة 50% أو ربح أدنى 3 ج لكل 1000 (الأعلى)\n"
             f"⚙️ وضع التشغيل الحالي: {'🤖 تلقائي' if mode == 'automatic' else '🖐 يدوي'}\n\n"
             "ملحوظة: اختبار الاتصال وجلب الخدمات لا يرسلان أي طلبات شراء.")
 def api_settings_kb():
