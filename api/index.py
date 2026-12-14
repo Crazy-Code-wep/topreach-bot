@@ -1,4 +1,4 @@
-import os, json, requests, html, time, hmac, re, unicodedata
+import os, json, requests, html, time, hmac, re, unicodedata, functools
 from flask import Flask, request, jsonify
 app = Flask(__name__)
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
@@ -19,6 +19,22 @@ SERVICES_MEM = None
 SERVICES_MEM_TS = 0.0
 RATE = {}
 REDIS_DOWN = False
+
+def log_slow(label):
+    """Log only slow stages; never include user data, message text, or secrets."""
+    def decorate(fn):
+        @functools.wraps(fn)
+        def wrapped(*args, **kwargs):
+            started = time.perf_counter()
+            try:
+                return fn(*args, **kwargs)
+            finally:
+                elapsed_ms = (time.perf_counter() - started) * 1000
+                if elapsed_ms >= 100:
+                    print(f"[PERF] {label} took {elapsed_ms:.1f}ms", flush=True)
+        return wrapped
+    return decorate
+
 try:
     from upstash_redis import Redis
     redis = Redis(url=UPSTASH_URL, token=UPSTASH_TOKEN) if UPSTASH_URL and UPSTASH_TOKEN else None
@@ -59,6 +75,7 @@ def clean_text(s):
             s = a.strip()
         except: pass
     return s.replace("[", "").replace("]", "").replace("【", "").replace("】", "").replace("¦", "").replace("entity-", "").strip()
+@log_slow("db_get")
 def db_get(k, d=None):
     global REDIS_DOWN
     now = time.monotonic()
@@ -157,6 +174,7 @@ def ar_service_text(value):
     text = text.replace(" - ", " • ")
     text = re.sub(" +", " ", text).strip(" •-")
     return text or "خدمة تزويد"
+@log_slow("get_services")
 def get_services():
     global SERVICES_MEM, SERVICES_MEM_TS
     now = time.monotonic()
@@ -286,6 +304,7 @@ def get_state(uid):
     s = db_get(f"topreach:state:{uid}", {})
     return s if isinstance(s, dict) else {}
 def save_state(uid, s): db_set(f"topreach:state:{uid}", s)
+@log_slow("clear_state")
 def clear_state(uid):
     # Avoid an unnecessary Redis write when there is no active user state.
     if get_state(uid):
@@ -343,6 +362,7 @@ def fmt_full_topup(x):
     return f"💳 <b>شحن #{x.get('no')}</b>\n🆔 العميل: <code>{esc(x.get('uid'))}</code>\n💰 المبلغ: {esc(x.get('amount'))} ج\n💳 الطريقة: {esc(x.get('method'))}\n🔑 إثبات: {esc(x.get('proof'))}\n📌 الحالة: {esc(x.get('status'))}"
 TG_SESSION = requests.Session()
 
+@log_slow("telegram_api")
 def tg(m, d):
     try:
         return TG_SESSION.post(f"{API}/{m}", json=d, timeout=(2, 5))
@@ -583,6 +603,7 @@ def service_card(s):
     if any(marker.lower() in desc.lower() for marker in internal_markers):
         desc = "خدمة تزويد متاحة عبر TopReach."
     return f"━━━━━━━━━━━━━━\n{plat_emoji(s['platform'])} <b>{esc(s['name'])}</b>\n━━━━━━━━━━━━━━\n\n📱 <b>المنصة:</b> {esc(ar_platform(s['platform']))}\n📂 <b>القسم:</b> {esc(s.get('sub', ''))}\n💰 <b>السعر لكل 1000:</b> {esc(s['price'])} ج\n📊 <b>الحد:</b> من {esc(s.get('min', 1))} لـ {esc(s.get('max', 100000))}\n\n📝 <b>الوصف:</b>\n{esc(desc)}\n\n⚠ تأكد من صحة الرابط قبل الطلب.\n\nلأي استفسار، يُرجى التواصل مع {support_link()}."
+@log_slow("platform_menu_build")
 def plats_kb(prefix="plat:"):
     kb = []; row = []
     services = get_services()
@@ -619,6 +640,7 @@ def plats_kb(prefix="plat:"):
 @app.route("/", methods=["GET", "POST"])
 @app.route("/webhook", methods=["GET", "POST"])
 @app.route("/api/index", methods=["GET", "POST"])
+@log_slow("webhook_total")
 def webhook():
     if request.method == "GET": return jsonify({"ok": True})
     if WEBHOOK_SECRET:
