@@ -337,7 +337,7 @@ def handle_cb(uid, cid, mid, data):
         x = lst.pop(i); save_list("topreach:pending_orders", lst)
         update_all_order(x.get("no"), "done")
         u = get_user(str(x["uid"])); u["held"] = max(0, u.get("held", 0) - x["total"]); u["orders"].append({"name": x["name"], "total": x["total"], "status": "done", "no": x.get("no")}); save_user(u)
-        send(str(x["uid"]), f"✅ <b>تم استلام طلبك وبدأنا العمل عليه</b>\n\n🛒 {esc(x['name'])}\n🔗 {esc(x['link'])}\n📊 الكمية: {esc(x['qty'])}\n\n⏳ <b>حالة الطلب:</b> قيد التنفيذ\n🕐 <b>مدة التنفيذ:</b> خلال 24 ساعة كحد أقصى\n\nهنبلغك أول ما يتم الانتهاء.\nللاستفسار: {SUPPORT}")
+        send(str(x["uid"]), f"✅ <b>تم استلام طلبك وبدأنا العمل عليه</b>\n\n🛒 {esc(x['name'])}\n🔗 {esc(x['link'])}\n📊 الكمية: {esc(x['qty'])}\n\n⏳ <b>حالة الطلب:</b> قيد التنفيذ\n🕐 <b>مدة التنفيذ:</b> خلال 24 ساعة كحد أقصى\n\nللاستفسار: {SUPPORT}")
         edit(cid, mid, f"✅ تم التأكيد طلب #{x.get('no')}.")
     elif data.startswith("ao_no:"):
         i = int(data[6:]); lst = get_list("topreach:pending_orders")
