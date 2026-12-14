@@ -84,10 +84,38 @@ def wipe_all():
     db_set("topreach:all_orders", [])
     db_set("topreach:all_topups", [])
     db_set("topreach:counter", 0)
-PLAT_EMOJI = {"Insta" + "gram": "📸", "Tik" + "Tok": "🎶", "Face" + "book": "👥", "You" + "Tube": "▶", "Tele" + "gram": "✈", "Twit" + "ter": "🐦", "Kw" + "ai": "🧡", "Thre" + "ads": "🧵"}
-PLAT_AR = {"Instagram":"إنستجرام","TikTok":"تيك توك","Facebook":"فيسبوك","YouTube":"يوتيوب","Telegram":"تليجرام","Twitter":"إكس","Kwai":"كواي","Threads":"ثريدز"}
+PLAT_EMOJI = {"Instagram":"📸","TikTok":"🎶","Facebook":"👥","YouTube":"▶","Telegram":"✈","Twitter":"𝕏","Kwai":"🧡","Threads":"🧵","Spotify":"🎧","SoundCloud":"☁️","Snapchat":"👻","Twitch":"🟣","Discord":"🎮","Pinterest":"📌","LinkedIn":"💼","Reddit":"👽"}
+PLAT_AR = {"Instagram":"إنستجرام","TikTok":"تيك توك","Facebook":"فيسبوك","YouTube":"يوتيوب","Telegram":"تليجرام","Twitter":"إكس","Kwai":"كواي","Threads":"ثريدز","Spotify":"سبوتيفاي","SoundCloud":"ساوند كلاود","Snapchat":"سناب شات","Twitch":"تويتش","Discord":"ديسكورد","Pinterest":"بينتريست","LinkedIn":"لينكد إن","Reddit":"ريديت"}
+PLAT_ALIASES = {"instagram":"Instagram","tik tok":"TikTok","tiktok":"TikTok","facebook":"Facebook","youtube":"YouTube","telegram":"Telegram","twitter":"Twitter","x":"Twitter","x (twitter)":"Twitter","kwai":"Kwai","threads":"Threads","spotify":"Spotify","soundcloud":"SoundCloud","snapchat":"Snapchat","twitch":"Twitch","discord":"Discord","pinterest":"Pinterest","linkedin":"LinkedIn","reddit":"Reddit"}
+def canonical_platform(value):
+    raw = unicodedata.normalize("NFKC", str(value or "")).strip()
+    return PLAT_ALIASES.get(raw.lower(), raw)
+def split_supplier_category(category, fallback_type="خدمات"):
+    raw = unicodedata.normalize("NFKC", str(category or "")).strip()
+    # First use explicit provider separators, then recognize platform prefixes.
+    head = re.split(r"\\s*[|]\\s*", raw, maxsplit=1)[0].strip()
+    for sep in (" - ", " – ", " — ", ":"):
+        if sep in head:
+            left, right = head.split(sep, 1)
+            platform = canonical_platform(left)
+            if platform in PLAT_EMOJI:
+                return platform, right.strip() or fallback_type
+    low = head.lower()
+    for alias in sorted(PLAT_ALIASES, key=len, reverse=True):
+        if low == alias:
+            return PLAT_ALIASES[alias], str(fallback_type or "خدمات")
+        if low.startswith(alias + " "):
+            return PLAT_ALIASES[alias], head[len(alias):].strip(" -:|") or fallback_type
+    # Handle Arabic platform names in supplier category strings.
+    arabic = {"فيسبوك":"Facebook","إنستجرام":"Instagram","انستجرام":"Instagram","تيك توك":"TikTok","يوتيوب":"YouTube","تليجرام":"Telegram","إكس":"Twitter","كواي":"Kwai","ثريدز":"Threads"}
+    for label, platform in arabic.items():
+        if head == label or head.startswith(label + " "):
+            return platform, head[len(label):].strip(" -:|") or fallback_type
+    parts = [z.strip() for z in re.split(r"\\s*[|]\\s*", raw) if z.strip()]
+    return None, (parts[1] if len(parts) > 1 else fallback_type)
 def ar_platform(value):
-    return PLAT_AR.get(str(value or ""), str(value or "منصات أخرى"))
+    canonical = canonical_platform(value)
+    return PLAT_AR.get(canonical, ar_service_text(canonical) if "ar_service_text" in globals() else canonical or "منصات أخرى")
 def ar_service_text(value):
     text = unicodedata.normalize("NFKC", str(value or ""))
     swaps = [
@@ -97,7 +125,7 @@ def ar_service_text(value):
         ("Members","أعضاء"),("Member","عضو"),("Comments","تعليقات"),("Comment","تعليق"),
         ("Shares","مشاركات"),("Share","مشاركة"),("Bot Account","حسابات آلية"),("Real","حقيقيين"),
         ("Premium","مميز"),("Cheapest","الأقل سعرًا"),("Cheap","اقتصادي"),("Fast","سريع"),
-        ("Instant","فوري"),("Refill","تعويض"),("Non Drop","بدون نقص"),("No Refill","بدون تعويض"),
+        ("No Refill","بدون تعويض"),("No Drop","بدون نقص"),("No تعويض","بدون تعويض"),("Hidden","مخفي"),("Instant","فوري"),("Refill","تعويض"),("Non Drop","بدون نقص"),
         ("Daily","يوميًا"),("Max","الحد الأقصى"),("Min","الحد الأدنى"),("Days","أيام"),("Day","يوم"),
         ("Public","عام"),("Private","خاص"),("Worldwide","عالمي"),("High Quality","جودة عالية"),
         ("Default","افتراضي"),("NEW","جديد"),("New","جديد"),("100K","100 ألف"),("1M","مليون")
@@ -105,7 +133,7 @@ def ar_service_text(value):
     for old, new in swaps:
         text = re.sub(re.escape(old), new, text, flags=re.IGNORECASE)
     text = text.replace("|", " • ").replace("_", " ")
-    text = re.sub(r"(\\d+)\\s*D\\b", r"\\1 أيام", text, flags=re.IGNORECASE)
+    text = re.sub(r"(\d+)\s*D\b", r"\1 أيام", text, flags=re.IGNORECASE)
     text = text.replace(" - ", " • ")
     text = re.sub(" +", " ", text).strip(" •-")
     return text or "خدمة تزويد"
@@ -123,6 +151,13 @@ def get_services():
         if x.get("supplier") == "jtsmmpanel":
             translated_name = ar_service_text(x.get("name", ""))
             translated_sub = ar_service_text(x.get("sub", ""))
+            old_platform = str(x.get("platform", ""))
+            normalized_platform, suffix_sub = split_supplier_category(old_platform, translated_sub)
+            if normalized_platform:
+                x["platform"] = normalized_platform
+                if suffix_sub and (not translated_sub or translated_sub in ("خدمات", "Services")):
+                    translated_sub = ar_service_text(suffix_sub)
+                changed = True
             if translated_name != x.get("name"): x["name"] = translated_name; changed = True
             if translated_sub != x.get("sub"): x["sub"] = translated_sub; changed = True
         if "hidden" not in x: x["hidden"] = False
@@ -181,8 +216,8 @@ def find_plat(raw, inc_hidden=False):
     if not raw: return None
     t = str(raw).strip()
     low = t.lower()
-    mp = {"tik" + "tok": "Tik" + "Tok", "tik tok": "Tik" + "Tok", "تيك توك": "Tik" + "Tok", "تك توك": "Tik" + "Tok", "insta" + "gram": "Insta" + "gram", "انستا": "Insta" + "gram", "انستجرام": "Insta" + "gram", "insta": "Insta" + "gram", "face" + "book": "Face" + "book", "فيسبوك": "Face" + "book", "you" + "tube": "You" + "Tube", "يوتيوب": "You" + "Tube", "tele" + "gram": "Tele" + "gram", "تليجرام": "Tele" + "gram", "twit" + "ter": "Twit" + "ter", "تويتر": "Twit" + "ter", "x": "Twit" + "ter", "kw" + "ai": "Kw" + "ai", "كواي": "Kw" + "ai", "thre" + "ads": "Thre" + "ads", "ثريدز": "Thre" + "ads"}
-    can = mp.get(low, t)
+    mp = {k:v for k,v in PLAT_ALIASES.items()}
+    can = mp.get(low, canonical_platform(t))
     hid = get_hidden() if not inc_hidden else []
     for c in get_all_plats():
         if c in hid: continue
@@ -362,17 +397,16 @@ def import_all_supplier_services():
             skipped += 1
             continue
         category = str(x.get("category") or "خدمات أخرى")
-        parts = [z.strip() for z in category.split("|") if z.strip()]
-        category_head = parts[0] if parts else category
-        head_parts = [z.strip() for z in category_head.split("-", 1)]
-        raw_platform = head_parts[0] if head_parts else category_head
-        platform = find_plat(raw_platform, True)
+        platform, raw_sub = split_supplier_category(category, x.get("type") or "خدمات")
         if not platform:
-            platform = raw_platform[:30] or "خدمات أخرى"
-            custom = get_custom()
-            custom.setdefault(platform, "📦")
-            save_custom(custom)
-        raw_sub = head_parts[1] if len(head_parts) > 1 and head_parts[1] else (parts[1] if len(parts) > 1 else str(x.get("type") or "خدمات"))
+            parts = [z.strip() for z in re.split(r"\\s*[|]\\s*", category) if z.strip()]
+            raw_platform = parts[0] if parts else category
+            platform = find_plat(raw_platform, True)
+            if not platform:
+                platform = canonical_platform(raw_platform)[:30] or "خدمات أخرى"
+                custom = get_custom()
+                custom.setdefault(platform, "📦")
+                save_custom(custom)
         sub = ar_service_text(raw_sub)[:40]
         name = ar_service_text(x.get("name") or f"خدمة المورد {sid}")[:80]
         try:
@@ -457,7 +491,12 @@ def service_card(s): return f"━━━━━━━━━━━━━━\n{plat_
 def plats_kb(prefix="plat:"):
     kb = []; row = []
     for p in [x for x in get_all_plats() if x not in get_hidden()]:
-        cnt = len([x for x in get_services() if x["platform"] == p and not x.get("hidden") and not is_sub_hidden(p, x.get("sub", ""))])
+        all_for_platform = [x for x in get_services() if x["platform"] == p]
+        if prefix == "plat:":
+            cnt = len([x for x in all_for_platform if not x.get("hidden") and not is_sub_hidden(p, x.get("sub", ""))])
+            if cnt == 0: continue
+        else:
+            cnt = len(all_for_platform)
         row.append({"text": f"{plat_emoji(p)} {ar_platform(p)} ({cnt})", "callback_data": f"{prefix}{p}"})
         if len(row) == 2: kb.append(row); row = []
     if row: kb.append(row)
@@ -1046,16 +1085,14 @@ def handle_text(uid, cid, text):
         if any(str(z.get("supplier_service_id"))==sid and z.get("supplier")=="jtsmmpanel" for z in servs):
             clear_state(uid); send(cid,"⚠️ الخدمة دي مربوطة بالفعل بمتجرك.",[[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]]); return
         category=str(x.get("category") or "خدمات أخرى")
-        parts=[z.strip() for z in category.split("|") if z.strip()]
-        category_head=parts[0] if parts else category
-        head_parts=[z.strip() for z in category_head.split("-",1)]
-        raw_platform=head_parts[0] if head_parts else category_head
-        platform=find_plat(raw_platform,True)
+        platform,raw_sub=split_supplier_category(category,x.get("type") or "خدمات")
         if not platform:
-            # Keep the supplier category as a distinct store platform when it is not a known platform.
-            platform=(raw_platform if raw_platform else category)[:30] or "خدمات أخرى"
-            custom=get_custom(); custom.setdefault(platform,"📦"); save_custom(custom)
-        raw_sub=head_parts[1] if len(head_parts)>1 and head_parts[1] else (parts[1] if len(parts)>1 else str(x.get("type") or "خدمات"))
+            parts=[z.strip() for z in re.split(r"\\s*[|]\\s*",category) if z.strip()]
+            raw_platform=parts[0] if parts else category
+            platform=find_plat(raw_platform,True)
+            if not platform:
+                platform=canonical_platform(raw_platform)[:30] or "خدمات أخرى"
+                custom=get_custom(); custom.setdefault(platform,"📦"); save_custom(custom)
         imported_sub=ar_service_text(raw_sub)[:40]
         name=ar_service_text(x.get("name") or f"خدمة المورد {sid}")[:80]
         try: provider_rate=float(x.get("rate",0) or 0)
