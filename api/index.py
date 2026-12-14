@@ -940,7 +940,7 @@ def handle_cb(uid, cid, mid, data):
         for po in pend:
             if str(po.get("no"))==no: po["status"]="processing"
         save_list("topreach:pending_orders",pend)
-        send(str(x["uid"]),f"✅ تم قبول طلبك #{no} وبدأت معالجته.")
+        send(str(x["uid"]),f"🔄 طلبك #{no} قيد التنفيذ الآن.")
         edit(cid,mid,"✅ تم تحديث الطلب إلى قيد التنفيذ.",[[{"text":"⬅ الطلب", "callback_data":f"ao_view:{no}"}]])
     elif data.startswith("ao_api_status:"):
         no=data.split(":",1)[1]; orders=get_list("topreach:all_orders"); x=next((z for z in orders if str(z.get("no"))==no),None)
@@ -960,11 +960,14 @@ def handle_cb(uid, cid, mid, data):
                 pend=get_list("topreach:pending_orders"); save_list("topreach:pending_orders",[z for z in pend if str(z.get("no"))!=no])
                 u=get_user(str(x["uid"])); u["held"]=max(0,float(u.get("held",0))-float(x.get("total",0))); u.setdefault("orders",[]).append({"name":x["name"],"total":x["total"],"status":"completed","no":x.get("no"),"profit":x["profit"]}); save_user(u)
                 save_list("topreach:all_orders",orders)
-                send(str(x["uid"]),f"✅ اكتمل طلبك #{no} لدى المورد. شكرًا لثقتك في TopReach.")
-                edit(cid,mid,f"✅ اكتمل الطلب #{no} لدى المورد.\nحالة المورد: {esc(supplier_status)}\nتكلفة المورد: {actual:.2f} ج\nالربح: {x['profit']:.2f} ج",[[{"text":"⬅ سجل الطلبات","callback_data":"admin_orders"}]])
+                send(str(x["uid"]),f"✅ اكتمل طلبك #{no} بنجاح! شكرًا لثقتك في TopReach.")
+                edit(cid,mid,f"✅ اكتمل الطلب #{no} بنجاح.\nحالة التنفيذ: {esc(supplier_status)}\nتكلفة المورد: {actual:.2f} ج\nالربح: {x['profit']:.2f} ج",[[{"text":"⬅ سجل الطلبات","callback_data":"admin_orders"}]])
                 return
+            if supplier_status.strip().lower() == "partial" and not x.get("partial_notice_sent"):
+                send(str(x["uid"]),f"⚠️ تم تنفيذ جزء من طلبك #{no}. جارٍ مراجعة الكمية المنفذة وتسوية الرصيد المتبقي.")
+                x["partial_notice_sent"] = True
             save_list("topreach:all_orders",orders)
-            edit(cid,mid,fmt_full_order(x)+f"\n\n🔄 حالة المورد الحالية: <b>{esc(supplier_status)}</b>\nالمتبقي: {esc(info.get('remains','غير متاح'))}",[[{"text":"🔄 إعادة الاستعلام","callback_data":f"ao_api_status:{no}"}],[{"text":"⬅ الطلب","callback_data":f"ao_view:{no}"}]])
+            edit(cid,mid,fmt_full_order(x)+f"\n\n🔄 حالة التنفيذ الحالية: <b>{esc(supplier_status)}</b>\nالمتبقي: {esc(info.get('remains','غير متاح'))}",[[{"text":"🔄 إعادة الاستعلام","callback_data":f"ao_api_status:{no}"}],[{"text":"⬅ الطلب","callback_data":f"ao_view:{no}"}]])
         except Exception as e:
             edit(cid,mid,f"❌ تعذر الاستعلام عن حالة الطلب: {esc(str(e)[:250])}",[[{"text":"⬅ الطلب","callback_data":f"ao_view:{no}"}]])
     elif data.startswith("ao_supplierid:"):
@@ -1190,7 +1193,7 @@ def handle_cb(uid, cid, mid, data):
         ord_obj = {"no": no, "uid": uid, "sid": st["sid"], "name": s["name"], "link": st["link"], "qty": st["qty"], "total": total, "estimated_cost": round(float(s.get("cost", 0)) * st["qty"] / 1000, 2), "actual_cost": None, "profit": None, "supplier": s.get("supplier", "manual"), "supplier_service_id": s.get("supplier_service_id", ""), "api_enabled": False, "supplier_order_id": "", "status": "pending"}
         lst = get_list("topreach:pending_orders"); lst.append(ord_obj); save_list("topreach:pending_orders", lst)
         save_all_order(dict(ord_obj))
-        clear_state(uid); edit(cid, mid, f"⏳ <b>تم استلام طلبك #{no} وهو في انتظار تأكيد الأدمن</b>\n\n🛒 {esc(s['name'])}\n🔗 {esc(st['link'])}\n📊 {esc(st['qty'])}\n💰 {esc(total)} ج اتحجزت من رصيدك")
+        clear_state(uid); edit(cid, mid, f"⏳ <b>تم استلام طلبك #{no} بنجاح، وجارٍ تجهيز طلبك.</b>\n\n🛒 {esc(s['name'])}\n🔗 {esc(st['link'])}\n📊 الكمية: {esc(st['qty'])}\n💰 المبلغ المحجوز: {esc(total)} ج")
         cfg=supplier_cfg()
         if cfg.get("mode")=="automatic" and s.get("supplier")=="jtsmmpanel" and s.get("api_enabled") and s.get("supplier_service_id"):
             try:
@@ -1207,7 +1210,7 @@ def handle_cb(uid, cid, mid, data):
                     for z in pend:
                         if int(z.get("no",-1))==int(no): z["status"]="processing"
                     save_list("topreach:pending_orders",pend)
-                    edit(cid,mid,f"🤖 <b>تم إرسال طلبك تلقائيًا للمورد</b>\nرقم طلب TopReach: #{no}\nرقم طلب المورد: <code>{esc(result.get('order'))}</code>\n💰 تم حجز {esc(total)} ج من رصيدك.")
+                    edit(cid,mid,f"🔄 <b>طلبك #{no} قيد التنفيذ الآن.</b>\n\n🛒 {esc(s['name'])}\n💰 المبلغ المحجوز: {esc(total)} ج")
                     send(ADMIN_ID,f"🤖 طلب تلقائي #{no} أُرسل إلى JTSMMPANEL.\nمعرف المورد: {esc(result.get('order'))}\nالخدمة: {esc(s['name'])}\nالكمية: {esc(st['qty'])}")
                 else:
                     raise ValueError(str(result.get("error","استجابة المورد لم تتضمن رقم الطلب.")) if isinstance(result,dict) else "استجابة غير متوقعة من المورد.")
@@ -1217,7 +1220,7 @@ def handle_cb(uid, cid, mid, data):
                 for z in orders:
                     if int(z.get("no",-1))==int(no): z["status"]="waiting_supplier"; z["api_error"]=str(e)[:300]
                 save_list("topreach:all_orders",orders)
-                send(cid,f"⏳ استلمنا طلبك #{no} لكن تعذر تأكيد إرساله للمورد. رصيدك ما زال محجوزًا لحين مراجعة الأدمن.")
+                send(cid,f"⏳ تم استلام طلبك #{no}، لكن تعذر تأكيد بدء التنفيذ حاليًا. طلبك قيد المراجعة، ورصيدك ما زال محجوزًا لحين تحديث الحالة.")
                 send(ADMIN_ID,f"⚠️ تعذر تأكيد إرسال الطلب #{no} عبر API.\nالسبب: {esc(str(e)[:300])}\nراجع الطلب في لوحة الأدمن وحالة المورد قبل إعادة الإرسال.")
         else:
             send(ADMIN_ID, f"📦 <b>طلب تزويد جديد #{no}</b>\n\n🛒 {esc(s['name'])}\n🔑 كود الخدمة لدى المزود: <code>{esc(s.get('supplier_service_id') or 'غير مربوط')}</code>\n🔗 {esc(st['link'])}\n📊 {esc(st['qty'])}\n💰 {esc(total)} ج\n🆔 {esc(uid)}")
@@ -1397,7 +1400,7 @@ def handle_text(uid, cid, text):
         x["actual_cost"]=round(actual,2); x["profit"]=round(float(x.get("total",0))-actual,2); x["status"]="completed"; x["completed_at"]=int(time.time()); save_list("topreach:all_orders",orders)
         pend=get_list("topreach:pending_orders"); pend=[z for z in pend if str(z.get("no"))!=no]; save_list("topreach:pending_orders",pend)
         u=get_user(str(x["uid"])); u["held"]=max(0,float(u.get("held",0))-float(x.get("total",0))); u.setdefault("orders",[]).append({"name":x["name"],"total":x["total"],"status":"completed","no":x.get("no"),"profit":x["profit"]}); save_user(u)
-        clear_state(uid); send(str(x["uid"]),f"✅ اكتمل طلبك #{no}. شكرًا لثقتك في TopReach.")
+        clear_state(uid); send(str(x["uid"]),f"✅ اكتمل طلبك #{no} بنجاح! شكرًا لثقتك في TopReach.")
         send(cid,f"✅ اكتمل الطلب #{no}\nالمبيعات: {x['total']} ج\nتكلفة المورد: {actual:.2f} ج\nالربح: {x['profit']:.2f} ج")
         return
     if step == "topup_amount":
