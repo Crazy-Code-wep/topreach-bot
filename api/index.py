@@ -119,8 +119,9 @@ def ar_platform(value):
 def ar_service_text(value):
     text = unicodedata.normalize("NFKC", str(value or ""))
     swaps = [
-        ("TikTok","تيك توك"),("Instagram","إنستجرام"),("Facebook","فيسبوك"),("YouTube","يوتيوب"),("Telegram","تليجرام"),
-        ("Followers","متابعين"),("Follower","متابع"),("Subscribers","مشتركين"),("Subscriber","مشترك"),
+        ("TikTok","تيك توك"),("Instagram","إنستجرام"),("Facebook","فيسبوك"),("YouTube","يوتيوب"),("Telegram","تليجرام"),("Spotify","سبوتيفاي"),("SoundCloud","ساوند كلاود"),("Snapchat","سناب شات"),("X (Twitter)","إكس"),
+        ("Playlist Followers","متابعين قوائم التشغيل"),("Playlist Plays","تشغيلات قوائم التشغيل"),("Premium Playlist","قوائم تشغيل مميزة"),("Free Plays","تشغيلات مجانية"),("Fast Plays","تشغيلات سريعة"),("Real Audio","استماعات حقيقية"),("Device Targeting","استهداف الأجهزة"),
+        ("Playlist","قائمة تشغيل"),("Plays","تشغيلات"),("Play","تشغيل"),("Followers","متابعين"),("Follower","متابع"),("Subscribers","مشتركين"),("Subscriber","مشترك"),
         ("Likes","إعجابات"),("Like","إعجاب"),("Views","مشاهدات"),("View","مشاهدة"),
         ("Members","أعضاء"),("Member","عضو"),("Comments","تعليقات"),("Comment","تعليق"),
         ("Shares","مشاركات"),("Share","مشاركة"),("Bot Account","حسابات آلية"),("Real","حقيقيين"),
