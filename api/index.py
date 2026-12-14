@@ -145,26 +145,37 @@ def get_services():
     changed = False
     for x in p:
         if not isinstance(x, dict): continue
-        o1 = x.get("platform", "")
-        x["platform"] = clean_text(x.get("platform", ""))
-        x["sub"] = clean_text(x.get("sub", ""))
-        x["name"] = clean_text(x.get("name", ""))
+        old_platform = x.get("platform", "")
+        old_sub = x.get("sub", "")
+        old_name = x.get("name", "")
+        platform = clean_text(old_platform)
+        sub = clean_text(old_sub)
+        name = clean_text(old_name)
+        hidden_was_missing = "hidden" not in x
         if x.get("supplier") == "jtsmmpanel":
-            translated_name = ar_service_text(x.get("name", ""))
-            translated_sub = ar_service_text(x.get("sub", ""))
-            old_platform = str(x.get("platform", ""))
-            normalized_platform, suffix_sub = split_supplier_category(old_platform, translated_sub)
+            name = ar_service_text(name)
+            sub = ar_service_text(sub)
+            normalized_platform, suffix_sub = split_supplier_category(platform, sub)
             if normalized_platform:
-                x["platform"] = normalized_platform
-                if old_platform != normalized_platform and suffix_sub:
-                    translated_sub = ar_service_text(suffix_sub)
-                changed = True
-            if translated_name != x.get("name"): x["name"] = translated_name; changed = True
-            if translated_sub != x.get("sub"): x["sub"] = translated_sub; changed = True
-        if "hidden" not in x: x["hidden"] = False
-        if x["platform"] != o1: changed = True
-        if x.get("platform") and x.get("name"): out.append(x)
-    if changed: save_services(out)
+                if platform != normalized_platform and suffix_sub:
+                    sub = ar_service_text(suffix_sub)
+                platform = normalized_platform
+        if platform != old_platform:
+            x["platform"] = platform
+            changed = True
+        if sub != old_sub:
+            x["sub"] = sub
+            changed = True
+        if name != old_name:
+            x["name"] = name
+            changed = True
+        if hidden_was_missing:
+            x["hidden"] = False
+            changed = True
+        if platform and name:
+            out.append(x)
+    if changed:
+        save_services(out)
     return out
 def save_services(p): db_set("topreach:services", p)
 def get_hidden():
@@ -506,13 +517,23 @@ def edit(cid, mid, text, kb=None):
 def service_card(s): return f"━━━━━━━━━━━━━━\n{plat_emoji(s['platform'])} <b>{esc(s['name'])}</b>\n━━━━━━━━━━━━━━\n\n📱 <b>المنصة:</b> {esc(ar_platform(s['platform']))}\n📂 <b>القسم:</b> {esc(s.get('sub', ''))}\n💰 <b>السعر لكل 1000:</b> {esc(s['price'])} ج\n📊 <b>الحد:</b> من {esc(s.get('min', 1))} لـ {esc(s.get('max', 100000))}\n\n📝 <b>الوصف:</b>\n{esc(s.get('desc', ''))}\n\n⚠ تأكد من اللينك قبل الطلب، والاستلام عن طريق الدعم {SUPPORT}"
 def plats_kb(prefix="plat:"):
     kb = []; row = []
-    for p in [x for x in get_all_plats() if x not in get_hidden()]:
-        all_for_platform = [x for x in get_services() if x["platform"] == p]
+    services = get_services()
+    counts = {}
+    for item in services:
+        p = item.get("platform", "")
+        if not p: continue
+        counts[p] = counts.get(p, 0) + 1
+    hidden_plats = set(get_hidden())
+    hidden_subs = set(get_hidden_subs())
+    for p in [x for x in get_all_plats() if x not in hidden_plats]:
+        all_count = counts.get(p, 0)
         if prefix == "plat:":
-            cnt = len([x for x in all_for_platform if not x.get("hidden") and not is_sub_hidden(p, x.get("sub", ""))])
-            if cnt == 0: continue
+            if all_count == 0: continue
+            visible_count = sum(1 for item in services if item.get("platform") == p and not item.get("hidden") and f"{p}|{item.get('sub', '')}" not in hidden_subs)
+            if visible_count == 0: continue
+            cnt = visible_count
         else:
-            cnt = len(all_for_platform)
+            cnt = all_count
         row.append({"text": f"{plat_emoji(p)} {ar_platform(p)} ({cnt})", "callback_data": f"{prefix}{p}"})
         if len(row) == 2: kb.append(row); row = []
     if row: kb.append(row)
@@ -908,10 +929,16 @@ def handle_cb(uid, cid, mid, data):
         if not kb: edit(cid, mid, "🛒 <b>المتجر فاضي</b>"); return
         edit(cid, mid, "🚀 <b>خدمات التزويد - اختر المنصة:</b>", kb)
     elif data.startswith("plat:"):
-        pl = data[5:]; subs = [s for s in get_subs(pl) if not is_sub_hidden(pl, s)]; kb = []
-        for sub in subs:
-            cnt = len([x for x in get_services() if x["platform"] == pl and x.get("sub") == sub and not x.get("hidden")])
-            if cnt == 0: continue
+        pl = data[5:]
+        services = get_services()
+        counts = {}
+        for item in services:
+            if item.get("platform") == pl and not item.get("hidden"):
+                sub_name = item.get("sub", "")
+                if sub_name and not is_sub_hidden(pl, sub_name):
+                    counts[sub_name] = counts.get(sub_name, 0) + 1
+        kb = []
+        for sub, cnt in counts.items():
             kb.append([{"text": f"📂 {esc(sub)} ({cnt})", "callback_data": f"sub:{pl}|{sub}"}])
         kb.append([{"text": "⬅ المنصات", "callback_data": "menu_services"}])
         if not kb or len(kb) == 1: edit(cid, mid, "مفيش أقسام في المنصة دي."); return
