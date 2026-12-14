@@ -724,7 +724,7 @@ def customer_subs_page(pl, page=0):
     page = max(0, min(int(page), total_pages - 1))
     kb = []
     for sub, cnt in items[page * per_page:(page + 1) * per_page]:
-        key = __import__("hashlib").sha1((str(pl) + chr(0) + str(sub)).encode("utf-8")).hexdigest()[:12]
+        key = __import__("hashlib").sha1((str(pl) + "\0" + str(sub)).encode("utf-8")).hexdigest()[:12]
         kb.append([{"text": f"📂 {esc(sub)} ({cnt})", "callback_data": f"subk:{key}"}])
 
     if total_pages > 1:
@@ -1245,7 +1245,7 @@ def handle_cb(uid, cid, mid, data):
         start = page * size
         chunk = servs[start:start + size]
         kb = []
-        key = __import__("hashlib").sha1((str(pl) + "\\0" + str(sub)).encode("utf-8")).hexdigest()[:12]
+        key = __import__("hashlib").sha1((str(pl) + "\0" + str(sub)).encode("utf-8")).hexdigest()[:12]
         for item in chunk:
             kb.append([{"text": f"{plat_emoji(pl)} {esc(item['name'])} - {esc(item['price'])} ج / 1000", "callback_data": f"servp:{item['id']}|{page}"}])
 
@@ -1259,7 +1259,7 @@ def handle_cb(uid, cid, mid, data):
             kb.append(nav)
 
         kb.append([{"text": "⬅ الأقسام", "callback_data": f"plat:{pl}"}])
-        edit(cid, mid, f"📂 <b>{esc(pl)} - {esc(sub)}</b>\\nعدد الخدمات: {len(servs)}\\nالصفحة: {page + 1}/{total_pages}", kb)
+        edit(cid, mid, f"📂 <b>{esc(pl)} - {esc(sub)}</b>\nعدد الخدمات: {len(servs)}\nالصفحة: {page + 1}/{total_pages}", kb)
     elif data.startswith("servp:") or data.startswith("serv:"):
         if data.startswith("servp:"):
             try: sid, page_txt = data[6:].rsplit("|", 1); page = max(0, int(page_txt))
