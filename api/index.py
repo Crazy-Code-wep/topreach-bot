@@ -577,12 +577,12 @@ def plats_kb(prefix="plat:"):
         if not item.get("hidden") and f"{p}|{item.get('sub', '')}" not in set_hidden_subs:
             visible_counts[p] = visible_counts.get(p, 0) + 1
     hidden_plats = set(get_hidden())
-    set_hidden_subs = set(get_hidden_subs())
+    custom_plats = get_custom()
     platforms = list(PLAT_EMOJI.keys())
     for item in services:
         p = item.get("platform", "")
         if p and p not in platforms: platforms.append(p)
-    for p in get_custom():
+    for p in custom_plats:
         if p not in platforms: platforms.append(p)
     deleted = set(get_deleted())
     for p in platforms:
@@ -593,8 +593,6 @@ def plats_kb(prefix="plat:"):
             if cnt == 0: continue
         else:
             cnt = all_count
-        if prefix != "plat:" and all_count == 0 and p not in PLAT_EMOJI and p not in get_custom():
-            continue
         row.append({"text": f"{plat_emoji(p)} {ar_platform(p)} ({cnt})", "callback_data": f"{prefix}{p}"})
         if len(row) == 2: kb.append(row); row = []
     if row: kb.append(row)
