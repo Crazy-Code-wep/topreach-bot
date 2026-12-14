@@ -286,7 +286,10 @@ def get_state(uid):
     s = db_get(f"topreach:state:{uid}", {})
     return s if isinstance(s, dict) else {}
 def save_state(uid, s): db_set(f"topreach:state:{uid}", s)
-def clear_state(uid): db_set(f"topreach:state:{uid}", {})
+def clear_state(uid):
+    # Avoid an unnecessary Redis write when there is no active user state.
+    if get_state(uid):
+        db_set(f"topreach:state:{uid}", {})
 def get_list(k):
     v = db_get(k, [])
     return v if isinstance(v, list) else []
