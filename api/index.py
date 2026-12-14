@@ -661,7 +661,7 @@ def mods_kb():
     kb.append([{"text": "⬅ لوحة الأدمن", "callback_data": "admin_back"}])
     return kb
 def handle_cb(uid, cid, mid, data):
-    adm = ("admin_", "cat_view:", "cat_toggle:", "cat_del:", "cat_rename:", "cat_emoji:", "cat_add_new", "ao_ok:", "ao_no:", "mplat:", "mserv:", "mdel:", "medit_", "at_ok:", "at_no:", "del:", "sub_toggle:", "svc_toggle:", "mod_", "admin_mods", "ao_view:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_profit", "admin_api", "api_")
+    adm = ("admin_", "cat_view:", "cat_toggle:", "cat_del:", "cat_rename:", "cat_emoji:", "cat_add_new", "ao_ok:", "ao_no:", "mplat:", "mserv:", "mdel:", "medit_", "at_ok:", "at_no:", "del:", "sub_toggle:", "svc_toggle:", "svc_input:", "mod_", "admin_mods", "ao_view:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_profit", "admin_api", "api_")
     if data.startswith(adm):
         if data.startswith(("mod_", "admin_mods", "admin_wipe", "admin_cleanup", "admin_profit", "admin_api", "api_")) and not is_admin(uid):
             edit(cid, mid, "❌ انت مش أدمن."); return
@@ -669,7 +669,7 @@ def handle_cb(uid, cid, mid, data):
             edit(cid, mid, "❌ ماعندكش صلاحية الطلبات."); return
         if data.startswith(("at_ok:", "at_no:", "admin_topup")) and not has_perm(uid, "topup"):
             edit(cid, mid, "❌ ماعندكش صلاحية الشحن."); return
-        if data.startswith(("admin_products", "mplat:", "mserv:", "mdel:", "medit_", "sub_toggle:", "svc_toggle:", "admin_add")) and not has_perm(uid, "products"):
+        if data.startswith(("admin_products", "mplat:", "mserv:", "mdel:", "medit_", "sub_toggle:", "svc_toggle:", "svc_input:", "admin_add")) and not has_perm(uid, "products"):
             edit(cid, mid, "❌ ماعندكش صلاحية المنتجات."); return
         if data.startswith(("cat_view:", "cat_toggle:", "cat_del:", "cat_rename:", "cat_emoji:", "cat_add_new", "admin_cats")) and not has_perm(uid, "cats"):
             edit(cid, mid, "❌ ماعندكش صلاحية المنصات."); return
@@ -1280,7 +1280,7 @@ def handle_text(uid, cid, text):
         value = text.strip()
         if not value: send(cid, "❌ البيانات لا يمكن أن تكون فارغة.\n\n" + service_input_prompt(s)); return
         if service_input_type(s) == "link":
-            if not re.match(r"^https://[^\\s/]+(?:/[^\\s]*)?$", value, re.IGNORECASE):
+            if not re.match(r"^https://[^\s/]+(?:/[^\s]*)?$", value, re.IGNORECASE):
                 send(cid, "❌ الرابط غير صحيح. ابعت رابطًا يبدأ بـ https://\n\n" + service_input_prompt(s)); return
         elif len(value) > 200 or "://" in value or " " in value:
             send(cid, "❌ ابعت المعرف أو اسم المستخدم فقط، بدون رابط أو مسافات.\n\n" + service_input_prompt(s)); return
