@@ -150,13 +150,14 @@ def fmt_topup(o):
 def tg(m,cid,txt,kb=None,parse="HTML"):
  try:
   d={"chat_id":cid,"text":txt,"parse_mode":parse}
-  if kb: d["reply_markup"]={"inline_keyboard":kb}
+  if kb:
+   d["reply_markup"]=kb if isinstance(kb,dict) and "inline_keyboard" in kb else {"inline_keyboard":kb}
   requests.post(API+"sendMessage",json=d,timeout=10)
  except: pass
 def edit(m,cid,mid,txt,kb=None):
  try:
   d={"chat_id":cid,"message_id":mid,"text":txt,"parse_mode":"HTML"}
-  if kb is not None: d["reply_markup"]={"inline_keyboard":kb}
+  if kb is not None: d["reply_markup"]=kb if isinstance(kb,dict) and "inline_keyboard" in kb else {"inline_keyboard":kb}
   requests.post(API+"editMessageText",json=d,timeout=10)
  except: pass
 BOTTOM={"inline_keyboard":[[{"text":"🛒 المتجر","callback_data":"shop"},{"text":"💰 رصيدي","callback_data":"balance"}],[{"text":"📦 طلباتي","callback_data":"orders"},{"text":"👤 حسابي","callback_data":"account"}],[{"text":"💳 شحن","callback_data":"topup"},{"text":"🛠 بيع حساب","callback_data":"sell"}],[{"text":"🆘 الدعم","callback_data":"support"}]]}
@@ -576,8 +577,16 @@ def webhook():
    handle_cb(uid,cid,mid,data)
   return jsonify({"ok":True})
  except Exception as e: return jsonify({"ok":True})
-@app.route("/",methods=["GET"])
-def home(): return "OK"
-@app.route("/api/index",methods=["POST"])
-def api_index(): return webhook()
+@app.route("/",methods=["GET","POST"])
+def home():
+ if request.method=="POST": return webhook()
+ return "OK"
+@app.route("/api/index",methods=["GET","POST"])
+def api_index():
+ if request.method=="POST": return webhook()
+ return "OK"
+@app.route("/<path:path>",methods=["GET","POST"])
+def catch_all(path):
+ if request.method=="POST": return webhook()
+ return "OK"
 if __name__=="__main__": app.run()
