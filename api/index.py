@@ -36,9 +36,9 @@ def has_perm(u, perm):
 def can_admin(u): return is_admin(u) or is_mod(u)
 MOD_PERMS = [("orders","📦 طلبات"),("topup","💰 شحن"),("products","📦 منتجات"),("cats","📂 منصات"),("users","👥 مستخدمين"),("search","🔍 بحث")]
 def esc(s): return html.escape(str(s), quote=False) if s is not None else ""
-def check_rate(u):
+def check_rate(u, interval=0.7):
     n = time.time()
-    if n - RATE.get(str(u), 0) < 0.7: return False
+    if n - RATE.get(str(u), 0) < interval: return False
     RATE[str(u)] = n
     return True
 def valid_amount(x):
@@ -579,7 +579,9 @@ def handle(upd):
     ensure_numbers()
     if "callback_query" in upd:
         q = upd["callback_query"]; uid = str(q["from"]["id"]); data = q.get("data", ""); cid = q["message"]["chat"]["id"]; mid = q["message"]["message_id"]
-        if not check_rate(uid): return
+        if not check_rate(uid, 0.15):
+            tg("answerCallbackQuery", {"callback_query_id": q["id"], "text": "لحظة واحدة وجرب تاني", "show_alert": False})
+            return
         tg("answerCallbackQuery", {"callback_query_id": q["id"]})
         handle_cb(uid, cid, mid, data); return
     if "message" in upd:
@@ -963,29 +965,48 @@ def handle_cb(uid, cid, mid, data):
                     counts[sub_name] = counts.get(sub_name, 0) + 1
         kb = []
         for sub, cnt in counts.items():
-            kb.append([{"text": f"📂 {esc(sub)} ({cnt})", "callback_data": f"sub:{pl}|{sub}"}])
+            key = __import__("hashlib").sha1((str(pl) + "\0" + str(sub)).encode("utf-8")).hexdigest()[:12]
+            kb.append([{"text": f"📂 {esc(sub)} ({cnt})", "callback_data": f"subk:{key}"}])
         kb.append([{"text": "⬅ المنصات", "callback_data": "menu_services"}])
         if not kb or len(kb) == 1: edit(cid, mid, "مفيش أقسام في المنصة دي."); return
         edit(cid, mid, f"{plat_emoji(pl)} <b>{esc(pl)} - اختر القسم:</b>", kb)
-    elif data.startswith("sub:") or data.startswith("sub_page:"):
-        if data.startswith("sub_page:"):
+    elif data.startswith(("sub:", "sub_page:", "subk:", "subp:")):
+        page = 0
+        pl = sub = ""
+        if data.startswith("subk:") or data.startswith("subp:"):
+            parts = data.split(":")
+            key = parts[1] if len(parts) > 1 else ""
+            try: page = max(0, int(parts[2])) if len(parts) > 2 else 0
+            except: page = 0
+            for item in get_services():
+                item_pl = str(item.get("platform", ""))
+                item_sub = str(item.get("sub", ""))
+                item_key = __import__("hashlib").sha1((item_pl + "\0" + item_sub).encode("utf-8")).hexdigest()[:12]
+                if item_key == key and not item.get("hidden"):
+                    pl, sub = item_pl, item_sub
+                    break
+            if not pl:
+                edit(cid, mid, "القسم غير موجود أو لم تعد به خدمات متاحة.", [[{"text": "⬅ المنصات", "callback_data": "menu_services"}]])
+                return
+        elif data.startswith("sub_page:"):
             rest = data[len("sub_page:"):]
             try: pl, sub, page_txt = rest.rsplit("|", 2); page = max(0, int(page_txt))
             except: edit(cid, mid, "تعذر فتح صفحة الخدمات."); return
         else:
-            pl, sub = data[4:].split("|", 1); page = 0
+            pl, sub = data[4:].split("|", 1)
         if is_sub_hidden(pl, sub): edit(cid, mid, "القسم ده مخفي."); return
         servs = [x for x in get_services() if x["platform"] == pl and x.get("sub") == sub and not x.get("hidden")]
         size = 10; total_pages = max(1, (len(servs) + size - 1) // size); page = min(page, total_pages - 1)
         start = page * size; chunk = servs[start:start + size]; kb = []
-        for s in chunk:
-            kb.append([{"text": f"{plat_emoji(pl)} {esc(s['name'])} - {esc(s['price'])} ج / 1000", "callback_data": f"servp:{s['id']}|{page}"}])
+        key = __import__("hashlib").sha1((str(pl) + "\0" + str(sub)).encode("utf-8")).hexdigest()[:12]
+        for item in chunk:
+            kb.append([{"text": f"{plat_emoji(pl)} {esc(item['name'])} - {esc(item['price'])} ج / 1000", "callback_data": f"servp:{item['id']}|{page}"}])
         nav = []
-        if page > 0: nav.append({"text": "⬅ السابق", "callback_data": f"sub_page:{pl}|{sub}|{page-1}"})
-        if start + size < len(servs): nav.append({"text": "التالي ➡", "callback_data": f"sub_page:{pl}|{sub}|{page+1}"})
+        if page > 0: nav.append({"text": "⬅ السابق", "callback_data": f"subp:{key}:{page-1}"})
+        if start + size < len(servs): nav.append({"text": "التالي ➡", "callback_data": f"subp:{key}:{page+1}"})
         if nav: kb.append(nav)
         kb.append([{"text": "⬅ الأقسام", "callback_data": f"plat:{pl}"}])
-        edit(cid, mid, f"📂 <b>{esc(pl)} - {esc(sub)}</b>\nعدد الخدمات: {len(servs)}\nالصفحة: {page+1} من {total_pages}", kb)
+        edit(cid, mid, f"📂 <b>{esc(pl)} - {esc(sub)}</b>\\nعدد الخدمات: {len(servs)}\\nالصفحة: {page+1} من {total_pages}", kb)
     elif data.startswith("servp:") or data.startswith("serv:"):
         if data.startswith("servp:"):
             try: sid, page_txt = data[6:].rsplit("|", 1); page = max(0, int(page_txt))
@@ -994,7 +1015,8 @@ def handle_cb(uid, cid, mid, data):
             sid = data[5:]; page = 0
         s = next((x for x in get_services() if x["id"] == sid), None)
         if not s or s.get("hidden") or is_sub_hidden(s["platform"], s.get("sub", "")): return
-        edit(cid, mid, service_card(s), [[{"text": "🛒 اطلب الآن", "callback_data": f"buy:{sid}"}], [{"text": "⬅ رجوع", "callback_data": f"sub_page:{s['platform']}|{s.get('sub', '')}|{page}"}]])
+        key = __import__("hashlib").sha1((str(s["platform"]) + "\0" + str(s.get("sub", ""))).encode("utf-8")).hexdigest()[:12]
+        edit(cid, mid, service_card(s), [[{"text": "🛒 اطلب الآن", "callback_data": f"buy:{sid}"}], [{"text": "⬅ رجوع", "callback_data": f"subp:{key}:{page}"}]])
     elif data.startswith("buy:"):
         sid = data[4:]; s = next((x for x in get_services() if x["id"] == sid), None)
         if not s or s.get("hidden"): return
