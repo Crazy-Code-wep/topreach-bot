@@ -707,6 +707,37 @@ def customer_plats_page(page=0):
             nav.append({"text": "التالي ➡", "callback_data": f"plats_page:{page + 1}"})
         kb.append(nav)
     return kb
+
+def customer_subs_page(pl, page=0):
+    """Paginate a platform's customer-facing subcategories."""
+    counts = {}
+    hidden_subs = set(get_hidden_subs())
+    for item in get_services():
+        if item.get("platform") == pl and not item.get("hidden"):
+            sub_name = item.get("sub", "")
+            if sub_name and f"{pl}|{sub_name}" not in hidden_subs:
+                counts[sub_name] = counts.get(sub_name, 0) + 1
+
+    items = list(counts.items())
+    per_page = 8
+    total_pages = max(1, (len(items) + per_page - 1) // per_page)
+    page = max(0, min(int(page), total_pages - 1))
+    kb = []
+    for sub, cnt in items[page * per_page:(page + 1) * per_page]:
+        key = __import__("hashlib").sha1((str(pl) + chr(0) + str(sub)).encode("utf-8")).hexdigest()[:12]
+        kb.append([{"text": f"📂 {esc(sub)} ({cnt})", "callback_data": f"subk:{key}"}])
+
+    if total_pages > 1:
+        nav = []
+        if page > 0:
+            nav.append({"text": "⬅ السابق", "callback_data": f"platp:{pl}:{page - 1}"})
+        nav.append({"text": f"{page + 1}/{total_pages}", "callback_data": f"platp:{pl}:0"})
+        if page < total_pages - 1:
+            nav.append({"text": "التالي ➡", "callback_data": f"platp:{pl}:{page + 1}"})
+        kb.append(nav)
+    kb.append([{"text": "⬅ المنصات", "callback_data": "menu_services"}])
+    return kb, page, total_pages, len(items)
+
 @app.route("/", methods=["GET", "POST"])
 @app.route("/webhook", methods=["GET", "POST"])
 @app.route("/api/index", methods=["GET", "POST"])
@@ -1161,23 +1192,24 @@ def handle_cb(uid, cid, mid, data):
         except: page = 0
         kb = customer_plats_page(page)
         edit(cid, mid, "🚀 <b>خدمات التزويد - اختر المنصة:</b>", kb)
+    elif data.startswith("platp:"):
+        try:
+            pl, page_txt = data[len("platp:"):].rsplit(":", 1)
+            page = max(0, int(page_txt))
+        except:
+            edit(cid, mid, "تعذر فتح صفحة الأقسام."); return
+        kb, page, total_pages, total_subs = customer_subs_page(pl, page)
+        if total_subs == 0:
+            edit(cid, mid, "مفيش أقسام في المنصة دي.", [[{"text": "⬅ المنصات", "callback_data": "menu_services"}]])
+            return
+        edit(cid, mid, f"{plat_emoji(pl)} <b>{esc(pl)} - اختر القسم:</b>\\nالصفحة: {page + 1}/{total_pages}", kb)
     elif data.startswith("plat:"):
         pl = data[5:]
-        services = get_services()
-        counts = {}
-        hidden_subs = set(get_hidden_subs())
-        for item in services:
-            if item.get("platform") == pl and not item.get("hidden"):
-                sub_name = item.get("sub", "")
-                if sub_name and f"{pl}|{sub_name}" not in hidden_subs:
-                    counts[sub_name] = counts.get(sub_name, 0) + 1
-        kb = []
-        for sub, cnt in counts.items():
-            key = __import__("hashlib").sha1((str(pl) + "\0" + str(sub)).encode("utf-8")).hexdigest()[:12]
-            kb.append([{"text": f"📂 {esc(sub)} ({cnt})", "callback_data": f"subk:{key}"}])
-        kb.append([{"text": "⬅ المنصات", "callback_data": "menu_services"}])
-        if not kb or len(kb) == 1: edit(cid, mid, "مفيش أقسام في المنصة دي."); return
-        edit(cid, mid, f"{plat_emoji(pl)} <b>{esc(pl)} - اختر القسم:</b>", kb)
+        kb, page, total_pages, total_subs = customer_subs_page(pl, 0)
+        if total_subs == 0:
+            edit(cid, mid, "مفيش أقسام في المنصة دي.", [[{"text": "⬅ المنصات", "callback_data": "menu_services"}]])
+            return
+        edit(cid, mid, f"{plat_emoji(pl)} <b>{esc(pl)} - اختر القسم:</b>\\nالصفحة: {page + 1}/{total_pages}", kb)
     elif data.startswith(("sub:", "sub_page:", "subk:", "subp:")):
         page = 0
         pl = sub = ""
