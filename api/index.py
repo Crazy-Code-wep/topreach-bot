@@ -234,6 +234,64 @@ def fmt_full_topup(x):
 def tg(m, d):
     try: requests.post(f"{API}/{m}", json=d, timeout=10)
     except: pass
+
+# --- JTSMMPANEL API integration (manual by default) ---
+JTSMMPANEL_URL = "https://jtsmmpanel.com/api/v2"
+def supplier_cfg():
+    v = db_get("topreach:supplier:jtsmmpanel", {})
+    return v if isinstance(v, dict) else {}
+def save_supplier_cfg(v): db_set("topreach:supplier:jtsmmpanel", v)
+def supplier_request(action, **params):
+    cfg = supplier_cfg()
+    key = str(cfg.get("api_key", "")).strip()
+    if not key: raise ValueError("مفتاح API غير محفوظ. أضفه من إعدادات المورد أولاً.")
+    payload = {"key": key, "action": action}
+    payload.update(params)
+    r = requests.post(JTSMMPANEL_URL, data=payload, timeout=25)
+    r.raise_for_status()
+    try: data = r.json()
+    except Exception: raise ValueError("المورد رجّع استجابة غير مفهومة (ليست JSON).")
+    if isinstance(data, dict) and data.get("error"):
+        raise ValueError(str(data.get("error"))[:300])
+    return data
+def supplier_rate_egp(rate):
+    cfg = supplier_cfg()
+    fx = float(cfg.get("usd_egp", 0) or 0)
+    return round(float(rate) * fx, 4) if fx > 0 else 0.0
+def api_settings_text():
+    cfg = supplier_cfg(); mode = cfg.get("mode", "manual")
+    key_state = "✅ محفوظ" if cfg.get("api_key") else "❌ غير مضاف"
+    tested = "✅ تم الاختبار" if cfg.get("tested_at") else "لم يتم الاختبار بعد"
+    bal = cfg.get("balance")
+    bal_txt = f"\n💳 رصيد المورد: {esc(bal)} {esc(cfg.get('currency','USD'))}" if bal is not None else ""
+    fx = cfg.get("usd_egp", 0)
+    return ("🔌 <b>إدارة المورد - JTSMMPANEL</b>\n\n"
+            f"🔑 API Key: {key_state}\n🌐 API URL: <code>{JTSMMPANEL_URL}</code>\n"
+            f"💱 سعر الدولار بالجنيه: {esc(fx) if fx else 'غير محدد'}\n"
+            f"🧪 حالة الاتصال: {tested}{bal_txt}\n"
+            f"⚙️ وضع التشغيل الحالي: {'🤖 تلقائي' if mode == 'automatic' else '🖐 يدوي'}\n\n"
+            "ملحوظة: اختبار الاتصال وجلب الخدمات لا يرسلان أي طلبات شراء.")
+def api_settings_kb():
+    cfg=supplier_cfg(); mode=cfg.get("mode","manual")
+    return [[{"text":"🔑 إضافة / تغيير API Key","callback_data":"api_set_key"}],
+            [{"text":"🧪 اختبار الاتصال والرصيد","callback_data":"api_test"},{"text":"📥 جلب خدمات المورد","callback_data":"api_fetch"}],
+            [{"text":"💱 تحديد سعر الدولار بالجنيه","callback_data":"api_set_fx"}],
+            [{"text":"🖐 تشغيل يدوي" + (" ✅" if mode=="manual" else ""),"callback_data":"api_mode:manual"},{"text":"🤖 تشغيل تلقائي" + (" ✅" if mode=="automatic" else ""),"callback_data":"api_mode:automatic"}],
+            [{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}]]
+def api_services_page(page=0):
+    catalog=db_get("topreach:supplier:jtsmmpanel:services", [])
+    if not isinstance(catalog,list): catalog=[]
+    size=12; start=page*size; chunk=catalog[start:start+size]
+    kb=[]
+    for x in chunk:
+        sid=str(x.get("service","")); name=str(x.get("name","خدمة"))[:36]
+        kb.append([{"text":f"#{sid} {name}","callback_data":f"api_svc:{sid}"}])
+    nav=[]
+    if page>0: nav.append({"text":"⬅ السابق","callback_data":f"api_page:{page-1}"})
+    if start+size<len(catalog): nav.append({"text":"التالي ➡","callback_data":f"api_page:{page+1}"})
+    if nav: kb.append(nav)
+    kb.append([{"text":"⬅ إعدادات المورد","callback_data":"admin_api"}])
+    return kb, f"📥 <b>خدمات JTSMMPANEL</b>\nإجمالي الخدمات المحفوظة: {len(catalog)}\nاختر خدمة لعرض تفاصيلها وربطها بمتجرك.\nالصفحة: {page+1}"
 BOTTOM_KB = {"keyboard": [[{"text": "🏠 القائمة"}, {"text": "🚀 خدمات التزويد"}, {"text": "📋 طلباتي"}], [{"text": "💰 شحن رصيد"}, {"text": "👤 حسابي"}], [{"text": "🆘 الدعم"}]], "resize_keyboard": True, "is_persistent": True}
 BOTTOM_TEXTS = {"🏠 القائمة", "القائمة", "🚀 خدمات التزويد", "خدمات التزويد", "📋 طلباتي", "طلباتي", "💰 شحن رصيد", "شحن رصيد", "👤 حسابي", "حسابي", "🆘 الدعم", "الدعم"}
 def send(cid, text, kb=None, bottom=False):
@@ -310,7 +368,9 @@ def admin_panel(cid):
     if has_perm(uid, "users"): kb.append([{"text": "👥 المستخدمين", "callback_data": "admin_users"}])
     if has_perm(uid, "cats"): kb.append([{"text": "📂 إدارة المنصات", "callback_data": "admin_cats"}])
     if has_perm(uid, "orders"): kb.append([{"text": f"📦 إدارة الطلبات ({len(po)})", "callback_data": "admin_orders"}])
-    if is_admin(uid): kb.append([{"text": "📊 الأرباح والتقارير", "callback_data": "admin_profit"}])
+    if is_admin(uid):
+        kb.append([{"text": "🔌 إدارة المورد و API", "callback_data": "admin_api"}])
+        kb.append([{"text": "📊 الأرباح والتقارير", "callback_data": "admin_profit"}])
     if is_admin(uid):
         kb.append([{"text": "👥 المشرفين", "callback_data": "admin_mods"}])
         kb.append([{"text": "🧹 تنظيف", "callback_data": "admin_cleanup"}])
@@ -326,11 +386,11 @@ def mods_kb():
     kb.append([{"text": "⬅ لوحة الأدمن", "callback_data": "admin_back"}])
     return kb
 def handle_cb(uid, cid, mid, data):
-    adm = ("admin_", "cat_view:", "cat_toggle:", "cat_del:", "cat_rename:", "cat_emoji:", "cat_add_new", "ao_ok:", "ao_no:", "mplat:", "mserv:", "mdel:", "medit_", "at_ok:", "at_no:", "del:", "sub_toggle:", "svc_toggle:", "mod_", "admin_mods", "ao_view:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "admin_profit")
+    adm = ("admin_", "cat_view:", "cat_toggle:", "cat_del:", "cat_rename:", "cat_emoji:", "cat_add_new", "ao_ok:", "ao_no:", "mplat:", "mserv:", "mdel:", "medit_", "at_ok:", "at_no:", "del:", "sub_toggle:", "svc_toggle:", "mod_", "admin_mods", "ao_view:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_profit", "admin_api", "api_")
     if data.startswith(adm):
-        if data.startswith(("mod_", "admin_mods", "admin_wipe", "admin_cleanup", "admin_profit")) and not is_admin(uid):
+        if data.startswith(("mod_", "admin_mods", "admin_wipe", "admin_cleanup", "admin_profit", "admin_api", "api_")) and not is_admin(uid):
             edit(cid, mid, "❌ انت مش أدمن."); return
-        if data.startswith(("ao_ok:", "ao_no:", "ao_view:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "admin_orders")) and not has_perm(uid, "orders"):
+        if data.startswith(("ao_ok:", "ao_no:", "ao_view:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_orders")) and not has_perm(uid, "orders"):
             edit(cid, mid, "❌ ماعندكش صلاحية الطلبات."); return
         if data.startswith(("at_ok:", "at_no:", "admin_topup")) and not has_perm(uid, "topup"):
             edit(cid, mid, "❌ ماعندكش صلاحية الشحن."); return
@@ -457,9 +517,15 @@ def handle_cb(uid, cid, mid, data):
             kb.append([{"text":"📨 تم إرسال الطلب للمورد / قيد التنفيذ", "callback_data":f"ao_proc:{no}"}])
             kb.append([{"text":"❌ إلغاء + رد الرصيد", "callback_data":f"ao_refund:{no}"}])
         elif x.get("status") == "processing":
-            kb.append([{"text":"🧾 تسجيل رقم طلب المورد", "callback_data":f"ao_supplierid:{no}"}])
+            is_api_order=x.get("supplier")=="jtsmmpanel" and x.get("supplier_order_id")
+            if is_api_order:
+                kb.append([{"text":"🔄 استعلام حالة الطلب من المورد","callback_data":f"ao_api_status:{no}"}])
+                if str(x.get("supplier_status","")).strip().lower() in ("canceled","cancelled","refunded","failed"):
+                    kb.append([{"text":"↩️ رد رصيد العميل بعد إلغاء المورد","callback_data":f"ao_refund:{no}"}])
+            else:
+                kb.append([{"text":"🧾 تسجيل رقم طلب المورد", "callback_data":f"ao_supplierid:{no}"}])
+                kb.append([{"text":"❌ إلغاء + رد الرصيد", "callback_data":f"ao_refund:{no}"}])
             kb.append([{"text":"✅ اكتمل التنفيذ وتسجيل التكلفة", "callback_data":f"ao_done:{no}"}])
-            kb.append([{"text":"❌ إلغاء + رد الرصيد", "callback_data":f"ao_refund:{no}"}])
         kb.append([{"text":"⬅ سجل الطلبات", "callback_data":"admin_orders"}])
         edit(cid, mid, fmt_full_order(x), kb)
     elif data.startswith("ao_proc:"):
@@ -473,6 +539,31 @@ def handle_cb(uid, cid, mid, data):
         save_list("topreach:pending_orders",pend)
         send(str(x["uid"]),f"📨 تم تجهيز طلبك #{no} وإرساله للتنفيذ اليدوي. سنحدثك عند اكتماله.")
         edit(cid,mid,"✅ تم تحديث الطلب إلى قيد التنفيذ.",[[{"text":"⬅ الطلب", "callback_data":f"ao_view:{no}"}]])
+    elif data.startswith("ao_api_status:"):
+        no=data.split(":",1)[1]; orders=get_list("topreach:all_orders"); x=next((z for z in orders if str(z.get("no"))==no),None)
+        if not x or x.get("status")!="processing" or not x.get("supplier_order_id"):
+            edit(cid,mid,"لا يوجد طلب API قيد التنفيذ برقم مورد صالح."); return
+        try:
+            result=supplier_request("status",order=str(x.get("supplier_order_id")))
+            info=result.get(str(x.get("supplier_order_id")),{}) if isinstance(result,dict) else {}
+            if not isinstance(info,dict) or info.get("error"): raise ValueError(info.get("error","استجابة حالة غير مفهومة") if isinstance(info,dict) else "استجابة غير مفهومة")
+            supplier_status=str(info.get("status","Unknown")); x["supplier_status"]=supplier_status
+            try:
+                usd=float(info.get("charge",0) or 0); fx=float(supplier_cfg().get("usd_egp",0) or 0)
+                if usd>=0 and fx>0: x["actual_cost"]=round(usd*fx,2)
+            except: pass
+            if supplier_status.strip().lower() in ("completed","complete"):
+                actual=float(x.get("actual_cost") or 0); x["profit"]=round(float(x.get("total",0))-actual,2); x["status"]="completed"; x["completed_at"]=int(time.time())
+                pend=get_list("topreach:pending_orders"); save_list("topreach:pending_orders",[z for z in pend if str(z.get("no"))!=no])
+                u=get_user(str(x["uid"])); u["held"]=max(0,float(u.get("held",0))-float(x.get("total",0))); u.setdefault("orders",[]).append({"name":x["name"],"total":x["total"],"status":"completed","no":x.get("no"),"profit":x["profit"]}); save_user(u)
+                save_list("topreach:all_orders",orders)
+                send(str(x["uid"]),f"✅ اكتمل طلبك #{no} لدى المورد. شكرًا لثقتك في TopReach.")
+                edit(cid,mid,f"✅ اكتمل الطلب #{no} لدى المورد.\nحالة المورد: {esc(supplier_status)}\nتكلفة المورد: {actual:.2f} ج\nالربح: {x['profit']:.2f} ج",[[{"text":"⬅ سجل الطلبات","callback_data":"admin_orders"}]])
+                return
+            save_list("topreach:all_orders",orders)
+            edit(cid,mid,fmt_full_order(x)+f"\n\n🔄 حالة المورد الحالية: <b>{esc(supplier_status)}</b>\nالمتبقي: {esc(info.get('remains','غير متاح'))}",[[{"text":"🔄 إعادة الاستعلام","callback_data":f"ao_api_status:{no}"}],[{"text":"⬅ الطلب","callback_data":f"ao_view:{no}"}]])
+        except Exception as e:
+            edit(cid,mid,f"❌ تعذر الاستعلام عن حالة الطلب: {esc(str(e)[:250])}",[[{"text":"⬅ الطلب","callback_data":f"ao_view:{no}"}]])
     elif data.startswith("ao_supplierid:"):
         no=data[14:]; x=next((z for z in get_list("topreach:all_orders") if str(z.get("no"))==no),None)
         if not x or x.get("status") != "processing": edit(cid,mid,"الطلب ليس قيد التنفيذ."); return
@@ -485,12 +576,66 @@ def handle_cb(uid, cid, mid, data):
         no=data[10:]; orders=get_list("topreach:all_orders"); x=next((z for z in orders if str(z.get('no'))==no),None)
         if not x or x.get("status") in ("completed", "refunded"):
             edit(cid,mid,"الطلب غير قابل للاسترداد أو تمت معالجته."); return
+        if x.get("supplier")=="jtsmmpanel" and x.get("supplier_order_id") and str(x.get("supplier_status","")).strip().lower() not in ("canceled","cancelled","refunded","failed"):
+            edit(cid,mid,"⚠️ لا يمكن رد رصيد العميل الآن: طلب المورد ما زال قائمًا، والتوثيق الذي أرسلته لا يحتوي على عملية إلغاء للطلب. استعلم عن الحالة أولًا أو راجع المورد يدويًا."); return
         u=get_user(str(x["uid"])); amount=float(x.get("total",0)); held=float(u.get("held",0))
         u["held"]=max(0,held-amount); u["topup"]=float(u.get("topup",0))+amount; save_user(u)
         x["status"]="refunded"; x["profit"]=0; x["refunded_at"]=int(time.time()); save_list("topreach:all_orders",orders)
         pend=get_list("topreach:pending_orders"); pend=[z for z in pend if str(z.get('no'))!=no]; save_list("topreach:pending_orders",pend)
         send(str(x["uid"]),f"↩️ تم إلغاء طلبك #{no} وإرجاع {amount:.2f} جنيه إلى رصيدك.")
         edit(cid,mid,"✅ تم الإلغاء وإرجاع الرصيد.",[[{"text":"⬅ سجل الطلبات", "callback_data":"admin_orders"}]])
+    elif data == "admin_api":
+        edit(cid,mid,api_settings_text(),api_settings_kb())
+    elif data == "api_set_key":
+        save_state(uid,{"step":"api_key"}); edit(cid,mid,"🔑 ابعت API Key الخاص بـ JTSMMPANEL هنا.\n\nالمفتاح هيتخزن في قاعدة بيانات البوت، ومش هيظهر في الرسائل بعد الحفظ.")
+    elif data == "api_set_fx":
+        save_state(uid,{"step":"api_fx"}); edit(cid,mid,"💱 ابعت سعر تحويل 1 دولار أمريكي إلى الجنيه المصري.\nمثال: 50.00\n\nاستخدم السعر الذي تريد اعتماد الحسابات عليه.")
+    elif data == "api_test":
+        try:
+            result=supplier_request("balance")
+            if not isinstance(result,dict) or "balance" not in result: raise ValueError("استجابة الرصيد لا تحتوي على balance.")
+            cfg=supplier_cfg(); cfg["balance"]=result.get("balance"); cfg["currency"]=result.get("currency","USD"); cfg["tested_at"]=int(time.time()); cfg["test_ok"]=True; save_supplier_cfg(cfg)
+            edit(cid,mid,api_settings_text()+"\n\n✅ <b>الاتصال ناجح.</b>",api_settings_kb())
+        except Exception as e:
+            cfg=supplier_cfg(); cfg["test_ok"]=False; save_supplier_cfg(cfg)
+            edit(cid,mid,api_settings_text()+f"\n\n❌ <b>فشل الاختبار:</b> {esc(str(e)[:300])}",api_settings_kb())
+    elif data == "api_fetch":
+        try:
+            result=supplier_request("services")
+            if not isinstance(result,list): raise ValueError("استجابة الخدمات ليست قائمة بالشكل المتوقع.")
+            clean=[]
+            for x in result:
+                if not isinstance(x,dict) or not x.get("service"): continue
+                clean.append({"service":str(x.get("service")),"name":str(x.get("name","")),"type":str(x.get("type","")),"category":str(x.get("category","")),"rate":str(x.get("rate","0")),"min":int(float(x.get("min",1) or 1)),"max":int(float(x.get("max",100000)) or 100000)})
+            db_set("topreach:supplier:jtsmmpanel:services",clean)
+            cfg=supplier_cfg(); cfg["services_fetched_at"]=int(time.time()); save_supplier_cfg(cfg)
+            kb,msg=api_services_page(0); edit(cid,mid,f"✅ تم جلب {len(clean)} خدمة من المورد.\n\n"+msg,kb)
+        except Exception as e:
+            edit(cid,mid,f"❌ تعذر جلب الخدمات: {esc(str(e)[:300])}",[[{"text":"⬅ إعدادات المورد","callback_data":"admin_api"}]])
+    elif data.startswith("api_page:"):
+        try: page=max(0,int(data.split(":",1)[1]))
+        except: page=0
+        kb,msg=api_services_page(page); edit(cid,mid,msg,kb)
+    elif data.startswith("api_svc:"):
+        sid=data.split(":",1)[1]; catalog=db_get("topreach:supplier:jtsmmpanel:services",[])
+        x=next((z for z in catalog if str(z.get("service"))==sid),None)
+        if not x: edit(cid,mid,"الخدمة غير موجودة في القائمة المحفوظة."); return
+        cfg=supplier_cfg(); fx=float(cfg.get("usd_egp",0) or 0); cost=supplier_rate_egp(x.get("rate",0))
+        txt=(f"🧾 <b>{esc(x.get('name'))}</b>\n\n🆔 معرف المورد: <code>{esc(sid)}</code>\n📂 التصنيف: {esc(x.get('category'))}\n🔧 النوع: {esc(x.get('type'))}\n💵 سعر المورد: {esc(x.get('rate'))} USD / 1000\n💱 التكلفة التقريبية: {cost:.4f} ج / 1000" if fx>0 else f"🧾 <b>{esc(x.get('name'))}</b>\n\n🆔 معرف المورد: <code>{esc(sid)}</code>\n📂 التصنيف: {esc(x.get('category'))}\n🔧 النوع: {esc(x.get('type'))}\n💵 سعر المورد: {esc(x.get('rate'))} USD / 1000\n💱 حدد سعر الدولار أولاً لحساب التكلفة بالجنيه.")
+        txt+=f"\n📊 الحدود: {x.get('min')} - {x.get('max')}"
+        edit(cid,mid,txt,[[{"text":"➕ استيراد وربط الخدمة","callback_data":f"api_import:{sid}"}],[{"text":"⬅ قائمة الخدمات","callback_data":"api_page:0"}]])
+    elif data.startswith("api_import:"):
+        sid=data.split(":",1)[1]; catalog=db_get("topreach:supplier:jtsmmpanel:services",[]); x=next((z for z in catalog if str(z.get("service"))==sid),None)
+        if not x: edit(cid,mid,"الخدمة غير موجودة."); return
+        save_state(uid,{"step":"api_import_price","provider_service":x}); edit(cid,mid,f"➕ استيراد الخدمة: {esc(x.get('name'))}\n\nابعت سعر البيع الذي سيظهر للعميل لكل 1000 بالجنيه المصري.")
+    elif data.startswith("api_mode:"):
+        mode=data.split(":",1)[1]; cfg=supplier_cfg()
+        if mode=="automatic":
+            if not cfg.get("api_key") or not cfg.get("test_ok") or not cfg.get("usd_egp"):
+                edit(cid,mid,"⚠️ لا يمكن تفعيل التلقائي قبل إضافة المفتاح، ونجاح اختبار الاتصال، وتحديد سعر الدولار.",api_settings_kb()); return
+            cfg["mode"]="automatic"; save_supplier_cfg(cfg)
+            edit(cid,mid,"🤖 تم اختيار الوضع التلقائي.\n\nتنبيه: لن تُرسل إلا الخدمات التي تم استيرادها وربطها بمعرف مورد. اختبر على طلب صغير أولاً، وتأكد من وجود رصيد كافٍ لدى المورد.",api_settings_kb()); return
+        cfg["mode"]="manual"; save_supplier_cfg(cfg); edit(cid,mid,"🖐 تم تفعيل الوضع اليدوي.",api_settings_kb())
     elif data == "admin_profit":
         orders=get_list("topreach:all_orders")
         done=[x for x in orders if x.get("status")=="completed"]
@@ -559,7 +704,37 @@ def handle_cb(uid, cid, mid, data):
         lst = get_list("topreach:pending_orders"); lst.append(ord_obj); save_list("topreach:pending_orders", lst)
         save_all_order(dict(ord_obj))
         clear_state(uid); edit(cid, mid, f"⏳ <b>تم استلام طلبك #{no} وهو في انتظار تأكيد الأدمن</b>\n\n🛒 {esc(s['name'])}\n🔗 {esc(st['link'])}\n📊 {esc(st['qty'])}\n💰 {esc(total)} ج اتحجزت من رصيدك")
-        send(ADMIN_ID, f"📦 <b>طلب تزويد جديد #{no}</b>\n\n🛒 {esc(s['name'])}\n🔗 {esc(st['link'])}\n📊 {esc(st['qty'])}\n💰 {esc(total)} ج\n🆔 {esc(uid)}")
+        cfg=supplier_cfg()
+        if cfg.get("mode")=="automatic" and s.get("supplier")=="jtsmmpanel" and s.get("api_enabled") and s.get("supplier_service_id"):
+            try:
+                result=supplier_request("add",service=str(s.get("supplier_service_id")),url=st["link"],quantity=int(st["qty"]))
+                if isinstance(result,dict) and result.get("order"):
+                    orders=get_list("topreach:all_orders")
+                    for z in orders:
+                        if int(z.get("no",-1))==int(no):
+                            z["supplier_order_id"]=str(result.get("order")); z["status"]="processing"; z["api_submitted_at"]=int(time.time())
+                            try: z["actual_cost"]=round(float(result.get("charge",0))*float(cfg.get("usd_egp",0)),2)
+                            except: pass
+                    save_list("topreach:all_orders",orders)
+                    pend=get_list("topreach:pending_orders")
+                    for z in pend:
+                        if int(z.get("no",-1))==int(no): z["status"]="processing"
+                    save_list("topreach:pending_orders",pend)
+                    edit(cid,mid,f"🤖 <b>تم إرسال طلبك تلقائيًا للمورد</b>\nرقم طلب TopReach: #{no}\nرقم طلب المورد: <code>{esc(result.get('order'))}</code>\n💰 تم حجز {esc(total)} ج من رصيدك.")
+                    send(ADMIN_ID,f"🤖 طلب تلقائي #{no} أُرسل إلى JTSMMPANEL.\nمعرف المورد: {esc(result.get('order'))}\nالخدمة: {esc(s['name'])}\nالكمية: {esc(st['qty'])}")
+                else:
+                    raise ValueError(str(result.get("error","استجابة المورد لم تتضمن رقم الطلب.")) if isinstance(result,dict) else "استجابة غير متوقعة من المورد.")
+            except Exception as e:
+                # Keep funds held: network timeouts can be ambiguous; admin must verify supplier orders before retrying.
+                orders=get_list("topreach:all_orders")
+                for z in orders:
+                    if int(z.get("no",-1))==int(no): z["status"]="waiting_supplier"; z["api_error"]=str(e)[:300]
+                save_list("topreach:all_orders",orders)
+                send(cid,f"⏳ استلمنا طلبك #{no} لكن تعذر تأكيد إرساله للمورد. رصيدك ما زال محجوزًا لحين مراجعة الأدمن.")
+                send(ADMIN_ID,f"⚠️ تعذر تأكيد إرسال الطلب #{no} عبر API.\nالسبب: {esc(str(e)[:300])}\nراجع الطلب في لوحة الأدمن وحالة المورد قبل إعادة الإرسال.")
+        else:
+            send(cid, f"⏳ <b>تم استلام طلبك #{no} وهو في انتظار تأكيد الأدمن</b>\n\n🛒 {esc(s['name'])}\n🔗 {esc(st['link'])}\n📊 {esc(st['qty'])}\n💰 {esc(total)} ج اتحجزت من رصيدك")
+            send(ADMIN_ID, f"📦 <b>طلب تزويد جديد #{no}</b>\n\n🛒 {esc(s['name'])}\n🔗 {esc(st['link'])}\n📊 {esc(st['qty'])}\n💰 {esc(total)} ج\n🆔 {esc(uid)}")
     elif data == "cancel_order": clear_state(uid); edit(cid, mid, "❌ اتلغى الطلب.")
 def handle_text(uid, cid, text):
     if text.startswith("/") or text in BOTTOM_TEXTS:
@@ -663,6 +838,41 @@ def handle_text(uid, cid, text):
         target = text.strip(); u = get_user(target) if target.isdigit() else None; clear_state(uid)
         if u: send(cid, f"👤 <b>مستخدم {esc(target)}</b>\n💰 رصيده: {esc(u['topup'])} ج")
         else: send(cid, f"مفيش مستخدم {esc(target)}")
+        return
+    if step == "api_key":
+        key=text.strip()
+        if len(key)<8 or len(key)>500: send(cid,"❌ المفتاح يبدو غير صحيح. ابعت API Key كما نسخته من لوحة المورد."); return
+        cfg=supplier_cfg(); cfg["api_key"]=key; cfg["test_ok"]=False; cfg.pop("tested_at",None); save_supplier_cfg(cfg); clear_state(uid)
+        send(cid,"✅ تم حفظ API Key. المفتاح لن يظهر في المحادثة مرة أخرى. ارجع للوحة الأدمن واختبر الاتصال.",[[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
+        return
+    if step == "api_fx":
+        try: fx=float(text.strip().replace(",","."))
+        except: send(cid,"❌ اكتب سعرًا رقميًا مثل 50.00"); return
+        if fx<=0 or fx>1000: send(cid,"❌ سعر التحويل غير منطقي. اكتب قيمة أكبر من صفر."); return
+        cfg=supplier_cfg(); cfg["usd_egp"]=fx; save_supplier_cfg(cfg); clear_state(uid)
+        send(cid,f"✅ تم حفظ سعر الدولار: {fx:.4f} جنيه.",[[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
+        return
+    if step == "api_import_price":
+        v=valid_amount(text)
+        if v is None: send(cid,"❌ اكتب سعر بيع أكبر من صفر بالجنيه لكل 1000."); return
+        x=st.get("provider_service") or {}; sid=str(x.get("service","")); servs=get_services()
+        if any(str(z.get("supplier_service_id"))==sid and z.get("supplier")=="jtsmmpanel" for z in servs):
+            clear_state(uid); send(cid,"⚠️ الخدمة دي مربوطة بالفعل بمتجرك.",[[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]]); return
+        category=str(x.get("category") or "خدمات أخرى")
+        parts=[z.strip() for z in category.replace("|","-").split("-") if z.strip()]
+        platform=find_plat(parts[0] if parts else category,True)
+        if not platform:
+            # Keep the supplier category as a distinct store platform when it is not a known platform.
+            platform=(parts[0] if parts else category)[:30] or "خدمات أخرى"
+            custom=get_custom(); custom.setdefault(platform,"📦"); save_custom(custom)
+        imported_sub=(parts[-1] if len(parts)>1 else str(x.get("type") or "خدمات"))[:40]
+        name=str(x.get("name") or f"خدمة المورد {sid}")[:80]
+        try: provider_rate=float(x.get("rate",0) or 0)
+        except: provider_rate=0
+        nid=str(max([int(z.get("id",999)) for z in servs if str(z.get("id"," ")).isdigit()]+[999])+1)
+        servs.append({"id":nid,"name":name,"platform":platform,"sub":imported_sub,"price":v,"cost":supplier_rate_egp(provider_rate),"supplier_rate_usd":provider_rate,"min":int(x.get("min",1)),"max":int(x.get("max",100000)),"desc":f"خدمة مستوردة من JTSMMPANEL | النوع: {x.get('type', '')} | ID: {sid}","hidden":False,"supplier":"jtsmmpanel","supplier_service_id":sid,"api_enabled":True})
+        save_services(servs); clear_state(uid)
+        send(cid,f"✅ تم استيراد وربط الخدمة: {esc(name)}\nمعرف المورد: {esc(sid)}\nسعر البيع: {v:.2f} ج / 1000\nتكلفة المورد التقديرية: {supplier_rate_egp(provider_rate):.4f} ج / 1000",[[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
         return
     if step == "order_supplier_id":
         no=str(st.get("order_no")); orders=get_list("topreach:all_orders"); x=next((z for z in orders if str(z.get("no"))==no),None)
