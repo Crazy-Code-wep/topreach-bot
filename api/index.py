@@ -93,7 +93,7 @@ def canonical_platform(value):
 def split_supplier_category(category, fallback_type="خدمات"):
     raw = unicodedata.normalize("NFKC", str(category or "")).strip()
     # First use explicit provider separators, then recognize platform prefixes.
-    head = re.split(r"\\s*[|]\\s*", raw, maxsplit=1)[0].strip()
+    head = re.split(r"\s*[|]\s*", raw, maxsplit=1)[0].strip()
     for sep in (" - ", " – ", " — ", ":"):
         if sep in head:
             left, right = head.split(sep, 1)
@@ -111,7 +111,7 @@ def split_supplier_category(category, fallback_type="خدمات"):
     for label, platform in arabic.items():
         if head == label or head.startswith(label + " "):
             return platform, head[len(label):].strip(" -:|") or fallback_type
-    parts = [z.strip() for z in re.split(r"\\s*[|]\\s*", raw) if z.strip()]
+    parts = [z.strip() for z in re.split(r"\s*[|]\s*", raw) if z.strip()]
     return None, (parts[1] if len(parts) > 1 else fallback_type)
 def ar_platform(value):
     canonical = canonical_platform(value)
@@ -155,7 +155,7 @@ def get_services():
             normalized_platform, suffix_sub = split_supplier_category(old_platform, translated_sub)
             if normalized_platform:
                 x["platform"] = normalized_platform
-                if suffix_sub and (not translated_sub or translated_sub in ("خدمات", "Services")):
+                if old_platform != normalized_platform and suffix_sub:
                     translated_sub = ar_service_text(suffix_sub)
                 changed = True
             if translated_name != x.get("name"): x["name"] = translated_name; changed = True
@@ -399,7 +399,7 @@ def import_all_supplier_services():
         category = str(x.get("category") or "خدمات أخرى")
         platform, raw_sub = split_supplier_category(category, x.get("type") or "خدمات")
         if not platform:
-            parts = [z.strip() for z in re.split(r"\\s*[|]\\s*", category) if z.strip()]
+            parts = [z.strip() for z in re.split(r"\s*[|]\s*", category) if z.strip()]
             raw_platform = parts[0] if parts else category
             platform = find_plat(raw_platform, True)
             if not platform:
@@ -1087,7 +1087,7 @@ def handle_text(uid, cid, text):
         category=str(x.get("category") or "خدمات أخرى")
         platform,raw_sub=split_supplier_category(category,x.get("type") or "خدمات")
         if not platform:
-            parts=[z.strip() for z in re.split(r"\\s*[|]\\s*",category) if z.strip()]
+            parts=[z.strip() for z in re.split(r"\s*[|]\s*",category) if z.strip()]
             raw_platform=parts[0] if parts else category
             platform=find_plat(raw_platform,True)
             if not platform:
