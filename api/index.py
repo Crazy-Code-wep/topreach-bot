@@ -1,4 +1,4 @@
-import os, json, requests, html, time, hmac, re
+import os, json, requests, html, time, hmac, re, unicodedata
 from flask import Flask, request, jsonify
 app = Flask(__name__)
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
@@ -89,7 +89,7 @@ PLAT_AR = {"Instagram":"إنستجرام","TikTok":"تيك توك","Facebook":"�
 def ar_platform(value):
     return PLAT_AR.get(str(value or ""), str(value or "منصات أخرى"))
 def ar_service_text(value):
-    text = str(value or "")
+    text = unicodedata.normalize("NFKC", str(value or ""))
     swaps = [
         ("TikTok","تيك توك"),("Instagram","إنستجرام"),("Facebook","فيسبوك"),("YouTube","يوتيوب"),("Telegram","تليجرام"),
         ("Followers","متابعين"),("Follower","متابع"),("Subscribers","مشتركين"),("Subscriber","مشترك"),
@@ -105,6 +105,7 @@ def ar_service_text(value):
     for old, new in swaps:
         text = re.sub(re.escape(old), new, text, flags=re.IGNORECASE)
     text = text.replace("|", " • ").replace("_", " ")
+    text = re.sub(r"(\\d+)\\s*D\\b", r"\\1 أيام", text, flags=re.IGNORECASE)
     text = text.replace(" - ", " • ")
     text = re.sub(" +", " ", text).strip(" •-")
     return text or "خدمة تزويد"
@@ -377,7 +378,8 @@ def import_all_supplier_services():
         try:
             rate_usd = float(x.get("rate", 0) or 0)
             cost_egp = supplier_rate_egp(rate_usd)
-            sale_price = round(cost_egp * (1 + margin / 100), 2) if cost_egp > 0 else 0
+            if rate_usd <= 0 or cost_egp <= 0: raise ValueError("تكلفة المورد غير صالحة")
+            sale_price = round(cost_egp * (1 + margin / 100), 2)
             minimum = max(1, int(float(x.get("min", 1) or 1)))
             maximum = max(minimum, int(float(x.get("max", 100000) or 100000)))
         except (TypeError, ValueError):
