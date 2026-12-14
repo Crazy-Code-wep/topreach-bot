@@ -584,9 +584,23 @@ def send(cid, text, kb=None, bottom=False):
     if bottom: d["reply_markup"] = BOTTOM_KB
     tg("sendMessage", d)
 def edit(cid, mid, text, kb=None):
-    d = {"chat_id": cid, "message_id": mid, "text": text, "parse_mode": "HTML"}
-    if kb: d["reply_markup"] = {"inline_keyboard": kb}
-    tg("editMessageText", d)
+    # Move every new screen to the end of the chat instead of editing an
+    # old message in place. This keeps the active menu visible without
+    # scrolling through newer/older conversation messages.
+    d = {"chat_id": cid, "text": text, "parse_mode": "HTML"}
+    if kb is not None: d["reply_markup"] = {"inline_keyboard": kb}
+    sent = tg("sendMessage", d)
+    try:
+        if not sent or sent.status_code != 200 or not sent.json().get("ok"):
+            fallback = {"chat_id": cid, "message_id": mid, "text": text, "parse_mode": "HTML"}
+            if kb is not None: fallback["reply_markup"] = {"inline_keyboard": kb}
+            return tg("editMessageText", fallback)
+    except Exception:
+        fallback = {"chat_id": cid, "message_id": mid, "text": text, "parse_mode": "HTML"}
+        if kb is not None: fallback["reply_markup"] = {"inline_keyboard": kb}
+        return tg("editMessageText", fallback)
+    tg("deleteMessage", {"chat_id": cid, "message_id": mid})
+    return sent
 def service_input_type(s):
     return "username" if str(s.get("input_type", "link")).lower() in ("username", "id", "user", "identifier") else "link"
 def service_input_prompt(s):
