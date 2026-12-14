@@ -15,6 +15,8 @@ ETS = "01116335907"
 MEM = {}
 MEM_TS = {}
 DB_CACHE_TTL = 3.0
+SERVICES_MEM = None
+SERVICES_MEM_TS = 0.0
 RATE = {}
 REDIS_DOWN = False
 try:
@@ -80,9 +82,13 @@ def db_get(k, d=None):
         REDIS_DOWN = True
         return MEM.get(k, d)
 def db_set(k, v):
-    global REDIS_DOWN
+    global REDIS_DOWN, SERVICES_MEM, SERVICES_MEM_TS
+    now = time.monotonic()
     MEM[k] = v
-    MEM_TS[k] = time.monotonic()
+    MEM_TS[k] = now
+    if k == "topreach:services":
+        SERVICES_MEM = v if isinstance(v, list) else []
+        SERVICES_MEM_TS = now
     if REDIS_DOWN or not redis: return
     try: redis.set(k, json.dumps(v, ensure_ascii=False))
     except: REDIS_DOWN = True
@@ -152,8 +158,15 @@ def ar_service_text(value):
     text = re.sub(" +", " ", text).strip(" •-")
     return text or "خدمة تزويد"
 def get_services():
+    global SERVICES_MEM, SERVICES_MEM_TS
+    now = time.monotonic()
+    if SERVICES_MEM is not None and now - SERVICES_MEM_TS < DB_CACHE_TTL:
+        return SERVICES_MEM
     p = db_get("topreach:services", None)
-    if not isinstance(p, list) or not p: return []
+    if not isinstance(p, list) or not p:
+        SERVICES_MEM = []
+        SERVICES_MEM_TS = now
+        return SERVICES_MEM
     out = []
     changed = False
     for x in p:
@@ -189,7 +202,10 @@ def get_services():
             out.append(x)
     if changed:
         save_services(out)
-    return out
+    else:
+        SERVICES_MEM = out
+        SERVICES_MEM_TS = time.monotonic()
+    return SERVICES_MEM
 def save_services(p): db_set("topreach:services", p)
 def get_hidden():
     v = db_get("topreach:hidden_plats", [])
