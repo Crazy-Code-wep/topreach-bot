@@ -175,12 +175,15 @@ _AR_SERVICE_PATTERNS = tuple(
     (re.compile(re.escape(old), re.IGNORECASE), new)
     for old, new in _AR_SERVICE_SWAPS
 )
+_AR_SERVICE_HAS_LATIN = re.compile(r"[A-Za-z]")
 def ar_service_text(value):
     text = unicodedata.normalize("NFKC", str(value or ""))
-    for pattern, new in _AR_SERVICE_PATTERNS:
-        text = pattern.sub(new, text)
+    # Already-Arabic catalog entries need no English replacement passes.
+    if _AR_SERVICE_HAS_LATIN.search(text):
+        for pattern, new in _AR_SERVICE_PATTERNS:
+            text = pattern.sub(new, text)
+        text = re.sub(r"(\d+)\s*D\b", r"\1 أيام", text, flags=re.IGNORECASE)
     text = text.replace("|", " • ").replace("_", " ")
-    text = re.sub(r"(\d+)\s*D\b", r"\1 أيام", text, flags=re.IGNORECASE)
     text = text.replace(" - ", " • ")
     text = re.sub(" +", " ", text).strip(" •-")
     return text or "خدمة تزويد"
