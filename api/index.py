@@ -985,7 +985,7 @@ def handle_cb(uid, cid, mid, data):
         if start + size < len(servs): nav.append({"text": "التالي ➡", "callback_data": f"sub_page:{pl}|{sub}|{page+1}"})
         if nav: kb.append(nav)
         kb.append([{"text": "⬅ الأقسام", "callback_data": f"plat:{pl}"}])
-        edit(cid, mid, f"📂 <b>{esc(pl)} - {esc(sub)}</b>\\nعدد الخدمات: {len(servs)}\\nالصفحة: {page+1} من {total_pages}", kb)
+        edit(cid, mid, f"📂 <b>{esc(pl)} - {esc(sub)}</b>\nعدد الخدمات: {len(servs)}\nالصفحة: {page+1} من {total_pages}", kb)
     elif data.startswith("servp:") or data.startswith("serv:"):
         if data.startswith("servp:"):
             try: sid, page_txt = data[6:].rsplit("|", 1); page = max(0, int(page_txt))
