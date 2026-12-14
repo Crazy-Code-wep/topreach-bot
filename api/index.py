@@ -276,6 +276,31 @@ def supplier_request(action, **params):
     if isinstance(data, dict) and data.get("error"):
         raise ValueError(str(data.get("error"))[:300])
     return data
+def refresh_usd_egp(force=False):
+    """Refresh the cached USD/EGP reference rate at most once per provider update."""
+    cfg = supplier_cfg()
+    now = int(time.time())
+    next_update = int(cfg.get("usd_egp_next_update", 0) or 0)
+    if not force and cfg.get("usd_egp_auto") and cfg.get("usd_egp") and now < next_update:
+        return True, None
+    try:
+        response = requests.get("https://open.er-api.com/v6/latest/USD", timeout=10)
+        response.raise_for_status()
+        data = response.json()
+        if data.get("result") != "success" or data.get("base_code") != "USD":
+            raise ValueError("مصدر أسعار الصرف لم يرجع بيانات صالحة.")
+        rate = float((data.get("rates") or {}).get("EGP", 0) or 0)
+        if rate <= 0 or rate > 1000:
+            raise ValueError("قيمة USD/EGP غير صالحة.")
+        cfg["usd_egp"] = rate
+        cfg["usd_egp_auto"] = True
+        cfg["usd_egp_updated_at"] = int(data.get("time_last_update_unix") or now)
+        cfg["usd_egp_next_update"] = int(data.get("time_next_update_unix") or (now + 86400))
+        cfg["usd_egp_source"] = "ExchangeRate-API"
+        save_supplier_cfg(cfg)
+        return True, None
+    except Exception as e:
+        return False, str(e)[:180]
 def supplier_rate_egp(rate):
     cfg = supplier_cfg()
     fx = float(cfg.get("usd_egp", 0) or 0)
@@ -287,9 +312,14 @@ def api_settings_text():
     bal = cfg.get("balance")
     bal_txt = f"\n💳 رصيد المورد: {esc(bal)} {esc(cfg.get('currency','USD'))}" if bal is not None else ""
     fx = cfg.get("usd_egp", 0)
+    fx_mode = "تلقائي يومي" if cfg.get("usd_egp_auto") else "يدوي"
+    fx_updated = int(cfg.get("usd_egp_updated_at", 0) or 0)
+    fx_time = time.strftime("%Y-%m-%d", time.gmtime(fx_updated)) if fx_updated else "غير متاح"
     return ("🔌 <b>إدارة المورد - JTSMMPANEL</b>\n\n"
             f"🔑 API Key: {key_state}\n🌐 API URL: <code>{JTSMMPANEL_URL}</code>\n"
-            f"💱 سعر الدولار بالجنيه: {esc(fx) if fx else 'غير محدد'}\n"
+            f"💱 سعر الدولار بالجنيه: {esc(fx) if fx else 'غير محدد'} ({fx_mode})\n"
+            f"🗓 آخر تحديث لسعر الصرف: {fx_time}\n"
+            f"🧾 المصدر: <a href='https://www.exchangerate-api.com'>ExchangeRate-API</a>\n"
             f"🧪 حالة الاتصال: {tested}{bal_txt}\n"
             f"⚙️ وضع التشغيل الحالي: {'🤖 تلقائي' if mode == 'automatic' else '🖐 يدوي'}\n\n"
             "ملحوظة: اختبار الاتصال وجلب الخدمات لا يرسلان أي طلبات شراء.")
@@ -297,7 +327,8 @@ def api_settings_kb():
     cfg=supplier_cfg(); mode=cfg.get("mode","manual")
     return [[{"text":"🔑 إضافة / تغيير API Key","callback_data":"api_set_key"}],
             [{"text":"🧪 اختبار الاتصال والرصيد","callback_data":"api_test"},{"text":"📥 جلب خدمات المورد","callback_data":"api_fetch"}],
-            [{"text":"💱 تحديد سعر الدولار بالجنيه","callback_data":"api_set_fx"}],
+            [{"text":"🔄 تفعيل / تحديث سعر الدولار تلقائيًا","callback_data":"api_auto_fx"}],
+            [{"text":"💱 تحديد سعر الدولار يدويًا","callback_data":"api_set_fx"}],
             [{"text":"🖐 تشغيل يدوي" + (" ✅" if mode=="manual" else ""),"callback_data":"api_mode:manual"},{"text":"🤖 تشغيل تلقائي" + (" ✅" if mode=="automatic" else ""),"callback_data":"api_mode:automatic"}],
             [{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}]]
 def api_services_page(page=0):
@@ -607,11 +638,25 @@ def handle_cb(uid, cid, mid, data):
         send(str(x["uid"]),f"↩️ تم إلغاء طلبك #{no} وإرجاع {amount:.2f} جنيه إلى رصيدك.")
         edit(cid,mid,"✅ تم الإلغاء وإرجاع الرصيد.",[[{"text":"⬅ سجل الطلبات", "callback_data":"admin_orders"}]])
     elif data == "admin_api":
-        edit(cid,mid,api_settings_text(),api_settings_kb())
+        fx_note = ""
+        cfg = supplier_cfg()
+        if cfg.get("usd_egp_auto"):
+            ok, err = refresh_usd_egp()
+            if not ok: fx_note = f"\n\n⚠️ تعذر تحديث سعر الصرف الآن، وسيظل آخر سعر محفوظ مستخدمًا: {esc(err)}"
+        edit(cid,mid,api_settings_text()+fx_note,api_settings_kb())
     elif data == "api_set_key":
         save_state(uid,{"step":"api_key"}); edit(cid,mid,"🔑 ابعت API Key الخاص بـ JTSMMPANEL هنا.\n\nالمفتاح هيتخزن في قاعدة بيانات البوت، ومش هيظهر في الرسائل بعد الحفظ.")
     elif data == "api_set_fx":
-        save_state(uid,{"step":"api_fx"}); edit(cid,mid,"💱 ابعت سعر تحويل 1 دولار أمريكي إلى الجنيه المصري.\nمثال: 50.00\n\nاستخدم السعر الذي تريد اعتماد الحسابات عليه.")
+        save_state(uid,{"step":"api_fx"}); edit(cid,mid,"💱 ابعت سعر تحويل 1 دولار أمريكي إلى الجنيه المصري.\nمثال: 50.00\n\nسيتم إيقاف التحديث التلقائي والاعتماد على السعر الذي تدخله.")
+    elif data == "api_auto_fx":
+        cfg = supplier_cfg()
+        cfg["usd_egp_auto"] = True
+        save_supplier_cfg(cfg)
+        ok, err = refresh_usd_egp(force=True)
+        if ok:
+            edit(cid,mid,api_settings_text()+"\n\n✅ تم تفعيل تحديث سعر الدولار تلقائيًا.",api_settings_kb())
+        else:
+            edit(cid,mid,api_settings_text()+f"\n\n⚠️ لم ينجح جلب السعر الآن: {esc(err)}\nسيتم الاحتفاظ بآخر سعر محفوظ والمحاولة مرة أخرى عند فتح الإعدادات.",api_settings_kb())
     elif data == "api_test":
         try:
             result=supplier_request("balance")
@@ -871,7 +916,7 @@ def handle_text(uid, cid, text):
         try: fx=float(text.strip().replace(",","."))
         except: send(cid,"❌ اكتب سعرًا رقميًا مثل 50.00"); return
         if fx<=0 or fx>1000: send(cid,"❌ سعر التحويل غير منطقي. اكتب قيمة أكبر من صفر."); return
-        cfg=supplier_cfg(); cfg["usd_egp"]=fx; save_supplier_cfg(cfg); clear_state(uid)
+        cfg=supplier_cfg(); cfg["usd_egp"]=fx; cfg["usd_egp_auto"]=False; save_supplier_cfg(cfg); clear_state(uid)
         send(cid,f"✅ تم حفظ سعر الدولار: {fx:.4f} جنيه.",[[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
         return
     if step == "api_import_price":
