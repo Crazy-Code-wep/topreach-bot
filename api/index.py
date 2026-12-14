@@ -180,7 +180,7 @@ def ar_service_text(value):
     for pattern, new in _AR_SERVICE_PATTERNS:
         text = pattern.sub(new, text)
     text = text.replace("|", " • ").replace("_", " ")
-    text = re.sub(r"(\\d+)\\s*D\\b", r"\\1 أيام", text, flags=re.IGNORECASE)
+    text = re.sub(r"(\d+)\s*D\b", r"\1 أيام", text, flags=re.IGNORECASE)
     text = text.replace(" - ", " • ")
     text = re.sub(" +", " ", text).strip(" •-")
     return text or "خدمة تزويد"
