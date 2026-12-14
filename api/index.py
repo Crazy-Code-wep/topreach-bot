@@ -247,10 +247,28 @@ def supplier_request(action, **params):
     if not key: raise ValueError("مفتاح API غير محفوظ. أضفه من إعدادات المورد أولاً.")
     payload = {"key": key, "action": action}
     payload.update(params)
-    r = requests.post(JTSMMPANEL_URL, data=payload, timeout=25)
-    r.raise_for_status()
+    try:
+        r = requests.post(JTSMMPANEL_URL, data=payload, timeout=25)
+    except requests.exceptions.Timeout:
+        raise ValueError("انتهت مهلة الاتصال بمورد JTSMMPANEL قبل وصول رد. لم نعد إرسال الطلب تلقائيًا لتجنب التكرار.")
+    except requests.exceptions.RequestException as e:
+        # Do not include request payload or API key in diagnostic messages.
+        raise ValueError(f"تعذر الاتصال بمورد JTSMMPANEL: {type(e).__name__}")
+    if not r.ok:
+        # Preserve a short, sanitized response preview to distinguish API rejection
+        # from a CDN/WAF/hosting block. Never expose the configured API key.
+        preview = (r.text or "").replace(key, "[REDACTED]").strip()[:450]
+        content_type = r.headers.get("Content-Type", "غير محدد")
+        if not preview:
+            preview = "لا يوجد نص في رد السيرفر"
+        raise ValueError(
+            f"JTSMMPANEL رفض الطلب: HTTP {r.status_code}. "
+            f"Content-Type: {content_type}. تفاصيل الرد: {preview}"
+        )
     try: data = r.json()
-    except Exception: raise ValueError("المورد رجّع استجابة غير مفهومة (ليست JSON).")
+    except Exception:
+        preview = (r.text or "").replace(key, "[REDACTED]").strip()[:300]
+        raise ValueError("المورد رجّع استجابة غير مفهومة (ليست JSON): " + (preview or "رد فارغ"))
     if isinstance(data, dict) and data.get("error"):
         raise ValueError(str(data.get("error"))[:300])
     return data
