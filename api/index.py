@@ -7,6 +7,8 @@ UPSTASH_URL = os.environ.get("UPSTASH_REDIS_REST_URL", "")
 UPSTASH_TOKEN = os.environ.get("UPSTASH_REDIS_REST_TOKEN", "")
 WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET", "")
 SUPPORT = "@hamedanany"
+SUPPORT_URL = "https://t.me/" + SUPPORT.lstrip("@")
+def support_link(): return f'<a href="{SUPPORT_URL}">الدعم</a>'
 API = "https://api." + "tele" + "gram" + ".org/bot" + BOT_TOKEN
 VOD = "01001399284"
 ETS = "01116335907"
@@ -529,7 +531,7 @@ def service_card(s):
     internal_markers = ("خدمة مستوردة", "jtsmmpanel", "زيادة سعر افتراضية", "معرف المورد")
     if any(marker.lower() in desc.lower() for marker in internal_markers):
         desc = "خدمة تزويد متاحة عبر TopReach."
-    return f"━━━━━━━━━━━━━━\n{plat_emoji(s['platform'])} <b>{esc(s['name'])}</b>\n━━━━━━━━━━━━━━\n\n📱 <b>المنصة:</b> {esc(ar_platform(s['platform']))}\n📂 <b>القسم:</b> {esc(s.get('sub', ''))}\n💰 <b>السعر لكل 1000:</b> {esc(s['price'])} ج\n📊 <b>الحد:</b> من {esc(s.get('min', 1))} لـ {esc(s.get('max', 100000))}\n\n📝 <b>الوصف:</b>\n{esc(desc)}\n\n⚠ تأكد من اللينك قبل الطلب، والاستلام عن طريق الدعم {SUPPORT}"
+    return f"━━━━━━━━━━━━━━\n{plat_emoji(s['platform'])} <b>{esc(s['name'])}</b>\n━━━━━━━━━━━━━━\n\n📱 <b>المنصة:</b> {esc(ar_platform(s['platform']))}\n📂 <b>القسم:</b> {esc(s.get('sub', ''))}\n💰 <b>السعر لكل 1000:</b> {esc(s['price'])} ج\n📊 <b>الحد:</b> من {esc(s.get('min', 1))} لـ {esc(s.get('max', 100000))}\n\n📝 <b>الوصف:</b>\n{esc(desc)}\n\n⚠ تأكد من صحة الرابط قبل الطلب.\n\nلأي استفسار، يُرجى التواصل مع {support_link()}."
 def plats_kb(prefix="plat:"):
     kb = []; row = []
     services = get_services()
@@ -1053,7 +1055,7 @@ def handle_text(uid, cid, text):
         if not u["orders"] and not po: txt = "📦 مفيش طلبات."
         elif u["orders"]: txt += "✅ <b>طلبات مكتملة:</b>\n" + "\n".join([f"- #{esc(o.get('no'))} {esc(o['name'])} - {esc(o['total'])} ج" for o in u["orders"]])
         send(cid, txt); return
-    if text in ("🆘 الدعم", "الدعم"): send(cid, f"🆘 الدعم: {SUPPORT}"); return
+    if text in ("🆘 الدعم", "الدعم"): send(cid, f"🆘 للتواصل مع {support_link()}."); return
     st = get_state(uid); step = st.get("step")
     if not step: send(cid, "استخدم القائمة بالأسفل.", bottom=True); return
     if step == "mod_add_id":
@@ -1190,7 +1192,7 @@ def handle_text(uid, cid, text):
     elif step == "topup_proof":
         no = next_no()
         tobj = {"no": no, "uid": uid, "amount": st["amount"], "method": st["method"], "proof": text[:100], "status": "pending"}
-        lst = get_list("topreach:pending_topup"); lst.append(tobj); save_list("topreach:pending_topup", lst); save_all_topup(dict(tobj)); clear_state(uid); send(cid, f"⏳ اتبعت للأدمن وفي انتظار التأكيد - شحن #{no}\n\nلو مستعجل تواصل مع الدعم: {SUPPORT}"); send(ADMIN_ID, f"💰 شحن جديد #{no}\nمن: {esc(uid)}\nالمبلغ: {esc(st['amount'])} ج\nالطريقة: {esc(st['method'])}\nإثبات: {esc(text[:100])}")
+        lst = get_list("topreach:pending_topup"); lst.append(tobj); save_list("topreach:pending_topup", lst); save_all_topup(dict(tobj)); clear_state(uid); send(cid, f"⏳ اتبعت للأدمن وفي انتظار التأكيد - شحن #{no}\n\nلأي استفسار، تواصل مع {support_link()}."); send(ADMIN_ID, f"💰 شحن جديد #{no}\nمن: {esc(uid)}\nالمبلغ: {esc(st['amount'])} ج\nالطريقة: {esc(st['method'])}\nإثبات: {esc(text[:100])}")
     elif step == "order_link":
         if not text.strip().startswith("https://"): send(cid, "❌ ابعت لينك صح يبدأ بـ https://\n\nمثال:\nhttps://example.com/username"); return
         st["link"] = text.strip(); st["step"] = "order_qty"; save_state(uid, st)
