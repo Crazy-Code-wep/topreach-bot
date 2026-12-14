@@ -529,6 +529,32 @@ def edit(cid, mid, text, kb=None):
     d = {"chat_id": cid, "message_id": mid, "text": text, "parse_mode": "HTML"}
     if kb: d["reply_markup"] = {"inline_keyboard": kb}
     tg("editMessageText", d)
+def service_input_type(s):
+    return "username" if str(s.get("input_type", "link")).lower() in ("username", "id", "user", "identifier") else "link"
+def service_input_prompt(s):
+    pl = canonical_platform(s.get("platform", ""))
+    if service_input_type(s) == "username":
+        return "🆔 ابعت المعرف أو اسم المستخدم المطلوب للخدمة (بدون رابط).\nمثال: @username أو 123456789"
+    examples = {
+        "Facebook": "https://www.facebook.com/username",
+        "Instagram": "https://www.instagram.com/username/",
+        "TikTok": "https://www.tiktok.com/@username",
+        "YouTube": "https://www.youtube.com/@channel",
+        "Telegram": "https://t.me/username",
+        "Twitter": "https://x.com/username",
+        "Kwai": "https://www.kwai.com/@username",
+        "Threads": "https://www.threads.net/@username",
+        "Spotify": "https://open.spotify.com/artist/ID",
+        "SoundCloud": "https://soundcloud.com/username",
+        "Snapchat": "https://www.snapchat.com/add/username",
+        "Twitch": "https://www.twitch.tv/username",
+        "Discord": "https://discord.gg/invite",
+        "Pinterest": "https://www.pinterest.com/username/",
+        "LinkedIn": "https://www.linkedin.com/in/username/",
+        "Reddit": "https://www.reddit.com/user/username/"
+    }
+    example = examples.get(pl, "https://www.example.com/username")
+    return f"🔗 ابعت رابط {esc(ar_platform(pl))} صحيح يبدأ بـ https://\n\nمثال:\n{example}"
 def service_card(s):
     desc = str(s.get("desc", "") or "").strip()
     # Hide internal supplier identifiers and wholesale markup from customers.
@@ -754,7 +780,18 @@ def handle_cb(uid, cid, mid, data):
         sid = data[6:]; s = next((x for x in get_services() if x["id"] == sid), None)
         if not s: edit(cid, mid, "الخدمة مش موجودة."); return
         hid_txt = "🙈 مخفي" if s.get("hidden") else "👁 ظاهر"
-        edit(cid, mid, service_card(s) + f"\n💸 <b>تكلفة المورد لكل 1000:</b> {esc(s.get('cost', 0))} ج\n\n📌 الحالة: {hid_txt}", [[{"text": "👁 إظهار" if s.get("hidden") else "🙈 إخفاء", "callback_data": f"svc_toggle:{sid}"}], [{"text": "🗑 حذف", "callback_data": f"mdel:{sid}"}], [{"text": "💰 سعر البيع", "callback_data": f"medit_price:{sid}"}, {"text": "💸 تكلفة المورد", "callback_data": f"medit_cost:{sid}"}, {"text": "📝 الوصف", "callback_data": f"medit_desc:{sid}"}], [{"text": "⬅ رجوع", "callback_data": f"mplat:{s['platform']}"}]])
+        input_label = "معرف / اسم مستخدم" if service_input_type(s) == "username" else "رابط"
+        edit(cid, mid, service_card(s) + f"\n💸 <b>تكلفة المورد لكل 1000:</b> {esc(s.get('cost', 0))} ج\n🧾 <b>بيانات الطلب:</b> {input_label}\n\n📌 الحالة: {hid_txt}", [[{"text": "👁 إظهار" if s.get("hidden") else "🙈 إخفاء", "callback_data": f"svc_toggle:{sid}"}], [{"text": "🗑 حذف", "callback_data": f"mdel:{sid}"}], [{"text": "💰 سعر البيع", "callback_data": f"medit_price:{sid}"}, {"text": "💸 تكلفة المورد", "callback_data": f"medit_cost:{sid}"}, {"text": "📝 الوصف", "callback_data": f"medit_desc:{sid}"}], [{"text": "🔄 نوع بيانات الطلب: " + input_label, "callback_data": f"svc_input:{sid}"}], [{"text": "⬅ رجوع", "callback_data": f"mplat:{s['platform']}"}]])
+    elif data.startswith("svc_input:"):
+        sid = data[10:]; servs = get_services()
+        for item in servs:
+            if str(item.get("id")) == sid:
+                item["input_type"] = "username" if service_input_type(item) == "link" else "link"
+                break
+        save_services(servs)
+        item = next((x for x in servs if str(x.get("id")) == sid), None)
+        if not item: edit(cid, mid, "الخدمة مش موجودة."); return
+        edit(cid, mid, f"✅ تم تغيير بيانات الطلب إلى: {'معرف / اسم مستخدم' if service_input_type(item) == 'username' else 'رابط'}", [[{"text": "⬅ رجوع للخدمة", "callback_data": f"mserv:{sid}"}]])
     elif data.startswith("svc_toggle:"):
         sid = data[11:]; now_hidden = toggle_svc_hidden(sid)
         s = next((x for x in get_services() if str(x.get("id")) == str(sid)), None)
@@ -1024,7 +1061,7 @@ def handle_cb(uid, cid, mid, data):
     elif data.startswith("buy:"):
         sid = data[4:]; s = next((x for x in get_services() if x["id"] == sid), None)
         if not s or s.get("hidden"): return
-        save_state(uid, {"step": "order_link", "sid": sid}); edit(cid, mid, f"🛒 <b>{esc(s['name'])}</b>\n\nابعت لينك صح يبدأ بـ https://\n\nمثال:\nhttps://example.com/username")
+        save_state(uid, {"step": "order_link", "sid": sid}); edit(cid, mid, f"🛒 <b>{esc(s['name'])}</b>\n\n{service_input_prompt(s)}")
     elif data == "menu_topup": edit(cid, mid, "💰 <b>شحن رصيد</b>", [[{"text": "🟣 فودافون كاش", "callback_data": "topup_vod"}, {"text": "🟢 اتصالات كاش", "callback_data": "topup_ets"}]])
     elif data in ("topup_vod", "topup_ets"):
         method = "فودافون كاش" if data == "topup_vod" else "اتصالات كاش"; save_state(uid, {"step": "topup_amount", "method": method}); edit(cid, mid, f"حول على الرقم ده:\n{VOD if data == 'topup_vod' else ETS}\n\nاكتب المبلغ اللي عايز تشحنه بـ {method}:")
@@ -1238,8 +1275,16 @@ def handle_text(uid, cid, text):
         tobj = {"no": no, "uid": uid, "amount": st["amount"], "method": st["method"], "proof": text[:100], "status": "pending"}
         lst = get_list("topreach:pending_topup"); lst.append(tobj); save_list("topreach:pending_topup", lst); save_all_topup(dict(tobj)); clear_state(uid); send(cid, f"⏳ اتبعت للأدمن وفي انتظار التأكيد - شحن #{no}\n\nلأي استفسار، تواصل مع {support_link()}."); send(ADMIN_ID, f"💰 شحن جديد #{no}\nمن: {esc(uid)}\nالمبلغ: {esc(st['amount'])} ج\nالطريقة: {esc(st['method'])}\nإثبات: {esc(text[:100])}")
     elif step == "order_link":
-        if not text.strip().startswith("https://"): send(cid, "❌ ابعت لينك صح يبدأ بـ https://\n\nمثال:\nhttps://example.com/username"); return
-        st["link"] = text.strip(); st["step"] = "order_qty"; save_state(uid, st)
+        s = next((x for x in get_services() if x["id"] == st.get("sid")), None)
+        if not s or s.get("hidden"): send(cid, "الخدمة مش موجودة."); clear_state(uid); return
+        value = text.strip()
+        if not value: send(cid, "❌ البيانات لا يمكن أن تكون فارغة.\n\n" + service_input_prompt(s)); return
+        if service_input_type(s) == "link":
+            if not re.match(r"^https://[^\\s/]+(?:/[^\\s]*)?$", value, re.IGNORECASE):
+                send(cid, "❌ الرابط غير صحيح. ابعت رابطًا يبدأ بـ https://\n\n" + service_input_prompt(s)); return
+        elif len(value) > 200 or "://" in value or " " in value:
+            send(cid, "❌ ابعت المعرف أو اسم المستخدم فقط، بدون رابط أو مسافات.\n\n" + service_input_prompt(s)); return
+        st["link"] = value; st["input_type"] = service_input_type(s); st["step"] = "order_qty"; save_state(uid, st)
         s = next((x for x in get_services() if x["id"] == st["sid"]), None)
         send(cid, f"✅ تمام.\n\nاكتب الكمية (من {esc(s.get('min', 1))} لـ {esc(s.get('max', 100000))}):")
     elif step == "order_qty":
@@ -1249,7 +1294,7 @@ def handle_text(uid, cid, text):
         if not s or s.get("hidden"): send(cid, "الخدمة مش موجودة."); clear_state(uid); return
         if qty < s.get("min", 1) or qty > s.get("max", 100000): send(cid, f"❌ الكمية لازم تكون من {esc(s.get('min', 1))} لـ {esc(s.get('max', 100000))}"); return
         total = round(s["price"] * qty / 1000, 2); st["qty"] = qty; st["step"] = "order_confirm"; save_state(uid, st)
-        send(cid, f"📋 <b>تأكيد الطلب</b>\n\n🛒 {esc(s['name'])}\n🔗 {esc(st['link'])}\n📊 الكمية: {esc(qty)}\n💰 الإجمالي: {esc(total)} ج", [[{"text": "✅ تأكيد", "callback_data": "confirm_order"}, {"text": "❌ إلغاء", "callback_data": "cancel_order"}]])
+        send(cid, f"📋 <b>تأكيد الطلب</b>\n\n🛒 {esc(s['name'])}\n{'🆔 المعرف' if st.get('input_type') == 'username' else '🔗 الرابط'}: {esc(st['link'])}\n📊 الكمية: {esc(qty)}\n💰 الإجمالي: {esc(total)} ج", [[{"text": "✅ تأكيد", "callback_data": "confirm_order"}, {"text": "❌ إلغاء", "callback_data": "cancel_order"}]])
     elif step == "add_name": st["name"] = text.strip()[:80]; st["step"] = "add_platform"; save_state(uid, st); send(cid, "ابعت اسم المنصة بالانجليزي؟ مثال: " + "Insta" + "gram")
     elif step == "add_platform":
         found = find_plat(text, True)
