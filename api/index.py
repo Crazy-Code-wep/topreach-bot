@@ -489,6 +489,7 @@ def import_all_supplier_services():
     minimum_profit = 3.0
     fx = float(cfg.get("usd_egp", 0) or 0)
     activated = 0
+    price_updated = 0
     for item in services:
         if item.get("supplier") != "jtsmmpanel": continue
         if item.get("hidden") or item.get("needs_review"): activated += 1
@@ -498,7 +499,12 @@ def import_all_supplier_services():
             rate_usd = float(item.get("supplier_rate_usd", 0) or 0)
             if rate_usd > 0 and fx > 0:
                 item["cost"] = round(rate_usd * fx, 4)
-                item["price"] = supplier_sale_price(item["cost"], margin, minimum_profit)
+                # Existing imported services are auto-priced unless an admin
+                # explicitly changed their sale price through the edit screen.
+                if item.get("supplier_price_mode") != "manual":
+                    item["price"] = supplier_sale_price(item["cost"], margin, minimum_profit)
+                    item["supplier_price_mode"] = "auto"
+                    price_updated += 1
         except (TypeError, ValueError): pass
     added = 0
     skipped = 0
@@ -536,7 +542,7 @@ def import_all_supplier_services():
         except (TypeError, ValueError):
             skipped += 1
             continue
-        services.append({"id":str(next_id),"name":name,"platform":platform,"sub":sub,"price":sale_price,"cost":cost_egp,"supplier_rate_usd":rate_usd,"min":minimum,"max":maximum,"desc":f"خدمة مستوردة | زيادة {margin:g}% أو حد أدنى ربح {minimum_profit:g} ج/1000 أيهما أعلى | معرف المورد: {sid}","hidden":False,"supplier":"jtsmmpanel","supplier_service_id":sid,"api_enabled":True,"needs_review":False})
+        services.append({"id":str(next_id),"name":name,"platform":platform,"sub":sub,"price":sale_price,"cost":cost_egp,"supplier_rate_usd":rate_usd,"min":minimum,"max":maximum,"desc":f"خدمة مستوردة | زيادة {margin:g}% أو حد أدنى ربح {minimum_profit:g} ج/1000 أيهما أعلى | معرف المورد: {sid}","hidden":False,"supplier":"jtsmmpanel","supplier_service_id":sid,"supplier_price_mode":"auto","api_enabled":True,"needs_review":False})
         next_id += 1
         linked.add(sid)
         added += 1
@@ -546,7 +552,7 @@ def import_all_supplier_services():
     cfg["minimum_profit_per_1000"] = minimum_profit
     cfg["bulk_imported_at"] = int(time.time())
     save_supplier_cfg(cfg)
-    return added, skipped, margin, activated, len(catalog)
+    return added, skipped, margin, activated, len(catalog), price_updated
 def api_settings_text():
     cfg = supplier_cfg(); mode = cfg.get("mode", "manual")
     key_state = "✅ محفوظ" if cfg.get("api_key") else "❌ غير مضاف"
@@ -1092,9 +1098,9 @@ def handle_cb(uid, cid, mid, data):
             return
         edit(cid,mid,f"⏳ جاري استيراد ومزامنة {len(catalog)} خدمة من المورد...\nمن فضلك انتظر حتى تظهر نتيجة العملية.")
         try:
-            added, skipped, margin, activated, catalog_total = import_all_supplier_services()
+            added, skipped, margin, activated, catalog_total, price_updated = import_all_supplier_services()
             current_total = len([x for x in get_services() if x.get("supplier") == "jtsmmpanel"])
-            edit(cid,mid,f"✅ <b>اكتمل استيراد ومزامنة الخدمات</b>\n\n📥 خدمات المورد في القائمة: {catalog_total}\n🆕 خدمات جديدة تمت إضافتها: {added}\n♻️ خدمات قديمة تم تفعيلها: {activated}\n⏭ خدمات تم تخطيها (مكررة أو بياناتها غير صالحة): {skipped}\n📦 إجمالي خدمات المورد المحفوظة: {current_total}\n\n💰 طريقة التسعير: زيادة {margin:g}% أو ربح أدنى 3 ج لكل 1000 (يُطبّق السعر الأعلى).\n👁 الخدمات الصالحة مفعّلة للظهور للعملاء.",[[{"text":"🛍 إدارة الخدمات","callback_data":"admin_products"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
+            edit(cid,mid,f"✅ <b>اكتمل استيراد ومزامنة الخدمات</b>\n\n📥 خدمات المورد في القائمة: {catalog_total}\n🆕 خدمات جديدة تمت إضافتها: {added}\n♻️ خدمات قديمة تم تفعيلها: {activated}\n💰 أسعار خدمات تم تحديثها: {price_updated}\n⏭ خدمات تم تخطيها (مكررة أو بياناتها غير صالحة): {skipped}\n📦 إجمالي خدمات المورد المحفوظة: {current_total}\n\n💰 طريقة التسعير: زيادة {margin:g}% أو ربح أدنى 3 ج لكل 1000 (يُطبّق السعر الأعلى).\n👁 الخدمات الصالحة مفعّلة للظهور للعملاء.",[[{"text":"🛍 إدارة الخدمات","callback_data":"admin_products"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
         except Exception as e:
             edit(cid,mid,"❌ فشل استيراد الخدمات: "+esc(str(e)[:350])+"\n\nلم يتم تأكيد اكتمال العملية. راجع إعدادات المورد ثم أعد المحاولة.",[[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}],[{"text":"📥 جلب خدمات المورد","callback_data":"api_fetch"}]])
     elif data.startswith("api_page:"):
@@ -1388,6 +1394,8 @@ def handle_text(uid, cid, text):
             v = valid_amount(text)
             if v is None: send(cid, "اكتب رقم أكبر من صفر"); return
             s["price"] = v
+            if s.get("supplier") == "jtsmmpanel":
+                s["supplier_price_mode"] = "manual"
         elif step == "edit_cost":
             try: v=float(text.strip())
             except: send(cid,"اكتب رقم صحيح."); return
