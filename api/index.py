@@ -126,6 +126,8 @@ def wipe_all():
 PLAT_EMOJI = {"Instagram":"📸","TikTok":"🎶","Facebook":"👥","YouTube":"▶","Telegram":"✈","Twitter":"𝕏","Kwai":"🧡","Threads":"🧵","Spotify":"🎧","SoundCloud":"☁️","Snapchat":"👻","Twitch":"🟣","Discord":"🎮","Pinterest":"📌","LinkedIn":"💼","Reddit":"👽"}
 PLAT_AR = {"Instagram":"إنستجرام","TikTok":"تيك توك","Facebook":"فيسبوك","YouTube":"يوتيوب","Telegram":"تليجرام","Twitter":"إكس","Kwai":"كواي","Threads":"ثريدز","Spotify":"سبوتيفاي","SoundCloud":"ساوند كلاود","Snapchat":"سناب شات","Twitch":"تويتش","Discord":"ديسكورد","Pinterest":"بينتريست","LinkedIn":"لينكد إن","Reddit":"ريديت"}
 PLAT_ALIASES = {"instagram":"Instagram","tik tok":"TikTok","tiktok":"TikTok","facebook":"Facebook","youtube":"YouTube","telegram":"Telegram","twitter":"Twitter","x":"Twitter","x (twitter)":"Twitter","kwai":"Kwai","threads":"Threads","spotify":"Spotify","soundcloud":"SoundCloud","snapchat":"Snapchat","twitch":"Twitch","discord":"Discord","pinterest":"Pinterest","linkedin":"LinkedIn","reddit":"Reddit"}
+# Precompute alias order once; avoid sorting it for every imported service.
+PLAT_ALIASES_SORTED = tuple(sorted(PLAT_ALIASES, key=len, reverse=True))
 def canonical_platform(value):
     raw = unicodedata.normalize("NFKC", str(value or "")).strip()
     return PLAT_ALIASES.get(raw.lower(), raw)
@@ -140,7 +142,7 @@ def split_supplier_category(category, fallback_type="خدمات"):
             if platform in PLAT_EMOJI:
                 return platform, right.strip() or fallback_type
     low = head.lower()
-    for alias in sorted(PLAT_ALIASES, key=len, reverse=True):
+    for alias in PLAT_ALIASES_SORTED:
         if low == alias:
             return PLAT_ALIASES[alias], str(fallback_type or "خدمات")
         if low.startswith(alias + " "):
@@ -155,25 +157,30 @@ def split_supplier_category(category, fallback_type="خدمات"):
 def ar_platform(value):
     canonical = canonical_platform(value)
     return PLAT_AR.get(canonical, ar_service_text(canonical) if "ar_service_text" in globals() else canonical or "منصات أخرى")
+# Keep the exact replacement order, but compile each case-insensitive pattern only once.
+_AR_SERVICE_SWAPS = (
+    ("TikTok","تيك توك"),("Instagram","إنستجرام"),("Facebook","فيسبوك"),("YouTube","يوتيوب"),("Telegram","تليجرام"),("Spotify","سبوتيفاي"),("SoundCloud","ساوند كلاود"),("Snapchat","سناب شات"),("X (Twitter)","إكس"),
+    ("Playlist Followers","متابعين قوائم التشغيل"),("Playlist Plays","تشغيلات قوائم التشغيل"),("Premium Playlist","قوائم تشغيل مميزة"),("Free Plays","تشغيلات مجانية"),("Fast Plays","تشغيلات سريعة"),("Real Audio","استماعات حقيقية"),("Device Targeting","استهداف الأجهزة"),
+    ("Playlist","قائمة تشغيل"),("Plays","تشغيلات"),("Play","تشغيل"),("Followers","متابعين"),("Follower","متابع"),("Subscribers","مشتركين"),("Subscriber","مشترك"),
+    ("Likes","إعجابات"),("Like","إعجاب"),("Views","مشاهدات"),("View","مشاهدة"),
+    ("Members","أعضاء"),("Member","عضو"),("Comments","تعليقات"),("Comment","تعليق"),
+    ("Shares","مشاركات"),("Share","مشاركة"),("Bot Account","حسابات آلية"),("Real","حقيقيين"),
+    ("Premium","مميز"),("Cheapest","الأقل سعرًا"),("Cheap","اقتصادي"),("Fast","سريع"),
+    ("No Refill","بدون تعويض"),("No Drop","بدون نقص"),("No تعويض","بدون تعويض"),("Hidden","مخفي"),("Instant","فوري"),("Refill","تعويض"),("Non Drop","بدون نقص"),
+    ("Daily","يوميًا"),("Max","الحد الأقصى"),("Min","الحد الأدنى"),("Days","أيام"),("Day","يوم"),
+    ("Public","عام"),("Private","خاص"),("Worldwide","عالمي"),("High Quality","جودة عالية"),
+    ("Default","افتراضي"),("NEW","جديد"),("New","جديد"),("100K","100 ألف"),("1M","مليون")
+)
+_AR_SERVICE_PATTERNS = tuple(
+    (re.compile(re.escape(old), re.IGNORECASE), new)
+    for old, new in _AR_SERVICE_SWAPS
+)
 def ar_service_text(value):
     text = unicodedata.normalize("NFKC", str(value or ""))
-    swaps = [
-        ("TikTok","تيك توك"),("Instagram","إنستجرام"),("Facebook","فيسبوك"),("YouTube","يوتيوب"),("Telegram","تليجرام"),("Spotify","سبوتيفاي"),("SoundCloud","ساوند كلاود"),("Snapchat","سناب شات"),("X (Twitter)","إكس"),
-        ("Playlist Followers","متابعين قوائم التشغيل"),("Playlist Plays","تشغيلات قوائم التشغيل"),("Premium Playlist","قوائم تشغيل مميزة"),("Free Plays","تشغيلات مجانية"),("Fast Plays","تشغيلات سريعة"),("Real Audio","استماعات حقيقية"),("Device Targeting","استهداف الأجهزة"),
-        ("Playlist","قائمة تشغيل"),("Plays","تشغيلات"),("Play","تشغيل"),("Followers","متابعين"),("Follower","متابع"),("Subscribers","مشتركين"),("Subscriber","مشترك"),
-        ("Likes","إعجابات"),("Like","إعجاب"),("Views","مشاهدات"),("View","مشاهدة"),
-        ("Members","أعضاء"),("Member","عضو"),("Comments","تعليقات"),("Comment","تعليق"),
-        ("Shares","مشاركات"),("Share","مشاركة"),("Bot Account","حسابات آلية"),("Real","حقيقيين"),
-        ("Premium","مميز"),("Cheapest","الأقل سعرًا"),("Cheap","اقتصادي"),("Fast","سريع"),
-        ("No Refill","بدون تعويض"),("No Drop","بدون نقص"),("No تعويض","بدون تعويض"),("Hidden","مخفي"),("Instant","فوري"),("Refill","تعويض"),("Non Drop","بدون نقص"),
-        ("Daily","يوميًا"),("Max","الحد الأقصى"),("Min","الحد الأدنى"),("Days","أيام"),("Day","يوم"),
-        ("Public","عام"),("Private","خاص"),("Worldwide","عالمي"),("High Quality","جودة عالية"),
-        ("Default","افتراضي"),("NEW","جديد"),("New","جديد"),("100K","100 ألف"),("1M","مليون")
-    ]
-    for old, new in swaps:
-        text = re.sub(re.escape(old), new, text, flags=re.IGNORECASE)
+    for pattern, new in _AR_SERVICE_PATTERNS:
+        text = pattern.sub(new, text)
     text = text.replace("|", " • ").replace("_", " ")
-    text = re.sub(r"(\d+)\s*D\b", r"\1 أيام", text, flags=re.IGNORECASE)
+    text = re.sub(r"(\\d+)\\s*D\\b", r"\\1 أيام", text, flags=re.IGNORECASE)
     text = text.replace(" - ", " • ")
     text = re.sub(" +", " ", text).strip(" •-")
     return text or "خدمة تزويد"
