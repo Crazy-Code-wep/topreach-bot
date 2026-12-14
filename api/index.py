@@ -105,8 +105,8 @@ def ar_service_text(value):
     for old, new in swaps:
         text = re.sub(re.escape(old), new, text, flags=re.IGNORECASE)
     text = text.replace("|", " • ").replace("_", " ")
-    text = re.sub(r"[ \\t]*-[ \\t]*", " • ", text)
-    text = re.sub(r"[ \\t]+", " ", text).strip(" •-")
+    text = text.replace(" - ", " • ")
+    text = re.sub(" +", " ", text).strip(" •-")
     return text or "خدمة تزويد"
 def get_services():
     p = db_get("topreach:services", None)
@@ -119,6 +119,11 @@ def get_services():
         x["platform"] = clean_text(x.get("platform", ""))
         x["sub"] = clean_text(x.get("sub", ""))
         x["name"] = clean_text(x.get("name", ""))
+        if x.get("supplier") == "jtsmmpanel":
+            translated_name = ar_service_text(x.get("name", ""))
+            translated_sub = ar_service_text(x.get("sub", ""))
+            if translated_name != x.get("name"): x["name"] = translated_name; changed = True
+            if translated_sub != x.get("sub"): x["sub"] = translated_sub; changed = True
         if "hidden" not in x: x["hidden"] = False
         if x["platform"] != o1: changed = True
         if x.get("platform") and x.get("name"): out.append(x)
@@ -770,11 +775,14 @@ def handle_cb(uid, cid, mid, data):
         except Exception as e:
             edit(cid,mid,f"❌ تعذر جلب الخدمات: {esc(str(e)[:300])}",[[{"text":"⬅ إعدادات المورد","callback_data":"admin_api"}]])
     elif data == "api_import_all":
+        if not supplier_cfg().get("usd_egp"):
+            edit(cid,mid,"⚠️ حدّث سعر الدولار أولًا حتى تُحسب تكلفة وسعر بيع الخدمات بالجنيه بشكل صحيح.",[[{"text":"🔄 تحديث سعر الدولار","callback_data":"api_auto_fx"}],[{"text":"⬅ إعدادات المورد","callback_data":"admin_api"}]])
+            return
         added, skipped, margin = import_all_supplier_services()
         if added:
-            edit(cid,mid,f"✅ تم استيراد {added} خدمة جديدة باللغة العربية.\\n⏭ تم تخطي {skipped} خدمة موجودة أو غير صالحة.\\n\\n💰 التسعير المقترح: التكلفة + {margin:g}%.\\n🙈 كل الخدمات الجديدة مخفية عن العملاء لحين مراجعتها وإظهار المناسب منها.",[[{"text":"📦 مراجعة الخدمات المستوردة","callback_data":"admin_products"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
+            edit(cid,mid,f"✅ تم استيراد {added} خدمة جديدة باللغة العربية.\n⏭ تم تخطي {skipped} خدمة موجودة أو غير صالحة.\n\n💰 التسعير المقترح: التكلفة + {margin:g}%.\n🙈 كل الخدمات الجديدة مخفية عن العملاء لحين مراجعتها وإظهار المناسب منها.",[[{"text":"📦 مراجعة الخدمات المستوردة","callback_data":"admin_products"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
         else:
-            edit(cid,mid,f"ℹ️ لم تتم إضافة خدمات جديدة. الخدمات التي تم تخطيها: {skipped}.\\nتأكد من جلب قائمة المورد أولًا، أو أن الخدمات ربما استوردت بالفعل.",[[{"text":"📥 جلب الخدمات من جديد","callback_data":"api_fetch"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
+            edit(cid,mid,f"ℹ️ لم تتم إضافة خدمات جديدة. الخدمات التي تم تخطيها: {skipped}.\nتأكد من جلب قائمة المورد أولًا، أو أن الخدمات ربما استوردت بالفعل.",[[{"text":"📥 جلب الخدمات من جديد","callback_data":"api_fetch"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
     elif data.startswith("api_page:"):
         try: page=max(0,int(data.split(":",1)[1]))
         except: page=0
@@ -784,7 +792,7 @@ def handle_cb(uid, cid, mid, data):
         x=next((z for z in catalog if str(z.get("service"))==sid),None)
         if not x: edit(cid,mid,"الخدمة غير موجودة في القائمة المحفوظة."); return
         cfg=supplier_cfg(); fx=float(cfg.get("usd_egp",0) or 0); cost=supplier_rate_egp(x.get("rate",0))
-        txt=(f"🧾 <b>{esc(ar_service_text(x.get('name')))}</b>\n\n🆔 معرف المورد: <code>{esc(sid)}</code>\n📂 التصنيف: {esc(ar_service_text(x.get('category')))}\n🔧 النوع: {esc(ar_service_text(x.get('type')))}\n💵 سعر المورد: {esc(x.get('rate'))} USD / 1000\n💱 التكلفة التقريبية: {cost:.4f} ج / 1000" if fx>0 else f"🧾 <b>{esc(x.get('name'))}</b>\n\n🆔 معرف المورد: <code>{esc(sid)}</code>\n📂 التصنيف: {esc(x.get('category'))}\n🔧 النوع: {esc(x.get('type'))}\n💵 سعر المورد: {esc(x.get('rate'))} USD / 1000\n💱 حدد سعر الدولار أولاً لحساب التكلفة بالجنيه.")
+        txt=(f"🧾 <b>{esc(ar_service_text(x.get('name')))}</b>\n\n🆔 معرف المورد: <code>{esc(sid)}</code>\n📂 التصنيف: {esc(ar_service_text(x.get('category')))}\n🔧 النوع: {esc(ar_service_text(x.get('type')))}\n💵 سعر المورد: {esc(x.get('rate'))} USD / 1000\n💱 التكلفة التقريبية: {cost:.4f} ج / 1000" if fx>0 else f"🧾 <b>{esc(ar_service_text(x.get('name')))}</b>\n\n🆔 معرف المورد: <code>{esc(sid)}</code>\n📂 التصنيف: {esc(ar_service_text(x.get('category')))}\n🔧 النوع: {esc(ar_service_text(x.get('type')))}\n💵 سعر المورد: {esc(x.get('rate'))} USD / 1000\n💱 حدد سعر الدولار أولاً لحساب التكلفة بالجنيه.")
         txt+=f"\n📊 الحدود: {x.get('min')} - {x.get('max')}"
         edit(cid,mid,txt,[[{"text":"➕ استيراد وربط الخدمة","callback_data":f"api_import:{sid}"}],[{"text":"⬅ قائمة الخدمات","callback_data":"api_page:0"}]])
     elif data.startswith("api_import:"):
