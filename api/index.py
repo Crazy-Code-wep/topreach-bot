@@ -1,4 +1,4 @@
-import os, json, requests, html, time, hmac
+import os, json, requests, html, time, hmac, re
 from flask import Flask, request, jsonify
 app = Flask(__name__)
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
@@ -85,6 +85,29 @@ def wipe_all():
     db_set("topreach:all_topups", [])
     db_set("topreach:counter", 0)
 PLAT_EMOJI = {"Insta" + "gram": "📸", "Tik" + "Tok": "🎶", "Face" + "book": "👥", "You" + "Tube": "▶", "Tele" + "gram": "✈", "Twit" + "ter": "🐦", "Kw" + "ai": "🧡", "Thre" + "ads": "🧵"}
+PLAT_AR = {"Instagram":"إنستجرام","TikTok":"تيك توك","Facebook":"فيسبوك","YouTube":"يوتيوب","Telegram":"تليجرام","Twitter":"إكس","Kwai":"كواي","Threads":"ثريدز"}
+def ar_platform(value):
+    return PLAT_AR.get(str(value or ""), str(value or "منصات أخرى"))
+def ar_service_text(value):
+    text = str(value or "")
+    swaps = [
+        ("TikTok","تيك توك"),("Instagram","إنستجرام"),("Facebook","فيسبوك"),("YouTube","يوتيوب"),("Telegram","تليجرام"),
+        ("Followers","متابعين"),("Follower","متابع"),("Subscribers","مشتركين"),("Subscriber","مشترك"),
+        ("Likes","إعجابات"),("Like","إعجاب"),("Views","مشاهدات"),("View","مشاهدة"),
+        ("Members","أعضاء"),("Member","عضو"),("Comments","تعليقات"),("Comment","تعليق"),
+        ("Shares","مشاركات"),("Share","مشاركة"),("Bot Account","حسابات آلية"),("Real","حقيقيين"),
+        ("Premium","مميز"),("Cheapest","الأقل سعرًا"),("Cheap","اقتصادي"),("Fast","سريع"),
+        ("Instant","فوري"),("Refill","تعويض"),("Non Drop","بدون نقص"),("No Refill","بدون تعويض"),
+        ("Daily","يوميًا"),("Max","الحد الأقصى"),("Min","الحد الأدنى"),("Days","أيام"),("Day","يوم"),
+        ("Public","عام"),("Private","خاص"),("Worldwide","عالمي"),("High Quality","جودة عالية"),
+        ("Default","افتراضي"),("NEW","جديد"),("New","جديد"),("100K","100 ألف"),("1M","مليون")
+    ]
+    for old, new in swaps:
+        text = re.sub(re.escape(old), new, text, flags=re.IGNORECASE)
+    text = text.replace("|", " • ").replace("_", " ")
+    text = re.sub(r"\\s*-\\s*", " • ", text)
+    text = re.sub(r"\\s+", " ", text).strip(" •-")
+    return text or "خدمة تزويد"
 def get_services():
     p = db_get("topreach:services", None)
     if not isinstance(p, list) or not p: return []
@@ -317,6 +340,57 @@ def supplier_rate_egp(rate):
     cfg = supplier_cfg()
     fx = float(cfg.get("usd_egp", 0) or 0)
     return round(float(rate) * fx, 4) if fx > 0 else 0.0
+def import_all_supplier_services():
+    catalog = db_get("topreach:supplier:jtsmmpanel:services", [])
+    if not isinstance(catalog, list) or not catalog:
+        return 0, 0, 0
+    services = get_services()
+    linked = {str(x.get("supplier_service_id")) for x in services if x.get("supplier") == "jtsmmpanel"}
+    cfg = supplier_cfg()
+    margin = float(cfg.get("default_margin_pct", 30) or 30)
+    added = 0
+    skipped = 0
+    for x in catalog:
+        sid = str(x.get("service", "")).strip()
+        if not sid or sid in linked:
+            skipped += 1
+            continue
+        category = str(x.get("category") or "خدمات أخرى")
+        parts = [z.strip() for z in category.split("|") if z.strip()]
+        raw_platform = parts[0] if parts else category
+        platform = find_plat(raw_platform, True)
+        if not platform:
+            platform = raw_platform[:30] or "خدمات أخرى"
+            custom = get_custom()
+            custom.setdefault(platform, "📦")
+            save_custom(custom)
+        sub = ar_service_text(parts[-1] if len(parts) > 1 else str(x.get("type") or "خدمات"))[:40]
+        name = ar_service_text(x.get("name") or f"خدمة المورد {sid}")[:80]
+        try:
+            rate_usd = float(x.get("rate", 0) or 0)
+            cost_egp = supplier_rate_egp(rate_usd)
+            sale_price = round(cost_egp * (1 + margin / 100), 2) if cost_egp > 0 else 0
+            minimum = max(1, int(float(x.get("min", 1) or 1)))
+            maximum = max(minimum, int(float(x.get("max", 100000) or 100000)))
+        except (TypeError, ValueError):
+            skipped += 1
+            continue
+        nid = str(max([int(z.get("id", 999)) for z in services if str(z.get("id", "")).isdigit()] + [999]) + 1)
+        services.append({
+            "id": nid, "name": name, "platform": platform, "sub": sub,
+            "price": sale_price, "cost": cost_egp, "supplier_rate_usd": rate_usd,
+            "min": minimum, "max": maximum,
+            "desc": f"خدمة مستوردة | زيادة سعر افتراضية {margin:g}% فوق التكلفة | معرف المورد: {sid}",
+            "hidden": True, "supplier": "jtsmmpanel", "supplier_service_id": sid,
+            "api_enabled": True, "needs_review": True
+        })
+        linked.add(sid)
+        added += 1
+    save_services(services)
+    cfg["default_margin_pct"] = margin
+    cfg["bulk_imported_at"] = int(time.time())
+    save_supplier_cfg(cfg)
+    return added, skipped, margin
 def api_settings_text():
     cfg = supplier_cfg(); mode = cfg.get("mode", "manual")
     key_state = "✅ محفوظ" if cfg.get("api_key") else "❌ غير مضاف"
@@ -339,6 +413,7 @@ def api_settings_kb():
     cfg=supplier_cfg(); mode=cfg.get("mode","manual")
     return [[{"text":"🔑 إضافة / تغيير API Key","callback_data":"api_set_key"}],
             [{"text":"🧪 اختبار الاتصال والرصيد","callback_data":"api_test"},{"text":"📥 جلب خدمات المورد","callback_data":"api_fetch"}],
+            [{"text":"⚡ استيراد كل الخدمات تلقائيًا","callback_data":"api_import_all"}],
             [{"text":"🔄 تفعيل / تحديث سعر الدولار تلقائيًا","callback_data":"api_auto_fx"}],
             [{"text":"💱 تحديد سعر الدولار يدويًا","callback_data":"api_set_fx"}],
             [{"text":"🖐 تشغيل يدوي" + (" ✅" if mode=="manual" else ""),"callback_data":"api_mode:manual"},{"text":"🤖 تشغيل تلقائي" + (" ✅" if mode=="automatic" else ""),"callback_data":"api_mode:automatic"}],
@@ -368,12 +443,12 @@ def edit(cid, mid, text, kb=None):
     d = {"chat_id": cid, "message_id": mid, "text": text, "parse_mode": "HTML"}
     if kb: d["reply_markup"] = {"inline_keyboard": kb}
     tg("editMessageText", d)
-def service_card(s): return f"━━━━━━━━━━━━━━\n{plat_emoji(s['platform'])} <b>{esc(s['name'])}</b>\n━━━━━━━━━━━━━━\n\n📱 <b>المنصة:</b> {esc(s['platform'])}\n📂 <b>القسم:</b> {esc(s.get('sub', ''))}\n💰 <b>السعر لكل 1000:</b> {esc(s['price'])} ج\n📊 <b>الحد:</b> من {esc(s.get('min', 1))} لـ {esc(s.get('max', 100000))}\n\n📝 <b>الوصف:</b>\n{esc(s.get('desc', ''))}\n\n⚠ تأكد من اللينك قبل الطلب، والاستلام عن طريق الدعم {SUPPORT}"
+def service_card(s): return f"━━━━━━━━━━━━━━\n{plat_emoji(s['platform'])} <b>{esc(s['name'])}</b>\n━━━━━━━━━━━━━━\n\n📱 <b>المنصة:</b> {esc(ar_platform(s['platform']))}\n📂 <b>القسم:</b> {esc(s.get('sub', ''))}\n💰 <b>السعر لكل 1000:</b> {esc(s['price'])} ج\n📊 <b>الحد:</b> من {esc(s.get('min', 1))} لـ {esc(s.get('max', 100000))}\n\n📝 <b>الوصف:</b>\n{esc(s.get('desc', ''))}\n\n⚠ تأكد من اللينك قبل الطلب، والاستلام عن طريق الدعم {SUPPORT}"
 def plats_kb(prefix="plat:"):
     kb = []; row = []
     for p in [x for x in get_all_plats() if x not in get_hidden()]:
         cnt = len([x for x in get_services() if x["platform"] == p and not x.get("hidden") and not is_sub_hidden(p, x.get("sub", ""))])
-        row.append({"text": f"{plat_emoji(p)} {p} ({cnt})", "callback_data": f"{prefix}{p}"})
+        row.append({"text": f"{plat_emoji(p)} {ar_platform(p)} ({cnt})", "callback_data": f"{prefix}{p}"})
         if len(row) == 2: kb.append(row); row = []
     if row: kb.append(row)
     return kb
@@ -548,7 +623,7 @@ def handle_cb(uid, cid, mid, data):
             hid = is_sub_hidden(pl, sub)
             kb.append([{"text": f"📂 {esc(sub)} {'🙈 مخفي' if hid else '👁 ظاهر'} - اضغط للإخفاء/إظهار", "callback_data": f"sub_toggle:{pl}|{sub}"}])
         for s in servs: kb.append([{"text": f"{plat_emoji(pl)} {esc(s['name'])} - {esc(s['price'])} ج {'🙈 مخفي' if s.get('hidden') else ''}", "callback_data": f"mserv:{s['id']}"}])
-        kb.append([{"text": "⬅ المنصات", "callback_data": "admin_products"}]); edit(cid, mid, f"📂 <b>{esc(pl)}</b> - {len(servs)} خدمة\n\nالأقسام فوق: دوس على القسم عشان تخفيه أو تظهره", kb)
+        kb.append([{"text": "⬅ المنصات", "callback_data": "admin_products"}]); edit(cid, mid, f"📂 <b>{esc(ar_platform(pl))}</b> - {len(servs)} خدمة\n\nالأقسام فوق: دوس على القسم عشان تخفيه أو تظهره", kb)
     elif data.startswith("sub_toggle:"):
         rest = data[11:]; pl, sub = rest.split("|", 1); now_hidden = toggle_sub_hidden(pl, sub)
         edit(cid, mid, f"✅ تم {'إخفاء' if now_hidden else 'إظهار'} قسم {esc(sub)} في {esc(pl)}", [[{"text": "⬅ رجوع للمنصة", "callback_data": f"mplat:{pl}"}]])
@@ -691,6 +766,12 @@ def handle_cb(uid, cid, mid, data):
             kb,msg=api_services_page(0); edit(cid,mid,f"✅ تم جلب {len(clean)} خدمة من المورد.\n\n"+msg,kb)
         except Exception as e:
             edit(cid,mid,f"❌ تعذر جلب الخدمات: {esc(str(e)[:300])}",[[{"text":"⬅ إعدادات المورد","callback_data":"admin_api"}]])
+    elif data == "api_import_all":
+        added, skipped, margin = import_all_supplier_services()
+        if added:
+            edit(cid,mid,f"✅ تم استيراد {added} خدمة جديدة باللغة العربية.\\n⏭ تم تخطي {skipped} خدمة موجودة أو غير صالحة.\\n\\n💰 التسعير المقترح: التكلفة + {margin:g}%.\\n🙈 كل الخدمات الجديدة مخفية عن العملاء لحين مراجعتها وإظهار المناسب منها.",[[{"text":"📦 مراجعة الخدمات المستوردة","callback_data":"admin_products"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
+        else:
+            edit(cid,mid,f"ℹ️ لم تتم إضافة خدمات جديدة. الخدمات التي تم تخطيها: {skipped}.\\nتأكد من جلب قائمة المورد أولًا، أو أن الخدمات ربما استوردت بالفعل.",[[{"text":"📥 جلب الخدمات من جديد","callback_data":"api_fetch"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
     elif data.startswith("api_page:"):
         try: page=max(0,int(data.split(":",1)[1]))
         except: page=0
@@ -700,7 +781,7 @@ def handle_cb(uid, cid, mid, data):
         x=next((z for z in catalog if str(z.get("service"))==sid),None)
         if not x: edit(cid,mid,"الخدمة غير موجودة في القائمة المحفوظة."); return
         cfg=supplier_cfg(); fx=float(cfg.get("usd_egp",0) or 0); cost=supplier_rate_egp(x.get("rate",0))
-        txt=(f"🧾 <b>{esc(x.get('name'))}</b>\n\n🆔 معرف المورد: <code>{esc(sid)}</code>\n📂 التصنيف: {esc(x.get('category'))}\n🔧 النوع: {esc(x.get('type'))}\n💵 سعر المورد: {esc(x.get('rate'))} USD / 1000\n💱 التكلفة التقريبية: {cost:.4f} ج / 1000" if fx>0 else f"🧾 <b>{esc(x.get('name'))}</b>\n\n🆔 معرف المورد: <code>{esc(sid)}</code>\n📂 التصنيف: {esc(x.get('category'))}\n🔧 النوع: {esc(x.get('type'))}\n💵 سعر المورد: {esc(x.get('rate'))} USD / 1000\n💱 حدد سعر الدولار أولاً لحساب التكلفة بالجنيه.")
+        txt=(f"🧾 <b>{esc(x.get('name'))}</b>\n\n🆔 معرف المورد: <code>{esc(sid)}</code>\n📂 التصنيف: {esc(ar_service_text(x.get('category')))}\n🔧 النوع: {esc(ar_service_text(x.get('type')))}\n💵 سعر المورد: {esc(x.get('rate'))} USD / 1000\n💱 التكلفة التقريبية: {cost:.4f} ج / 1000" if fx>0 else f"🧾 <b>{esc(x.get('name'))}</b>\n\n🆔 معرف المورد: <code>{esc(sid)}</code>\n📂 التصنيف: {esc(x.get('category'))}\n🔧 النوع: {esc(x.get('type'))}\n💵 سعر المورد: {esc(x.get('rate'))} USD / 1000\n💱 حدد سعر الدولار أولاً لحساب التكلفة بالجنيه.")
         txt+=f"\n📊 الحدود: {x.get('min')} - {x.get('max')}"
         edit(cid,mid,txt,[[{"text":"➕ استيراد وربط الخدمة","callback_data":f"api_import:{sid}"}],[{"text":"⬅ قائمة الخدمات","callback_data":"api_page:0"}]])
     elif data.startswith("api_import:"):
@@ -938,18 +1019,18 @@ def handle_text(uid, cid, text):
         if any(str(z.get("supplier_service_id"))==sid and z.get("supplier")=="jtsmmpanel" for z in servs):
             clear_state(uid); send(cid,"⚠️ الخدمة دي مربوطة بالفعل بمتجرك.",[[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]]); return
         category=str(x.get("category") or "خدمات أخرى")
-        parts=[z.strip() for z in category.replace("|","-").split("-") if z.strip()]
+        parts=[z.strip() for z in category.split("|") if z.strip()]
         platform=find_plat(parts[0] if parts else category,True)
         if not platform:
             # Keep the supplier category as a distinct store platform when it is not a known platform.
             platform=(parts[0] if parts else category)[:30] or "خدمات أخرى"
             custom=get_custom(); custom.setdefault(platform,"📦"); save_custom(custom)
-        imported_sub=(parts[-1] if len(parts)>1 else str(x.get("type") or "خدمات"))[:40]
-        name=str(x.get("name") or f"خدمة المورد {sid}")[:80]
+        imported_sub=ar_service_text(parts[-1] if len(parts)>1 else str(x.get("type") or "خدمات"))[:40]
+        name=ar_service_text(x.get("name") or f"خدمة المورد {sid}")[:80]
         try: provider_rate=float(x.get("rate",0) or 0)
         except: provider_rate=0
         nid=str(max([int(z.get("id",999)) for z in servs if str(z.get("id"," ")).isdigit()]+[999])+1)
-        servs.append({"id":nid,"name":name,"platform":platform,"sub":imported_sub,"price":v,"cost":supplier_rate_egp(provider_rate),"supplier_rate_usd":provider_rate,"min":int(x.get("min",1)),"max":int(x.get("max",100000)),"desc":f"خدمة مستوردة من JTSMMPANEL | النوع: {x.get('type', '')} | ID: {sid}","hidden":False,"supplier":"jtsmmpanel","supplier_service_id":sid,"api_enabled":True})
+        servs.append({"id":nid,"name":name,"platform":platform,"sub":imported_sub,"price":v,"cost":supplier_rate_egp(provider_rate),"supplier_rate_usd":provider_rate,"min":int(x.get("min",1)),"max":int(x.get("max",100000)),"desc":f"خدمة مستوردة من JTSMMPANEL | النوع: {ar_service_text(x.get('type', ''))} | ID: {sid}","hidden":False,"supplier":"jtsmmpanel","supplier_service_id":sid,"api_enabled":True})
         save_services(servs); clear_state(uid)
         send(cid,f"✅ تم استيراد وربط الخدمة: {esc(name)}\nمعرف المورد: {esc(sid)}\nسعر البيع: {v:.2f} ج / 1000\nتكلفة المورد التقديرية: {supplier_rate_egp(provider_rate):.4f} ج / 1000",[[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
         return
