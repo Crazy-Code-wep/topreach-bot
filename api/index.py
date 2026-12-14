@@ -11,6 +11,8 @@ API = "https://api." + "tele" + "gram" + ".org/bot" + BOT_TOKEN
 VOD = "01001399284"
 ETS = "01116335907"
 MEM = {}
+MEM_TS = {}
+DB_CACHE_TTL = 3.0
 RATE = {}
 REDIS_DOWN = False
 try:
@@ -55,14 +57,22 @@ def clean_text(s):
     return s.replace("[", "").replace("]", "").replace("【", "").replace("】", "").replace("¦", "").replace("entity-", "").strip()
 def db_get(k, d=None):
     global REDIS_DOWN
+    now = time.monotonic()
+    if k in MEM and now - MEM_TS.get(k, 0) < DB_CACHE_TTL:
+        return MEM[k]
     if REDIS_DOWN or not redis: return MEM.get(k, d)
     try:
         v = redis.get(k)
-        if v is None: return d
+        if v is None:
+            MEM[k] = d
+            MEM_TS[k] = now
+            return d
         if isinstance(v, bytes): v = v.decode()
         if isinstance(v, str):
-            try: return json.loads(v)
-            except: return v
+            try: v = json.loads(v)
+            except: pass
+        MEM[k] = v
+        MEM_TS[k] = now
         return v
     except:
         REDIS_DOWN = True
@@ -70,6 +80,7 @@ def db_get(k, d=None):
 def db_set(k, v):
     global REDIS_DOWN
     MEM[k] = v
+    MEM_TS[k] = time.monotonic()
     if REDIS_DOWN or not redis: return
     try: redis.set(k, json.dumps(v, ensure_ascii=False))
     except: REDIS_DOWN = True
@@ -512,7 +523,13 @@ def edit(cid, mid, text, kb=None):
     d = {"chat_id": cid, "message_id": mid, "text": text, "parse_mode": "HTML"}
     if kb: d["reply_markup"] = {"inline_keyboard": kb}
     tg("editMessageText", d)
-def service_card(s): return f"━━━━━━━━━━━━━━\n{plat_emoji(s['platform'])} <b>{esc(s['name'])}</b>\n━━━━━━━━━━━━━━\n\n📱 <b>المنصة:</b> {esc(ar_platform(s['platform']))}\n📂 <b>القسم:</b> {esc(s.get('sub', ''))}\n💰 <b>السعر لكل 1000:</b> {esc(s['price'])} ج\n📊 <b>الحد:</b> من {esc(s.get('min', 1))} لـ {esc(s.get('max', 100000))}\n\n📝 <b>الوصف:</b>\n{esc(s.get('desc', ''))}\n\n⚠ تأكد من اللينك قبل الطلب، والاستلام عن طريق الدعم {SUPPORT}"
+def service_card(s):
+    desc = str(s.get("desc", "") or "").strip()
+    # Hide internal supplier identifiers and wholesale markup from customers.
+    internal_markers = ("خدمة مستوردة", "jtsmmpanel", "زيادة سعر افتراضية", "معرف المورد")
+    if any(marker.lower() in desc.lower() for marker in internal_markers):
+        desc = "خدمة تزويد متاحة عبر TopReach."
+    return f"━━━━━━━━━━━━━━\n{plat_emoji(s['platform'])} <b>{esc(s['name'])}</b>\n━━━━━━━━━━━━━━\n\n📱 <b>المنصة:</b> {esc(ar_platform(s['platform']))}\n📂 <b>القسم:</b> {esc(s.get('sub', ''))}\n💰 <b>السعر لكل 1000:</b> {esc(s['price'])} ج\n📊 <b>الحد:</b> من {esc(s.get('min', 1))} لـ {esc(s.get('max', 100000))}\n\n📝 <b>الوصف:</b>\n{esc(desc)}\n\n⚠ تأكد من اللينك قبل الطلب، والاستلام عن طريق الدعم {SUPPORT}"
 def plats_kb(prefix="plat:"):
     kb = []; row = []
     services = get_services()
