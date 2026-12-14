@@ -320,9 +320,13 @@ def fmt_full_order(x):
     return f"📦 <b>طلب #{x.get('no')}</b>\n🛒 {esc(x.get('name'))}\n🔗 {esc(x.get('link'))}\n📊 الكمية: {esc(x.get('qty'))}\n💰 سعر العميل: {esc(x.get('total'))} ج\n💸 تكلفة المورد: {esc(x.get('actual_cost', x.get('supplier_cost', 0)))} ج\n🧾 رقم طلب المورد: {esc(x.get('supplier_order_id', '—'))}\n🆔 العميل: <code>{esc(x.get('uid'))}</code>\n📌 الحالة: {esc(x.get('status'))}\n📈 الربح المحقق: {esc(x.get('profit', 'لم يُحسب بعد'))} ج"
 def fmt_full_topup(x):
     return f"💳 <b>شحن #{x.get('no')}</b>\n🆔 العميل: <code>{esc(x.get('uid'))}</code>\n💰 المبلغ: {esc(x.get('amount'))} ج\n💳 الطريقة: {esc(x.get('method'))}\n🔑 إثبات: {esc(x.get('proof'))}\n📌 الحالة: {esc(x.get('status'))}"
+TG_SESSION = requests.Session()
+
 def tg(m, d):
-    try: requests.post(f"{API}/{m}", json=d, timeout=10)
-    except: pass
+    try:
+        return TG_SESSION.post(f"{API}/{m}", json=d, timeout=(2, 5))
+    except requests.exceptions.RequestException:
+        return None
 
 # --- JTSMMPANEL API integration (manual by default) ---
 JTSMMPANEL_URL = "https://jtsmmpanel.com/api/v2"
@@ -796,7 +800,7 @@ def handle_cb(uid, cid, mid, data):
         for po in pend:
             if str(po.get("no"))==no: po["status"]="processing"
         save_list("topreach:pending_orders",pend)
-        send(str(x["uid"]),f"📨 تم تجهيز طلبك #{no} وإرساله للتنفيذ اليدوي. سنحدثك عند اكتماله.")
+        send(str(x["uid"]),f"✅ تم قبول طلبك #{no} وبدأت معالجته.")
         edit(cid,mid,"✅ تم تحديث الطلب إلى قيد التنفيذ.",[[{"text":"⬅ الطلب", "callback_data":f"ao_view:{no}"}]])
     elif data.startswith("ao_api_status:"):
         no=data.split(":",1)[1]; orders=get_list("topreach:all_orders"); x=next((z for z in orders if str(z.get("no"))==no),None)
