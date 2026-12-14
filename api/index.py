@@ -1250,6 +1250,28 @@ def handle_text(uid, cid, text):
         send(cid, txt); return
     if text in ("🆘 الدعم", "الدعم"): send(cid, f"🆘 للتواصل مع {support_link()}."); return
     st = get_state(uid); step = st.get("step")
+    # Re-check authorization on every text step, not only when the admin menu
+    # button is opened. This prevents stale moderator/admin states from being
+    # used after permissions are revoked.
+    step_permissions = {
+        "mod_add_id": "owner",
+        "cat_add_name": "cats", "cat_add_emoji": "cats",
+        "cat_rename": "cats", "cat_emoji_edit": "cats",
+        "edit_price": "products", "edit_cost": "products", "edit_desc": "products",
+        "search_user": "search", "search_order_no": "search",
+        "api_key": "owner", "api_fx": "owner", "api_import_price": "owner",
+        "order_supplier_id": "orders", "order_actual_cost": "orders",
+        "add_name": "products", "add_platform": "products", "add_sub": "products",
+        "add_price": "products", "add_min": "products", "add_max": "products",
+        "add_desc": "products", "add_cost": "products",
+    }
+    required = step_permissions.get(step)
+    if required:
+        allowed = is_admin(uid) if required == "owner" else has_perm(uid, required)
+        if not allowed:
+            clear_state(uid)
+            send(cid, "❌ انتهت صلاحيتك لتنفيذ هذا الإجراء. افتح لوحة الإدارة من جديد.")
+            return
     if not step: send(cid, "استخدم القائمة بالأسفل.", bottom=True); return
     if step == "mod_add_id":
         if not text.strip().isdigit(): send(cid, "❌ ابعت ID أرقام بس."); return
