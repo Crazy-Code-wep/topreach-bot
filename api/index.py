@@ -401,27 +401,28 @@ def import_all_supplier_services():
     linked = {str(x.get("supplier_service_id")) for x in services if x.get("supplier") == "jtsmmpanel"}
     cfg = supplier_cfg()
     margin = float(cfg.get("default_margin_pct", 30) or 30)
-    # Activate and reprice services imported earlier, so bulk import is one-step.
     fx = float(cfg.get("usd_egp", 0) or 0)
     activated = 0
     for item in services:
-        if item.get("supplier") != "jtsmmpanel":
-            continue
-        if item.get("hidden") or item.get("needs_review"):
-            activated += 1
+        if item.get("supplier") != "jtsmmpanel": continue
+        if item.get("hidden") or item.get("needs_review"): activated += 1
         item["hidden"] = False
         item["needs_review"] = False
         try:
             rate_usd = float(item.get("supplier_rate_usd", 0) or 0)
             if rate_usd > 0 and fx > 0:
-                cost_egp = round(rate_usd * fx, 4)
-                item["cost"] = cost_egp
-                item["price"] = round(cost_egp * (1 + margin / 100), 2)
-        except (TypeError, ValueError):
-            pass
+                item["cost"] = round(rate_usd * fx, 4)
+                item["price"] = round(item["cost"] * (1 + margin / 100), 2)
+        except (TypeError, ValueError): pass
     added = 0
     skipped = 0
+    custom = get_custom()
+    custom_changed = False
+    next_id = max([int(z.get("id", 999)) for z in services if str(z.get("id", "")).isdigit()] + [999]) + 1
     for x in catalog:
+        if not isinstance(x, dict):
+            skipped += 1
+            continue
         sid = str(x.get("service", "")).strip()
         if not sid or sid in linked:
             skipped += 1
@@ -434,14 +435,14 @@ def import_all_supplier_services():
             platform = find_plat(raw_platform, True)
             if not platform:
                 platform = canonical_platform(raw_platform)[:30] or "خدمات أخرى"
-                custom = get_custom()
-                custom.setdefault(platform, "📦")
-                save_custom(custom)
+                if platform not in custom:
+                    custom[platform] = "📦"
+                    custom_changed = True
         sub = ar_service_text(raw_sub)[:40]
         name = ar_service_text(x.get("name") or f"خدمة المورد {sid}")[:80]
         try:
             rate_usd = float(x.get("rate", 0) or 0)
-            cost_egp = supplier_rate_egp(rate_usd)
+            cost_egp = round(rate_usd * fx, 4)
             if rate_usd <= 0 or cost_egp <= 0: raise ValueError("تكلفة المورد غير صالحة")
             sale_price = round(cost_egp * (1 + margin / 100), 2)
             minimum = max(1, int(float(x.get("min", 1) or 1)))
@@ -449,17 +450,11 @@ def import_all_supplier_services():
         except (TypeError, ValueError):
             skipped += 1
             continue
-        nid = str(max([int(z.get("id", 999)) for z in services if str(z.get("id", "")).isdigit()] + [999]) + 1)
-        services.append({
-            "id": nid, "name": name, "platform": platform, "sub": sub,
-            "price": sale_price, "cost": cost_egp, "supplier_rate_usd": rate_usd,
-            "min": minimum, "max": maximum,
-            "desc": f"خدمة مستوردة | زيادة سعر افتراضية {margin:g}% فوق التكلفة | معرف المورد: {sid}",
-            "hidden": False, "supplier": "jtsmmpanel", "supplier_service_id": sid,
-            "api_enabled": True, "needs_review": False
-        })
+        services.append({"id":str(next_id),"name":name,"platform":platform,"sub":sub,"price":sale_price,"cost":cost_egp,"supplier_rate_usd":rate_usd,"min":minimum,"max":maximum,"desc":f"خدمة مستوردة | زيادة سعر افتراضية {margin:g}% فوق التكلفة | معرف المورد: {sid}","hidden":False,"supplier":"jtsmmpanel","supplier_service_id":sid,"api_enabled":True,"needs_review":False})
+        next_id += 1
         linked.add(sid)
         added += 1
+    if custom_changed: save_custom(custom)
     save_services(services)
     cfg["default_margin_pct"] = margin
     cfg["bulk_imported_at"] = int(time.time())
@@ -873,12 +868,17 @@ def handle_cb(uid, cid, mid, data):
         if not supplier_cfg().get("usd_egp"):
             edit(cid,mid,"⚠️ حدّث سعر الدولار أولًا حتى تُحسب تكلفة وسعر بيع الخدمات بالجنيه بشكل صحيح.",[[{"text":"🔄 تحديث سعر الدولار","callback_data":"api_auto_fx"}],[{"text":"⬅ إعدادات المورد","callback_data":"admin_api"}]])
             return
-        added, skipped, margin, activated, catalog_total = import_all_supplier_services()
-        if catalog_total:
+        catalog = db_get("topreach:supplier:jtsmmpanel:services", [])
+        if not isinstance(catalog, list) or not catalog:
+            edit(cid,mid,"⚠️ قائمة خدمات المورد فارغة. اضغط «جلب خدمات المورد» أولًا، وبعد اكتمال الجلب أعد الاستيراد.",[[{"text":"📥 جلب خدمات المورد","callback_data":"api_fetch"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
+            return
+        edit(cid,mid,f"⏳ جاري استيراد ومزامنة {len(catalog)} خدمة من المورد...\nمن فضلك انتظر حتى تظهر نتيجة العملية.")
+        try:
+            added, skipped, margin, activated, catalog_total = import_all_supplier_services()
             current_total = len([x for x in get_services() if x.get("supplier") == "jtsmmpanel"])
-            edit(cid,mid,f"✅ <b>اكتمل استيراد ومزامنة الخدمات بنجاح</b>\n\n📥 خدمات المورد في القائمة: {catalog_total}\n🆕 خدمات جديدة تمت إضافتها: {added}\n♻️ خدمات قديمة تم تفعيلها: {activated}\n⏭ خدمات تم تخطيها (مكررة أو بياناتها غير صالحة): {skipped}\n📦 إجمالي خدمات المورد المحفوظة: {current_total}\n\n💰 هامش الربح المطبق: {margin:g}% فوق تكلفة المورد.\n👁 الخدمات الصالحة مفعّلة للظهور للعملاء.",[[{"text":"🛍 إدارة الخدمات","callback_data":"admin_products"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
-        else:
-            edit(cid,mid,"⚠️ لم يتم الاستيراد: قائمة خدمات المورد فارغة. اضغط «جلب الخدمات من جديد» أولًا، ثم أعد الاستيراد.",[[{"text":"📥 جلب الخدمات من جديد","callback_data":"api_fetch"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
+            edit(cid,mid,f"✅ <b>اكتمل استيراد ومزامنة الخدمات</b>\n\n📥 خدمات المورد في القائمة: {catalog_total}\n🆕 خدمات جديدة تمت إضافتها: {added}\n♻️ خدمات قديمة تم تفعيلها: {activated}\n⏭ خدمات تم تخطيها (مكررة أو بياناتها غير صالحة): {skipped}\n📦 إجمالي خدمات المورد المحفوظة: {current_total}\n\n💰 هامش الربح المطبق: {margin:g}% فوق تكلفة المورد.\n👁 الخدمات الصالحة مفعّلة للظهور للعملاء.",[[{"text":"🛍 إدارة الخدمات","callback_data":"admin_products"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
+        except Exception as e:
+            edit(cid,mid,"❌ فشل استيراد الخدمات: "+esc(str(e)[:350])+"\n\nلم يتم تأكيد اكتمال العملية. راجع إعدادات المورد ثم أعد المحاولة.",[[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}],[{"text":"📥 جلب خدمات المورد","callback_data":"api_fetch"}]])
     elif data.startswith("api_page:"):
         try: page=max(0,int(data.split(":",1)[1]))
         except: page=0
