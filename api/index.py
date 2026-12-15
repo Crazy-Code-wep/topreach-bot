@@ -939,10 +939,30 @@ def main_menu_kb():
     ]
 BOTTOM_KB = {"keyboard": [[{"text": "🏠 القائمة"}, {"text": "💰 شحن رصيد"}, {"text": "📋 طلباتي"}], [{"text": "👤 حسابي"}, {"text": "🌐 تابعنا"}], [{"text": "🔌 قسم API"}, {"text": "🆘 الدعم"}]], "resize_keyboard": True, "is_persistent": True}
 BOTTOM_TEXTS = {"🏠 القائمة", "القائمة", "🚀 خدمات التزويد", "خدمات التزويد", "📋 طلباتي", "طلباتي", "💰 شحن رصيد", "شحن رصيد", "👤 حسابي", "حسابي", "🌐 تابعنا", "تابعنا", "🔌 قسم API", "قسم API", "API", "🆘 الدعم", "الدعم", "🏠 Menu", "Menu", "💰 Add Funds", "Add Funds", "📋 My Orders", "My Orders", "👤 My Account", "My Account", "🌐 Follow us", "Follow us", "🔌 API", "🆘 Support", "Support", "🌐 Language", "🌐 اللغة / Language"}
+def _full_width_inline_keyboard(kb):
+    # Telegram inline buttons size themselves from their labels. Apply the
+    # same balanced spacing centrally to every inline menu in the bot.
+    if not kb:
+        return kb
+    result = []
+    for row in kb:
+        new_row = []
+        for button in row:
+            if not isinstance(button, dict):
+                new_row.append(button)
+                continue
+            item = dict(button)
+            if "text" in item and isinstance(item["text"], str):
+                label = item["text"].strip()
+                item["text"] = f"\\u2003\\u2003\\u2003\\u2003{label}\\u2003\\u2003\\u2003\\u2003"
+            new_row.append(item)
+        result.append(new_row)
+    return result
+
 def send(cid, text, kb=None, bottom=False):
     lang = user_lang(str(cid))
     text = tr_text(text, lang)
-    kb = tr_keyboard(kb, lang)
+    kb = _full_width_inline_keyboard(tr_keyboard(kb, lang))
     d = {"chat_id": cid, "text": text, "parse_mode": "HTML"}
     if kb: d["reply_markup"] = {"inline_keyboard": kb}
     if bottom: d["reply_markup"] = customer_bottom_keyboard(str(cid))
@@ -953,7 +973,7 @@ def edit(cid, mid, text, kb=None):
     # scrolling through newer/older conversation messages.
     lang = user_lang(str(cid))
     text = tr_text(text, lang)
-    kb = tr_keyboard(kb, lang)
+    kb = _full_width_inline_keyboard(tr_keyboard(kb, lang))
     d = {"chat_id": cid, "text": text, "parse_mode": "HTML"}
     if kb is not None: d["reply_markup"] = {"inline_keyboard": kb}
     sent = tg("sendMessage", d)
@@ -1177,7 +1197,6 @@ def plats_kb(prefix="plat:"):
         # Telegram sizes inline buttons from their text; add balanced
         # em-space padding so the two-column grid uses more of the message width.
         button_label = f"{plat_emoji(p)} {ar_platform(p)} ({cnt})"
-        button_label = f"\u2003\u2003{button_label}\u2003\u2003"
         row.append({"text": button_label, "callback_data": f"{prefix}{p}"})
         if len(row) == 2:
             kb.append(row)
