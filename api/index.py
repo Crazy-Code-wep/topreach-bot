@@ -914,6 +914,38 @@ def service_input_prompt(s):
     }
     example = examples.get(pl, "https://www.example.com/username")
     return f"🔗 ابعت رابط {esc(ar_platform(pl))} صحيح يبدأ بـ https://\n\nمثال:\n{example}"
+def format_average_time(value):
+    """Format supplier average-time values for Arabic display; numeric values are minutes."""
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    import re
+    # Supplier APIs commonly return a plain minute count (for example, 539).
+    if re.fullmatch(r"\d+(?:\.\d+)?", raw):
+        total_minutes = int(float(raw))
+    else:
+        text_value = raw.lower()
+        units = {
+            "day": 1440, "days": 1440, "d": 1440,
+            "hour": 60, "hours": 60, "hr": 60, "hrs": 60, "h": 60,
+            "minute": 1, "minutes": 1, "min": 1, "mins": 1, "m": 1,
+        }
+        matches = re.findall(r"(\d+(?:\.\d+)?)\s*(days?|d|hours?|hrs?|h|minutes?|mins?|m)\b", text_value)
+        if not matches:
+            return raw
+        total_minutes = sum(int(float(amount) * units[unit]) for amount, unit in matches)
+    if total_minutes <= 0:
+        return raw
+    days, remainder = divmod(total_minutes, 1440)
+    hours, minutes = divmod(remainder, 60)
+    parts = []
+    if days:
+        parts.append(f"{days} يوم" if days == 1 else f"{days} أيام")
+    if hours:
+        parts.append(f"{hours} ساعة" if hours == 1 else f"{hours} ساعات")
+    if minutes:
+        parts.append(f"{minutes} دقيقة" if minutes == 1 else f"{minutes} دقيقة")
+    return " و".join(parts) if parts else "أقل من دقيقة"
 def service_card(s):
     desc = str(s.get("desc", "") or "").strip()
     # Hide internal supplier identifiers and wholesale markup from customers.
