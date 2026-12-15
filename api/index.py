@@ -125,7 +125,7 @@ def wipe_all():
     db_set("topreach:counter", 0)
 PLAT_EMOJI = {"Instagram":"📸","TikTok":"🎶","Facebook":"👥","YouTube":"▶","Telegram":"✈","WhatsApp":"💬","Twitter":"𝕏","Kwai":"🧡","Threads":"🧵","Spotify":"🎧","SoundCloud":"☁️","Snapchat":"👻","Twitch":"🟣","Discord":"🎮","Pinterest":"📌","LinkedIn":"💼","Reddit":"👽","Kick":"🎥","Shopee":"🛍️","Roblox":"🎮","VK":"💙","GitHub":"🐙","Audiomack":"🎵","Google Maps":"📍","Website Traffic":"🌐"}
 PLAT_AR = {"Instagram":"إنستجرام","TikTok":"تيك توك","Facebook":"فيسبوك","YouTube":"يوتيوب","Telegram":"تليجرام","WhatsApp":"واتساب","Twitter":"إكس","Kwai":"كواي","Threads":"ثريدز","Spotify":"سبوتيفاي","SoundCloud":"ساوند كلاود","Snapchat":"سناب شات","Twitch":"تويتش","Discord":"ديسكورد","Pinterest":"بينتريست","LinkedIn":"لينكد إن","Reddit":"ريديت","Kick":"Kick","Shopee":"Shopee","Roblox":"Roblox","VK":"VK","GitHub":"GitHub","Audiomack":"Audiomack","Google Maps":"خرائط جوجل","Website Traffic":"زيارات المواقع"}
-PLAT_ALIASES = {"instagram":"Instagram","tik tok":"TikTok","tiktok":"TikTok","facebook":"Facebook","youtube":"YouTube","telegram":"Telegram","whatsapp":"WhatsApp","whats app":"WhatsApp","whats-app":"WhatsApp","واتساب":"WhatsApp","واتس اب":"WhatsApp","twitter":"Twitter","x":"Twitter","x (twitter)":"Twitter","kwai":"Kwai","threads":"Threads","spotify":"Spotify","soundcloud":"SoundCloud","snapchat":"Snapchat","twitch":"Twitch","discord":"Discord","pinterest":"Pinterest","linkedin":"LinkedIn","reddit":"Reddit","kick.com":"Kick","kick":"Kick","shopee":"Shopee","roblox":"Roblox","vk":"VK","github":"GitHub","audiomack":"Audiomack","audio mack":"Audiomack","google maps":"Google Maps","google map":"Google Maps","website traffic":"Website Traffic","website":"Website Traffic"}
+PLAT_ALIASES = {"instagram":"Instagram","tik tok":"TikTok","tiktok":"TikTok","facebook":"Facebook","youtube":"YouTube","telegram":"Telegram","whatsapp":"WhatsApp","whats app":"WhatsApp","whats-app":"WhatsApp","واتساب":"WhatsApp","واتس اب":"WhatsApp","twitter":"Twitter","x":"Twitter","x (twitter)":"Twitter","kwai":"Kwai","threads":"Threads","spotify":"Spotify","soundcloud":"SoundCloud","snapchat":"Snapchat","twitch":"Twitch","discord":"Discord","pinterest":"Pinterest","linkedin":"LinkedIn","reddit":"Reddit","kick.com":"Kick","kick":"Kick","shopee":"Shopee","roblox":"Roblox","vk":"VK","vkontakte":"VK","vk.com":"VK","github":"GitHub","audiomack":"Audiomack","audio mack":"Audiomack","google maps":"Google Maps","google map":"Google Maps","website traffic":"Website Traffic","website":"Website Traffic"}
 # Precompute alias order once; avoid sorting it for every imported service.
 PLAT_ALIASES_SORTED = tuple(sorted(PLAT_ALIASES, key=len, reverse=True))
 def canonical_platform(value):
@@ -225,11 +225,18 @@ def get_services():
         if x.get("supplier") == "jtsmmpanel":
             name = ar_service_text(name)
             sub = ar_service_text(sub)
-            normalized_platform, suffix_sub = split_supplier_category(platform, sub)
-            if normalized_platform:
-                if platform != normalized_platform and suffix_sub:
-                    sub = ar_service_text(suffix_sub)
-                platform = normalized_platform
+            # Rebuild the customer-facing platform/section from the saved
+            # supplier category AND service title. This also repairs legacy
+            # imports that were previously stored as fake platforms.
+            normalized_platform, normalized_sub = _provider_platform_guess({
+                "category": platform,
+                "name": name,
+                "type": sub,
+            })
+            if not normalized_platform:
+                normalized_platform = "خدمات أخرى"
+            platform = normalized_platform
+            sub = ar_service_text(normalized_sub or sub or "خدمات متنوعة")[:40]
         if platform != old_platform:
             x["platform"] = platform
             changed = True
