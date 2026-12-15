@@ -123,9 +123,9 @@ def wipe_all():
     db_set("topreach:all_orders", [])
     db_set("topreach:all_topups", [])
     db_set("topreach:counter", 0)
-PLAT_EMOJI = {"Instagram":"📸","TikTok":"🎶","Facebook":"👥","YouTube":"▶","Telegram":"✈","WhatsApp":"💬","Twitter":"𝕏","Kwai":"🧡","Threads":"🧵","Spotify":"🎧","SoundCloud":"☁️","Snapchat":"👻","Twitch":"🟣","Discord":"🎮","Pinterest":"📌","LinkedIn":"💼","Reddit":"👽"}
-PLAT_AR = {"Instagram":"إنستجرام","TikTok":"تيك توك","Facebook":"فيسبوك","YouTube":"يوتيوب","Telegram":"تليجرام","WhatsApp":"واتساب","Twitter":"إكس","Kwai":"كواي","Threads":"ثريدز","Spotify":"سبوتيفاي","SoundCloud":"ساوند كلاود","Snapchat":"سناب شات","Twitch":"تويتش","Discord":"ديسكورد","Pinterest":"بينتريست","LinkedIn":"لينكد إن","Reddit":"ريديت"}
-PLAT_ALIASES = {"instagram":"Instagram","tik tok":"TikTok","tiktok":"TikTok","facebook":"Facebook","youtube":"YouTube","telegram":"Telegram","whatsapp":"WhatsApp","whats app":"WhatsApp","whats-app":"WhatsApp","واتساب":"WhatsApp","واتس اب":"WhatsApp","twitter":"Twitter","x":"Twitter","x (twitter)":"Twitter","kwai":"Kwai","threads":"Threads","spotify":"Spotify","soundcloud":"SoundCloud","snapchat":"Snapchat","twitch":"Twitch","discord":"Discord","pinterest":"Pinterest","linkedin":"LinkedIn","reddit":"Reddit"}
+PLAT_EMOJI = {"Instagram":"📸","TikTok":"🎶","Facebook":"👥","YouTube":"▶","Telegram":"✈","WhatsApp":"💬","Twitter":"𝕏","Kwai":"🧡","Threads":"🧵","Spotify":"🎧","SoundCloud":"☁️","Snapchat":"👻","Twitch":"🟣","Discord":"🎮","Pinterest":"📌","LinkedIn":"💼","Reddit":"👽","Kick":"🎥","Shopee":"🛍️","Roblox":"🎮","VK":"💙","GitHub":"🐙","Audiomack":"🎵","Google Maps":"📍","Website Traffic":"🌐"}
+PLAT_AR = {"Instagram":"إنستجرام","TikTok":"تيك توك","Facebook":"فيسبوك","YouTube":"يوتيوب","Telegram":"تليجرام","WhatsApp":"واتساب","Twitter":"إكس","Kwai":"كواي","Threads":"ثريدز","Spotify":"سبوتيفاي","SoundCloud":"ساوند كلاود","Snapchat":"سناب شات","Twitch":"تويتش","Discord":"ديسكورد","Pinterest":"بينتريست","LinkedIn":"لينكد إن","Reddit":"ريديت","Kick":"Kick","Shopee":"Shopee","Roblox":"Roblox","VK":"VK","GitHub":"GitHub","Audiomack":"Audiomack","Google Maps":"خرائط جوجل","Website Traffic":"زيارات المواقع"}
+PLAT_ALIASES = {"instagram":"Instagram","tik tok":"TikTok","tiktok":"TikTok","facebook":"Facebook","youtube":"YouTube","telegram":"Telegram","whatsapp":"WhatsApp","whats app":"WhatsApp","whats-app":"WhatsApp","واتساب":"WhatsApp","واتس اب":"WhatsApp","twitter":"Twitter","x":"Twitter","x (twitter)":"Twitter","kwai":"Kwai","threads":"Threads","spotify":"Spotify","soundcloud":"SoundCloud","snapchat":"Snapchat","twitch":"Twitch","discord":"Discord","pinterest":"Pinterest","linkedin":"LinkedIn","reddit":"Reddit","kick.com":"Kick","kick":"Kick","shopee":"Shopee","roblox":"Roblox","vk":"VK","github":"GitHub","audiomack":"Audiomack","audio mack":"Audiomack","google maps":"Google Maps","google map":"Google Maps","website traffic":"Website Traffic","website":"Website Traffic"}
 # Precompute alias order once; avoid sorting it for every imported service.
 PLAT_ALIASES_SORTED = tuple(sorted(PLAT_ALIASES, key=len, reverse=True))
 def canonical_platform(value):
@@ -580,18 +580,27 @@ def _service_match_score(local_item, provider_name, provider_sub, provider_type)
 
 def _provider_platform_guess(item):
     category = str(item.get("category") or "")
-    platform, sub = split_supplier_category(category, item.get("type") or "خدمات")
+    service_name = str(item.get("name") or "")
+    service_type = str(item.get("type") or "خدمات")
+    platform, sub = split_supplier_category(category, service_type)
     if platform and platform in PLAT_EMOJI:
+        # Website traffic categories often include country/target labels.
+        if platform == "Website Traffic":
+            detail = re.sub(r"(?i)^website\\s*traffic\\s*", "", category).strip(" -:|")
+            return platform, ("زيارات الموقع" + (f" • {ar_service_text(detail)}" if detail else ""))
         return platform, sub
-    hay = " ".join(str(item.get(k) or "") for k in ("category", "name", "type")).lower()
+    hay = " ".join((category, service_name, service_type)).lower()
     for alias in PLAT_ALIASES_SORTED:
         if re.search(r"(?<![a-z])" + re.escape(alias) + r"(?![a-z])", hay):
-            return PLAT_ALIASES[alias], (sub or item.get("type") or "خدمات")
-    arabic = (("فيسبوك","Facebook"),("انستجرام","Instagram"),("إنستجرام","Instagram"),("تيك توك","TikTok"),("يوتيوب","YouTube"),("تليجرام","Telegram"),("إكس","Twitter"))
+            canonical = PLAT_ALIASES[alias]
+            if canonical == "Website Traffic":
+                return canonical, "زيارات الموقع"
+            return canonical, (sub or service_type or "خدمات")
+    arabic = (("فيسبوك","Facebook"),("انستجرام","Instagram"),("إنستجرام","Instagram"),("تيك توك","TikTok"),("يوتيوب","YouTube"),("تليجرام","Telegram"),("إكس","Twitter"),("واتساب","WhatsApp"))
     for label, canonical in arabic:
         if label in hay:
-            return canonical, (sub or item.get("type") or "خدمات")
-    return None, (sub or item.get("type") or "خدمات")
+            return canonical, (sub or service_type or "خدمات")
+    return None, (sub or service_type or "خدمات")
 
 def _provider_follower_candidate(provider):
     """Broad fallback for provider follower services with different wording."""
@@ -728,16 +737,16 @@ def import_all_supplier_services():
         # Never bind one supplier service to two local services.
         already_linked = next((z for z in services if z.get("supplier") == "jtsmmpanel" and str(z.get("supplier_service_id") or "") == sid), None)
         category = str(x.get("category") or "خدمات أخرى")
-        platform, raw_sub = split_supplier_category(category, x.get("type") or "خدمات")
+        platform, raw_sub = _provider_platform_guess(x)
         if not platform:
-            parts = [z.strip() for z in re.split(r"\\s*[|]\\s*", category) if z.strip()]
-            raw_platform = parts[0] if parts else category
-            platform = find_plat(raw_platform, True)
-            if not platform:
-                platform = canonical_platform(raw_platform)[:30] or "خدمات أخرى"
-                if platform not in custom:
-                    custom[platform] = "📦"
-                    custom_changed = True
+            # Broad provider buckets such as "Egypt Services" and "USA Services"
+            # are not platforms. Infer from the service title when possible;
+            # otherwise keep the item in a reviewable generic platform.
+            platform = "خدمات أخرى"
+            raw_sub = ar_service_text(category or x.get("type") or "خدمات")
+        if platform not in PLAT_EMOJI and platform not in custom:
+            custom[platform] = "📦"
+            custom_changed = True
         sub = ar_service_text(raw_sub)[:40]
         name = ar_service_text(x.get("name") or f"خدمة المورد {sid}")[:80]
         try:
