@@ -1505,6 +1505,7 @@ def handle_cb(uid, cid, mid, data):
             and str(x.get("platform", "")) == str(pl)
             and x.get("id") is not None
         ]
+        kb = []
         # Keep this screen focused on individual services. Category visibility
         # is managed separately; long category labels must not break Telegram markup.
         size = 12
