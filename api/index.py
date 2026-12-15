@@ -1849,9 +1849,13 @@ def handle_cb(uid, cid, mid, data):
         if data == "broadcast_cancel":
             campaign = db_get("topreach:broadcast_active", {})
             db_set("topreach:broadcast_active", {})
+            db_set("topreach:broadcast_draft", {})
             sent_count = int(campaign.get("sent", 0) or 0) if isinstance(campaign, dict) else 0
             remaining = max(0, len(campaign.get("users", [])) - int(campaign.get("index", 0) or 0)) if isinstance(campaign, dict) else 0
-            edit(cid, mid, f"⏹ تم إيقاف الحملة.\nتم إرسالها إلى: {sent_count}\nلم يتم إرسالها إلى: {remaining}")
+            if isinstance(campaign, dict) and campaign.get("users"):
+                edit(cid, mid, f"⏹ تم إيقاف الحملة.\nتم إرسالها إلى: {sent_count}\nلم يتم إرسالها إلى: {remaining}")
+            else:
+                edit(cid, mid, "❌ تم إلغاء الرسالة الجماعية قبل إرسالها.")
             return
     if data == "currency_menu":
         edit(cid, mid, currency_menu_text(uid), currency_menu_kb(uid)); return
