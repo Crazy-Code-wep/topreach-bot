@@ -246,6 +246,8 @@ def get_services():
             out.append(x)
     if changed:
         save_services(out)
+        SERVICES_MEM = out
+        SERVICES_MEM_TS = time.monotonic()
     else:
         SERVICES_MEM = out
         SERVICES_MEM_TS = time.monotonic()
@@ -474,6 +476,8 @@ def refresh_usd_egp(force=False):
             if item.get("supplier") == "jtsmmpanel":
                 try:
                     item["cost"] = round(float(item.get("supplier_rate_usd", 0) or 0) * rate, 4)
+                    if item.get("supplier_price_mode") != "manual":
+                        item["price"] = supplier_sale_price(item["cost"], minimum_profit=2.0)
                     changed = True
                 except (TypeError, ValueError):
                     pass
