@@ -1134,6 +1134,38 @@ def tr_text(value, lang):
         ("تواصل معنا", "Contact us"),
     ]
     out = value
+    # Complete English rendering for the customer-facing service card.
+    # These are applied only for English accounts; Arabic output stays untouched.
+    card_phrases = [
+        ("💰 <b>السعر لكل 1000:</b>", "💰 <b>Price per 1,000:</b>"),
+        ("📊 <b>الحد:</b>", "📊 <b>Quantity limits:</b>"),
+        ("⏱ <b>متوسط وقت التنفيذ:</b>", "⏱ <b>Average completion time:</b>"),
+        ("📝 <b>الوصف:</b>", "📝 <b>Description:</b>"),
+        ("📌 <b>ملاحظات هامة:</b>", "📌 <b>Important notes:</b>"),
+        ("🆔 <b>كود الخدمة:</b>", "🆔 <b>Service ID:</b>"),
+        ("📱 <b>المنصة:</b>", "📱 <b>Platform:</b>"),
+        ("📂 <b>القسم:</b>", "📂 <b>Category:</b>"),
+        ("⚠ تأكد من صحة الرابط قبل الطلب.", "⚠ Make sure the link is correct before placing an order."),
+        ("لا تقم بتقديم طلب آخر على نفس الرابط حتى يتم إكمال الطلب الحالي بالكامل.", "Do not place another order for the same link until the current order has been fully completed."),
+        ("إذا واجهت أي مشاكل، يرجى الاتصال بفريق الدعم لدينا للحصول على المساعدة.", "If you encounter any issues, please contact our support team for assistance."),
+        ("لا تطلب محتوىً لحسابات خاصة أو روابط خاصة. لن تتم معالجة طلبات المحتوى الخاص، وقد لا تكون مؤهلة للاسترداد.", "Do not order content for private accounts or private links. Private-content orders will not be processed and may not be eligible for a refund."),
+        ("لأي استفسار، يُرجى التواصل مع ", "For any inquiries, please contact "),
+        ("خدمة تزويد متاحة عبر TopReach.", "Growth service available through TopReach."),
+        ("السعر لكل 1000", "Price per 1,000"),
+        ("متوسط وقت التنفيذ", "Average completion time"),
+        ("الدعم", "Support"),
+        (" جنيه", " EGP"),
+        (" ج", " EGP"),
+        (" ساعة", " hour"),
+        (" ساعات", " hours"),
+        (" دقيقة", " minute"),
+        (" أيام", " days"),
+        (" يوم", " day"),
+    ]
+    for old, new in card_phrases:
+        out = out.replace(old, new)
+    out = re.sub(r"من\\s+(\\d+)\\s+لـ\\s+(\\d+)", r"\\1 to \\2", out)
+    out = out.replace(" و", " and ")
     for old, new in replacements:
         out = out.replace(old, new)
     # Translate known platform names without changing supplier IDs or catalog data.
