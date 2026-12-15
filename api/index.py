@@ -1651,7 +1651,8 @@ def handle_cb(uid, cid, mid, data):
                 f"النوع الأصلي: {esc(p.get('type') or 'غير محدد')}\n"
                 f"سعر المورد: {rate:g} USD | التكلفة: {cost:.4f} ج / 1000\n"
                 f"الحدود: {minimum} - {maximum}"
-            )        edit(cid,mid,details,kb)
+            )
+        edit(cid,mid,details,kb)
     elif data.startswith("match_pick:"):
         if not is_admin(uid): edit(cid,mid,"❌ غير مسموح."); return
         parts=data.split(":"); local_id=parts[1] if len(parts)>1 else ""; sid=parts[2] if len(parts)>2 else ""
