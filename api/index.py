@@ -1452,7 +1452,61 @@ def handle_cb(uid, cid, mid, data):
         cfg=supplier_cfg(); fx=float(cfg.get("usd_egp",0) or 0); cost=supplier_rate_egp(x.get("rate",0))
         txt=(f"🧾 <b>{esc(ar_service_text(x.get('name')))}</b>\n\n🆔 معرف المورد: <code>{esc(sid)}</code>\n📂 التصنيف: {esc(ar_service_text(x.get('category')))}\n🔧 النوع: {esc(ar_service_text(x.get('type')))}\n💵 سعر المورد: {esc(x.get('rate'))} USD / 1000\n💱 التكلفة التقريبية: {cost:.4f} ج / 1000" if fx>0 else f"🧾 <b>{esc(ar_service_text(x.get('name')))}</b>\n\n🆔 معرف المورد: <code>{esc(sid)}</code>\n📂 التصنيف: {esc(ar_service_text(x.get('category')))}\n🔧 النوع: {esc(ar_service_text(x.get('type')))}\n💵 سعر المورد: {esc(x.get('rate'))} USD / 1000\n💱 حدد سعر الدولار أولاً لحساب التكلفة بالجنيه.")
         txt+=f"\n📊 الحدود: {x.get('min')} - {x.get('max')}"
-        edit(cid,mid,txt,[[{"text":"➕ استيراد وربط الخدمة","callback_data":f"api_import:{sid}"}],[{"text":"⬅ قائمة الخدمات","callback_data":"api_page:0"}]])
+        edit(cid,mid,txt,[[{"text":"➕ استيراد كخدمة جديدة","callback_data":f"api_import:{sid}"}],[{"text":"🔗 ربط بخدمة موجودة","callback_data":f"api_link_page:{sid}:0"}],[{"text":"⬅ قائمة الخدمات","callback_data":"api_page:0"}]])
+    elif data.startswith("api_link_page:"):
+        parts=data.split(":")
+        sid=parts[1] if len(parts)>1 else ""
+        try: page=max(0,int(parts[2])) if len(parts)>2 else 0
+        except: page=0
+        catalog=db_get("topreach:supplier:jtsmmpanel:services",[])
+        provider=next((z for z in catalog if str(z.get("service"))==sid),None)
+        if not provider: edit(cid,mid,"خدمة المورد غير موجودة.",[[{"text":"⬅ قائمة المورد","callback_data":"api_page:0"}]]); return
+        services=get_services()
+        linked_ids={str(z.get("supplier_service_id")) for z in services if z.get("supplier")=="jtsmmpanel"}
+        choices=[z for z in services if str(z.get("supplier_service_id") or "")=="" and z.get("supplier")!="jtsmmpanel"]
+        size=10; start=page*size; chunk=choices[start:start+size]
+        kb=[]
+        for item in chunk:
+            label=f"#{item.get('id')} {str(item.get('name','خدمة'))[:30]}"
+            kb.append([{"text":label,"callback_data":f"api_link:{sid}:{item.get('id')}"}])
+        nav=[]
+        if page>0: nav.append({"text":"⬅ السابق","callback_data":f"api_link_page:{sid}:{page-1}"})
+        if start+size<len(choices): nav.append({"text":"التالي ➡","callback_data":f"api_link_page:{sid}:{page+1}"})
+        if nav: kb.append(nav)
+        kb.append([{"text":"⬅ تفاصيل خدمة المورد","callback_data":f"api_svc:{sid}"}])
+        edit(cid,mid,f"🔗 <b>ربط خدمة موجودة</b>\\n\\nخدمة المورد: <b>{esc(ar_service_text(provider.get('name')))}</b>\\nمعرف المورد: <code>{esc(sid)}</code>\\n\\nاختار الخدمة الموجودة في متجرك لربطها بها. السعر الحالي للعملاء لن يتغير.\\nالخدمات المتاحة: {len(choices)}\\nالصفحة: {page+1}",kb)
+    elif data.startswith("api_link:"):
+        parts=data.split(":")
+        if len(parts)<3: edit(cid,mid,"بيانات الربط غير مكتملة."); return
+        sid, local_id=parts[1],parts[2]
+        catalog=db_get("topreach:supplier:jtsmmpanel:services",[])
+        provider=next((z for z in catalog if str(z.get("service"))==sid),None)
+        services=get_services()
+        target=next((z for z in services if str(z.get("id"))==local_id),None)
+        if not provider or not target:
+            edit(cid,mid,"تعذر العثور على خدمة المورد أو الخدمة المحلية."); return
+        if target.get("supplier")=="jtsmmpanel" and str(target.get("supplier_service_id") or ""):
+            edit(cid,mid,"⚠️ الخدمة المحلية مرتبطة بالفعل بمورد. لن يتم استبدال الربط الحالي."); return
+        if any(z is not target and z.get("supplier")=="jtsmmpanel" and str(z.get("supplier_service_id"))==sid for z in services):
+            edit(cid,mid,"⚠️ خدمة المورد دي مربوطة بالفعل بخدمة أخرى في متجرك."); return
+        cfg=supplier_cfg()
+        try:
+            rate_usd=float(provider.get("rate",0) or 0)
+            fx=float(cfg.get("usd_egp",0) or 0)
+            if rate_usd<=0 or fx<=0: raise ValueError()
+            cost=round(rate_usd*fx,4)
+        except (TypeError,ValueError):
+            edit(cid,mid,"⚠️ لا يمكن الربط قبل تحديد سعر الدولار والتأكد من سعر المورد."); return
+        target["supplier"]="jtsmmpanel"
+        target["supplier_service_id"]=sid
+        target["supplier_rate_usd"]=rate_usd
+        target["cost"]=cost
+        target["api_enabled"]=True
+        target["supplier_price_mode"]="manual"
+        target["supplier_linked_at"]=int(time.time())
+        target["desc"]=(str(target.get("desc") or "")[:350]+f"\\nربط JTSMMPANEL: {sid}").strip()
+        save_services(services)
+        edit(cid,mid,f"✅ <b>تم ربط الخدمة بنجاح</b>\\n\\n🛍 خدمة متجرك: {esc(target.get('name'))} (#{esc(local_id)})\\n🔗 معرف المورد: <code>{esc(sid)}</code>\\n💸 تكلفة المورد: {cost:.4f} ج / 1000\\n💰 سعر البيع الحالي محفوظ كما هو: {float(target.get('price',0) or 0):.2f} ج / 1000\\n\\nأصبح بإمكان API حساب سعر الموزع من تكلفة المورد، ويمكن إرسال الطلب للمورد عند تفعيل الوضع التلقائي.",[[{"text":"⬅ إعدادات المورد","callback_data":"admin_api"}],[{"text":"🛍 إدارة الخدمات","callback_data":"admin_products"}]])
     elif data.startswith("api_import:"):
         sid=data.split(":",1)[1]; catalog=db_get("topreach:supplier:jtsmmpanel:services",[]); x=next((z for z in catalog if str(z.get("service"))==sid),None)
         if not x: edit(cid,mid,"الخدمة غير موجودة."); return
