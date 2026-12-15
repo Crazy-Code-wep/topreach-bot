@@ -991,6 +991,19 @@ def customer_smm_api():
 @log_slow("webhook_total")
 def webhook():
     if request.method == "GET": return jsonify({"ok": True})
+    # Vercel's catch-all rewrite sends /api/v2 requests to /api/index.
+    # Dispatch SMM API payloads here before treating the request as a Telegram update.
+    api_payload = request.get_json(silent=True) if request.is_json else request.form
+    auth_header = request.headers.get("Authorization", "")
+    if (
+        api_payload
+        and str(api_payload.get("action", "")).strip()
+        and (
+            str(api_payload.get("key", "")).strip()
+            or auth_header.lower().startswith("bearer ")
+        )
+    ):
+        return customer_smm_api()
     if WEBHOOK_SECRET:
         got = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
         if not hmac.compare_digest(got, WEBHOOK_SECRET): return jsonify({"ok": False}), 403
