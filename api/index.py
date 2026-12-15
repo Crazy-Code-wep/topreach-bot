@@ -2130,7 +2130,7 @@ def handle_cb(uid, cid, mid, data):
             if supplier_status.strip().lower() in ("completed","complete"):
                 actual=float(x.get("actual_cost") or 0); x["profit"]=round(float(x.get("total",0))-actual,2); x["status"]="completed"; x["completed_at"]=int(time.time())
                 pend=get_list("topreach:pending_orders"); save_list("topreach:pending_orders",[z for z in pend if str(z.get("no"))!=no])
-                u=get_user(str(x["uid"])); u["held"]=max(0,float(u.get("held",0))-float(x.get("total",0))); u.setdefault("orders",[]).append({"name":x["name"],"total":x["total"],"status":"completed","no":x.get("no"),"profit":x["profit"]}); save_user(u)
+                u=get_user(str(x["uid"])); u["held"]=max(0,float(u.get("held",0))-float(x.get("total",0))); u.setdefault("orders",[]).append({"name":x["name"],"total":x["total"],"status":"completed","no":x.get("no"),"profit":x["profit"],"currency":x.get("currency","EGP")}); save_user(u)
                 save_list("topreach:all_orders",orders)
                 send(str(x["uid"]),f"✅ اكتمل طلبك #{no} بنجاح! شكرًا لثقتك في TopReach.")
                 edit(cid,mid,f"✅ اكتمل الطلب #{no} بنجاح.\nحالة التنفيذ: {esc(supplier_status)}\nتكلفة المورد: {actual:.2f} ج\nالربح: {x['profit']:.2f} ج",[[{"text":"⬅ سجل الطلبات","callback_data":"admin_orders"}]])
@@ -2522,7 +2522,7 @@ def handle_cb(uid, cid, mid, data):
         send(cid, f"🛒 <b>{esc(s['name'])}</b>\n\n{service_input_prompt(s)}")
     elif data == "menu_topup": edit(cid, mid, "💰 <b>شحن رصيد</b>\nوسائل الشحن الحالية تستقبل الجنيه المصري؛ سيظهر رصيدك بعد الإضافة بعملة حسابك المختارة.", [[{"text": "🟣 فودافون كاش", "callback_data": "topup_vod"}, {"text": "🟢 اتصالات كاش", "callback_data": "topup_ets"}]])
     elif data in ("topup_vod", "topup_ets"):
-        method = "فودافون كاش" if data == "topup_vod" else "اتصالات كاش"; save_state(uid, {"step": "topup_amount", "method": method}); edit(cid, mid, f"حول على الرقم ده:\n{VOD if data == 'topup_vod' else ETS}\n\nاكتب المبلغ اللي عايز تشحنه بـ {method}:")
+        method = "فودافون كاش" if data == "topup_vod" else "اتصالات كاش"; save_state(uid, {"step": "topup_amount", "method": method}); edit(cid, mid, f"حول على الرقم ده:\n{VOD if data == 'topup_vod' else ETS}\n\nاكتب مبلغ التحويل بالجنيه المصري (EGP) بـ {method}:")
     elif data == "confirm_order":
         st = get_state(uid)
         if st.get("step") != "order_confirm": edit(cid, mid, "الطلب انتهى."); return
@@ -2769,7 +2769,7 @@ def handle_text(uid, cid, text):
     if step == "topup_amount":
         amt = valid_amount(text)
         if amt is None: send(cid, "اكتب مبلغ أكبر من صفر"); return
-        st["amount"] = amt; st["step"] = "topup_proof"; save_state(uid, st); num = VOD if st["method"] == "فودافون كاش" else ETS; send(cid, f"حول {esc(amt)} ج على الرقم ده:\n{num}\n\nبعد ما تحول، هتجيلك رسالة فيها رقم العملية، انسخه وابعته هنا:")
+        st["amount"] = amt; st["step"] = "topup_proof"; save_state(uid, st); num = VOD if st["method"] == "فودافون كاش" else ETS; send(cid, f"حول {esc(amt)} جنيه مصري (EGP) على الرقم ده:\n{num}\n\nبعد ما تحول، هتجيلك رسالة فيها رقم العملية، انسخه وابعته هنا:")
     elif step == "topup_proof":
         no = next_no()
         tobj = {"no": no, "uid": uid, "amount": st["amount"], "method": st["method"], "proof": text[:100], "status": "pending"}
