@@ -747,6 +747,19 @@ from flask import Response
 RESELLER_ADMIN_TOKEN = os.environ.get("TOPREACH_RESELLER_ADMIN_TOKEN", "")
 RESELLER_KEY_PREFIX = "tr_live_"
 
+def reseller_for_telegram(uid):
+    for rid,item in reseller_store().items():
+        if str(item.get("telegram_id",""))==str(uid) and item.get("status","active")=="active": return rid,item
+    return None,None
+def reseller_menu_text(uid):
+    rid,item=reseller_for_telegram(uid)
+    if not item: return "👤 <b>حساب الموزع</b>\\nلا يوجد حساب موزع مرتبط بحسابك. تواصل مع الإدارة."
+    return f"👤 <b>حساب الموزع</b>\\n🆔 <code>{esc(rid)}</code>\\n💰 الرصيد: <b>{float(item.get('balance',0) or 0):.2f} ج</b>\\n📈 هامش السعر: {float(item.get('margin_pct',0) or 0):.2f}%"
+def reseller_admin_kb():
+    return [[{"text":"➕ إنشاء موزع","callback_data":"reseller_create"}],[{"text":"👥 قائمة الموزعين","callback_data":"reseller_list"}],[{"text":"💳 طلبات شحن الموزعين","callback_data":"reseller_topups"}],[{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}]]
+def reseller_user_kb():
+    return [[{"text":"💰 رصيدي","callback_data":"reseller_balance"}],[{"text":"➕ طلب شحن","callback_data":"reseller_topup"}],[{"text":"📜 سجل المعاملات","callback_data":"reseller_ledger"}],[{"text":"🔌 تعليمات API","callback_data":"reseller_api_help"}]]
+
 def reseller_store():
     value = db_get("topreach:resellers", {})
     return value if isinstance(value, dict) else {}
@@ -951,36 +964,6 @@ def reseller_ledger_api():
 
 
 
-@app.route("/reseller", methods=["GET"])
-def reseller_portal():
-    page = r'''<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TopReach Reseller</title>
-<style>
-*{box-sizing:border-box}body{margin:0;background:#0b1020;color:#eef2ff;font:15px system-ui,Arial}.wrap{max-width:980px;margin:30px auto;padding:16px}.hero,.card{background:#151d32;border:1px solid #293653;border-radius:18px;padding:20px;margin-bottom:16px}.hero h1{margin:0 0 8px;color:#9c8cff}.muted{color:#aab6d0}input,select,button{font:inherit;border-radius:10px;padding:12px;border:1px solid #394969;background:#0c1427;color:#fff;width:100%;margin:6px 0}button{background:#7057e8;border:0;font-weight:700;cursor:pointer}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}.metric{font-size:26px;font-weight:800;color:#b5a8ff}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#0c1427;padding:12px;border-radius:10px}.hidden{display:none}.row{display:flex;gap:8px}.row>*{flex:1}@media(max-width:520px){.wrap{margin:8px auto}.row{display:block}}
-</style><div class="wrap"><header class="hero"><h1>TopReach Reseller</h1><div class="muted">لوحة إدارة الموزعين وشحن الرصيد — الجنيه المصري EGP</div></header>
-<section class="card"><h3>دخول الموزع</h3><input id="key" placeholder="أدخل API Key الخاص بك" type="password"><button onclick="login()">دخول وعرض الحساب</button><div id="loginMsg" class="muted"></div></section>
-<section id="dash" class="hidden"><div class="grid"><div class="card"><div class="muted">رصيد المحفظة</div><div class="metric" id="balance">—</div><div>EGP</div></div><div class="card"><div class="muted">حالة الحساب</div><div class="metric">نشط</div><div class="muted">TopReach API v2</div></div></div>
-<div class="card"><h3>طلب شحن رصيد</h3><input id="amount" type="number" min="10" step=".01" placeholder="المبلغ بالجنيه"><select id="method"><option value="manual">تحويل يدوي</option><option value="proof">إرسال إثبات التحويل</option></select><input id="proof" placeholder="رقم العملية / مرجع التحويل / تفاصيل الإثبات"><button onclick="topup()">إرسال طلب الشحن</button><div id="topMsg" class="muted"></div></div>
-<div class="card"><h3>سجل المحفظة</h3><button onclick="ledger()">تحديث السجل</button><pre id="history">—</pre></div>
-<div class="card"><h3>ربط موقعك أو نظامك</h3><pre>POST /api/v2
-Authorization: Bearer YOUR_API_KEY
-action=services | balance | add | status</pre><div class="muted">مفتاحك سري. لا تشاركه ولا تضعه في كود واجهة الموقع العام.</div></div></section>
-<section class="card"><h3>إدارة TopReach</h3><input id="adminToken" type="password" placeholder="TOPREACH_RESELLER_ADMIN_TOKEN"><button onclick="adminLoad()">فتح أدوات الإدارة</button><div id="admin" class="hidden"><div class="row"><input id="newName" placeholder="اسم الموزع"><input id="margin" type="number" value="20" placeholder="هامش السعر %"></div><button onclick="createReseller()">إنشاء موزع ومفتاح API</button><pre id="newKey"></pre><button onclick="adminRefresh()">تحديث الموزعين وطلبات الشحن</button><pre id="adminData"></pre><div class="row"><input id="rid" placeholder="معرف الموزع"><input id="adjAmount" type="number" min=".01" step=".01" placeholder="المبلغ"></div><div class="row"><select id="adjMode"><option value="credit">إضافة رصيد</option><option value="debit">خصم رصيد</option></select><input id="adjNote" placeholder="سبب العملية"></div><button onclick="adjust()">تنفيذ التسوية</button><input id="topupNo" type="number" placeholder="رقم طلب الشحن"><div class="row"><button onclick="decide('approve')">موافقة على الشحن</button><button onclick="decide('reject')">رفض الشحن</button></div></div></section>
-</div><script>
-let apiKey="";
-const el=id=>document.getElementById(id);
-async function call(url,body,admin=false){let h={"Content-Type":"application/json"};if(admin)h["X-TopReach-Admin-Token"]=el("adminToken").value;else h["Authorization"]="Bearer "+apiKey;let r=await fetch(url,{method:body?"POST":"GET",headers:h,body:body?JSON.stringify(body):undefined});let d=await r.json();if(!r.ok)throw Error(d.error||"حدث خطأ");return d}
-async function login(){apiKey=el("key").value.trim();try{let d=await call("/reseller/ledger");el("dash").classList.remove("hidden");el("balance").textContent=Number(d.balance).toFixed(2);el("loginMsg").textContent="تم تسجيل الدخول";ledger()}catch(e){el("loginMsg").textContent=e.message}}
-async function ledger(){try{let d=await call("/reseller/ledger");el("balance").textContent=Number(d.balance).toFixed(2);el("history").textContent=JSON.stringify(d.transactions,null,2)}catch(e){el("history").textContent=e.message}}
-async function topup(){try{let d=await call("/reseller/topup",{amount:el("amount").value,method:el("method").value,proof:el("proof").value});el("topMsg").textContent="تم إرسال طلب الشحن رقم "+d.request_id+" وهو قيد المراجعة."}catch(e){el("topMsg").textContent=e.message}}
-async function adminLoad(){try{await call("/reseller/admin/list",null,true);el("admin").classList.remove("hidden");adminRefresh()}catch(e){alert(e.message)}}
-async function adminRefresh(){try{let a=await call("/reseller/admin/list",null,true),b=await call("/reseller/admin/topups",null,true);el("adminData").textContent="الموزعون:\n"+JSON.stringify(a.resellers,null,2)+"\nطلبات الشحن المعلقة:\n"+JSON.stringify(b.requests,null,2)}catch(e){alert(e.message)}}
-async function createReseller(){try{let d=await call("/reseller/admin/create",{name:el("newName").value,margin_pct:el("margin").value},true);el("newKey").textContent=JSON.stringify(d,null,2);adminRefresh()}catch(e){alert(e.message)}}
-async function adjust(){try{let d=await call("/reseller/admin/adjust",{reseller_id:el("rid").value,amount:el("adjAmount").value,mode:el("adjMode").value,note:el("adjNote").value},true);alert("الرصيد الجديد: "+d.balance);adminRefresh()}catch(e){alert(e.message)}}
-async function decide(decision){try{let d=await call("/reseller/admin/topups/"+el("topupNo").value+"/decision",{decision},true);alert("تم تحديث طلب الشحن: "+d.status);adminRefresh()}catch(e){alert(e.message)}}
-</script></html>'''
-    return Response(page, mimetype="text/html; charset=utf-8")
-
-
 @app.route("/", methods=["GET", "POST"])
 @app.route("/webhook", methods=["GET", "POST"])
 @app.route("/api/index", methods=["GET", "POST"])
@@ -1041,6 +1024,7 @@ def admin_panel(cid):
     if has_perm(uid, "orders"): kb.append([{"text": f"📦 إدارة الطلبات ({len(po)})", "callback_data": "admin_orders"}])
     if is_admin(uid):
         kb.append([{"text": "🔌 إدارة المورد و API", "callback_data": "admin_api"}])
+        kb.append([{"text": "🤝 إدارة الموزعين", "callback_data": "admin_resellers"}])
         kb.append([{"text": "📊 الأرباح والتقارير", "callback_data": "admin_profit"}])
     if is_admin(uid):
         kb.append([{"text": "👥 المشرفين", "callback_data": "admin_mods"}])
@@ -1057,9 +1041,9 @@ def mods_kb():
     kb.append([{"text": "⬅ لوحة الأدمن", "callback_data": "admin_back"}])
     return kb
 def handle_cb(uid, cid, mid, data):
-    adm = ("admin_", "ao_filter:", "cat_view:", "cat_toggle:", "cat_del:", "cat_rename:", "cat_emoji:", "cat_add_new", "ao_ok:", "ao_no:", "mplat:", "mserv:", "mdel:", "medit_", "at_ok:", "at_no:", "del:", "sub_toggle:", "svc_toggle:", "svc_input:", "mod_", "admin_mods", "ao_view:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_profit", "admin_api", "api_")
+    adm = ("admin_", "ao_filter:", "cat_view:", "cat_toggle:", "cat_del:", "cat_rename:", "cat_emoji:", "cat_add_new", "ao_ok:", "ao_no:", "mplat:", "mserv:", "mdel:", "medit_", "at_ok:", "at_no:", "del:", "sub_toggle:", "svc_toggle:", "svc_input:", "mod_", "admin_mods", "ao_view:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_profit", "admin_api", "api_", "admin_resellers", "reseller_create", "reseller_list", "reseller_topups", "reseller_topup_view:", "reseller_topup_decide:")
     if data.startswith(adm):
-        if data.startswith(("mod_", "admin_mods", "admin_wipe", "admin_cleanup", "admin_profit", "admin_api", "api_")) and not is_admin(uid):
+        if data.startswith(("mod_", "admin_mods", "admin_wipe", "admin_cleanup", "admin_profit", "admin_api", "api_", "admin_resellers", "reseller_create", "reseller_list", "reseller_topups", "reseller_topup_view:", "reseller_topup_decide:")) and not is_admin(uid):
             edit(cid, mid, "❌ انت مش أدمن."); return
         if data.startswith(("ao_ok:", "ao_no:", "ao_view:", "ao_filter:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_orders")) and not has_perm(uid, "orders"):
             edit(cid, mid, "❌ ماعندكش صلاحية الطلبات."); return
@@ -1075,6 +1059,47 @@ def handle_cb(uid, cid, mid, data):
             edit(cid, mid, "❌ ماعندكش صلاحية البحث."); return
         if data == "admin_back" and not can_admin(uid):
             edit(cid, mid, "❌ انت مش أدمن."); return
+    if data == "admin_resellers":
+        edit(cid,mid,"🤝 <b>إدارة الموزعين</b>",reseller_admin_kb()); return
+    if data == "reseller_create":
+        save_state(uid,{"step":"reseller_create_id"}); edit(cid,mid,"ابعت Telegram ID للموزع:"); return
+    if data == "reseller_list":
+        rows=list(reseller_store().values())
+        lines=[f"• {esc(x.get('name'))} | ID: <code>{esc(x.get('telegram_id','—'))}</code> | الرصيد: {float(x.get('balance',0) or 0):.2f} ج | هامش: {float(x.get('margin_pct',0) or 0):.2f}%" for x in rows[-40:]]
+        edit(cid,mid,"👥 <b>الموزعون</b>\\n\\n"+("\\n".join(lines) if lines else "لا يوجد موزعون."),[[{"text":"⬅ رجوع","callback_data":"admin_resellers"}]]); return
+    if data == "reseller_topups":
+        rows=[x for x in get_list("topreach:reseller_topups") if x.get("status")=="pending"]
+        kb=[[{"text":f"#{x.get('no')} — {x.get('name')} — {x.get('amount')} ج","callback_data":f"reseller_topup_view:{x.get('no')}"}] for x in rows[-20:]]
+        kb.append([{"text":"⬅ رجوع","callback_data":"admin_resellers"}])
+        edit(cid,mid,"💳 <b>طلبات شحن الموزعين</b>",kb); return
+    if data.startswith("reseller_topup_view:"):
+        no=data.split(":",1)[1]; x=next((z for z in get_list("topreach:reseller_topups") if str(z.get("no"))==no and z.get("status")=="pending"),None)
+        if not x: edit(cid,mid,"الطلب غير موجود أو تمت معالجته."); return
+        msg=f"💳 <b>طلب شحن #{no}</b>\\nالموزع: {esc(x.get('name'))}\\nID: <code>{esc(x.get('telegram_id',''))}</code>\\nالمبلغ: {x.get('amount')} ج\\nالإثبات: {esc(x.get('proof'))}"
+        edit(cid,mid,msg,[[{"text":"✅ قبول","callback_data":f"reseller_topup_decide:approve:{no}"},{"text":"❌ رفض","callback_data":f"reseller_topup_decide:reject:{no}"}],[{"text":"⬅ الطلبات","callback_data":"reseller_topups"}]]); return
+    if data.startswith("reseller_topup_decide:"):
+        _,decision,no=data.split(":",2); rows=get_list("topreach:reseller_topups")
+        x=next((z for z in rows if str(z.get("no"))==no),None)
+        if not x or x.get("status")!="pending" or decision not in ("approve","reject"): edit(cid,mid,"⚠️ الطلب غير موجود أو تمت معالجته."); return
+        if decision=="approve":
+            store=reseller_store(); item=store.get(x.get("reseller_id"))
+            if not item: edit(cid,mid,"حساب الموزع غير موجود."); return
+            amount=round(float(x.get("amount",0) or 0),2); item["balance"]=round(float(item.get("balance",0) or 0)+amount,2)
+            store[x["reseller_id"]]=item; save_reseller_store(store); reseller_record_tx(x["reseller_id"],"topup",amount,f"Approved top-up #{no}",no)
+            x["status"]="approved"
+        else: x["status"]="rejected"
+        x["processed_at"]=int(time.time()); save_list("topreach:reseller_topups",rows)
+        if x.get("telegram_id"): send(x["telegram_id"],f"{'✅ تم قبول' if decision=='approve' else '❌ تم رفض'} طلب الشحن #{no}.")
+        edit(cid,mid,f"تم {'قبول' if decision=='approve' else 'رفض'} طلب الشحن #{no}.",[[{"text":"⬅ الطلبات","callback_data":"reseller_topups"}]]); return
+    if data in ("reseller_balance","reseller_topup","reseller_ledger","reseller_api_help"):
+        rid,item=reseller_for_telegram(uid)
+        if not item: edit(cid,mid,"لا يوجد حساب موزع مرتبط بحسابك."); return
+        if data=="reseller_balance": edit(cid,mid,reseller_menu_text(uid),reseller_user_kb()); return
+        if data=="reseller_topup": save_state(uid,{"step":"reseller_topup_amount"}); edit(cid,mid,"اكتب مبلغ الشحن بالجنيه (10 إلى 1,000,000):"); return
+        if data=="reseller_ledger":
+            tx=reseller_ledger(rid)[-15:][::-1]; lines=[f"• {esc(z.get('type'))}: {float(z.get('amount',0) or 0):+.2f} ج — {esc(z.get('note'))}" for z in tx]
+            edit(cid,mid,"📜 <b>سجل المعاملات</b>\\n\\n"+("\\n".join(lines) if lines else "لا توجد معاملات."),reseller_user_kb()); return
+        edit(cid,mid,"🔌 <b>TopReach API</b>\\nPOST /api/v2\\nAuthorization: Bearer API_KEY\\nالأوامر المتاحة حاليًا: services و balance. تنفيذ الطلبات قيد الاستكمال.",reseller_user_kb()); return
     if data == "admin_mods":
         edit(cid, mid, f"👥 <b>المشرفين: {len(get_mods())}</b>\n\nالأدمن فقط يقدر يضيف ويحذف مشرفين.", mods_kb()); return
     if data == "mod_add":
@@ -1578,6 +1603,8 @@ def handle_text(uid, cid, text):
             if is_admin(uid): wipe_all(); send(cid, "✅ اتمسح كل حاجة.")
             else: send(cid, "❌ انت مش أدمن.")
             return
+    if text in ("/reseller", "🤝 حساب الموزع", "حساب الموزع"):
+        send(cid,reseller_menu_text(uid),reseller_user_kb()); return
     if text in ("🏠 القائمة", "القائمة", "🚀 خدمات التزويد", "خدمات التزويد"):
         kb = customer_plats_page(0)
         if not kb: send(cid, "🛒 <b>المتجر فاضي</b>"); return
@@ -1608,6 +1635,7 @@ def handle_text(uid, cid, text):
         "add_name": "products", "add_platform": "products", "add_sub": "products",
         "add_price": "products", "add_min": "products", "add_max": "products",
         "add_desc": "products", "add_cost": "products",
+        "reseller_create_id": "owner", "reseller_create_name": "owner", "reseller_create_margin": "owner",
     }
     required = step_permissions.get(step)
     if required:
@@ -1617,6 +1645,38 @@ def handle_text(uid, cid, text):
             send(cid, "❌ انتهت صلاحيتك لتنفيذ هذا الإجراء. افتح لوحة الإدارة من جديد.")
             return
     if not step: send(cid, "استخدم القائمة بالأسفل.", bottom=True); return
+    if step == "reseller_create_id":
+        target=text.strip()
+        if not target.isdigit(): send(cid,"❌ Telegram ID لازم يكون أرقام."); return
+        if reseller_for_telegram(target)[1]: send(cid,"⚠️ يوجد حساب موزع مرتبط بهذا الـ ID."); clear_state(uid); return
+        st["target_id"]=target; st["step"]="reseller_create_name"; save_state(uid,st); send(cid,"ابعت اسم الموزع:"); return
+    if step == "reseller_create_name":
+        name=text.strip()[:80]
+        if len(name)<2: send(cid,"❌ الاسم غير صحيح."); return
+        st["target_name"]=name; st["step"]="reseller_create_margin"; save_state(uid,st); send(cid,"ابعت هامش السعر كنسبة مئوية، مثال 20:"); return
+    if step == "reseller_create_margin":
+        try: margin=float(text.strip().replace(",",".")) 
+        except: send(cid,"❌ اكتب نسبة رقمية."); return
+        if not 0<=margin<=500: send(cid,"❌ النسبة من 0 إلى 500."); return
+        rid=secrets.token_hex(8); key=RESELLER_KEY_PREFIX+secrets.token_urlsafe(32); store=reseller_store()
+        store[rid]={"id":rid,"name":st["target_name"],"telegram_id":st["target_id"],"key_hash":reseller_key_hash(key),"balance":0.0,"margin_pct":margin,"status":"active","created_at":int(time.time())}
+        save_reseller_store(store); reseller_record_tx(rid,"account_created",0,"Reseller account created")
+        target=st["target_id"]; name=st["target_name"]; clear_state(uid)
+        send(cid,f"✅ تم إنشاء حساب الموزع: {esc(name)}\\nTelegram ID: <code>{esc(target)}</code>\\nهامش السعر: {margin:.2f}%\\n\\n🔑 مفتاح API (يظهر مرة واحدة):\\n<code>{esc(key)}</code>\\nاحتفظ به في مكان آمن.")
+        send(target,"🎉 تم إنشاء حساب موزع TopReach. اكتب /reseller لفتح حسابك."); return
+    if step == "reseller_topup_amount":
+        amount=valid_amount(text)
+        if amount is None or not 10<=amount<=1000000: send(cid,"❌ المبلغ من 10 إلى 1,000,000 جنيه."); return
+        st["amount"]=round(amount,2); st["step"]="reseller_topup_proof"; save_state(uid,st); send(cid,"بعد التحويل ابعت رقم العملية أو إثبات التحويل:"); return
+    if step == "reseller_topup_proof":
+        rid,item=reseller_for_telegram(uid)
+        if not item: clear_state(uid); send(cid,"حساب الموزع غير موجود."); return
+        proof=text.strip()[:300]
+        if not proof: send(cid,"ابعت رقم العملية أو الإثبات."); return
+        no=next_no(); row={"no":no,"reseller_id":rid,"telegram_id":uid,"name":item.get("name"),"amount":st["amount"],"method":"telegram_proof","proof":proof,"status":"pending","created_at":int(time.time())}
+        rows=get_list("topreach:reseller_topups"); rows.append(row); save_list("topreach:reseller_topups",rows); reseller_record_tx(rid,"topup_requested",0,f"Top-up request #{no}",no); clear_state(uid)
+        send(cid,f"⏳ تم إرسال طلب الشحن #{no} للأدمن للمراجعة.")
+        send(ADMIN_ID,f"💳 <b>طلب شحن موزع #{no}</b>\\nالموزع: {esc(item.get('name'))}\\nID: <code>{esc(uid)}</code>\\nالمبلغ: {row['amount']} ج\\nالإثبات: {esc(proof)}",[[{"text":"مراجعة طلبات الموزعين","callback_data":"reseller_topups"}]]); return
     if step == "mod_add_id":
         if not text.strip().isdigit(): send(cid, "❌ ابعت ID أرقام بس."); return
         if text.strip() == str(ADMIN_ID): send(cid, "❌ ده ID الأدمن نفسه."); return
