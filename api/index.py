@@ -991,11 +991,13 @@ def customer_bottom_keyboard(uid):
     if user_lang(uid) == "en":
         rows = [[{"text":"🏠 Menu"},{"text":"💰 Add Funds"},{"text":"📋 My Orders"}],
                 [{"text":"👤 My Account"},{"text":"🌐 Follow us"}],
-                [{"text":"🌐 Language"},{"text":"🔌 API"},{"text":"🆘 Support"}]]
+                [{"text":"🌐 Language"}],
+                [{"text":"🔌 API"},{"text":"🆘 Support"}]]
     else:
         rows = [[{"text":"🏠 القائمة"},{"text":"💰 شحن رصيد"},{"text":"📋 طلباتي"}],
                 [{"text":"👤 حسابي"},{"text":"🌐 تابعنا"}],
-                [{"text":"🌐 اللغة / Language"},{"text":"🔌 قسم API"},{"text":"🆘 الدعم"}]]
+                [{"text":"🌐 اللغة / Language"}],
+                [{"text":"🔌 قسم API"},{"text":"🆘 الدعم"}]]
     return {"keyboard": rows, "resize_keyboard": True, "is_persistent": True}
 
 def language_menu(cid):
