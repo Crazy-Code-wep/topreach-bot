@@ -769,7 +769,7 @@ def user_api_text(uid):
         f"الحالة: {'🟢 مفعّل' if has_key and user.get('api_enabled', True) else '⚪ غير مفعّل'}\n"
         f"💰 رصيد API: <b>{float(user.get('topup', 0) or 0):.2f} ج</b>\n"
         "يتم استخدام نفس رصيد حسابك العادي؛ أي طلب من موقعك يُخصم من محفظتك هنا.\n\n"
-        "🔗 API URL:\n<code>https://YOUR-DOMAIN/api/v2</code>\n"
+        "🔗 API URL:\n<code>/api/v2</code> (على نفس دومين البوت)\n"
         "🔐 المصادقة: <code>key</code> أو <code>Authorization: Bearer</code>\n\n"
         + ("لديك مفتاح API محفوظ. يمكنك إظهار حالة المفتاح أو إنشاء مفتاح جديد (المفتاح القديم سيتوقف)." if has_key else "لم تنشئ مفتاح API بعد.")
     )
