@@ -1474,15 +1474,15 @@ def handle_cb(uid, cid, mid, data):
         pending = [x for x in get_list("topreach:pending_orders") if str(x.get("uid")) == str(uid)]
         txt = ""
         if pending:
-            txt += "⏳ <b>طلبات معلقة:</b>\\n" + "\\n".join([f"- #{esc(x.get('no'))} {esc(x.get('name','خدمة'))} - {esc(x.get('total',0))} ج (محجوز)" for x in pending]) + "\\n\\n"
+            txt += "⏳ <b>طلبات معلقة:</b>\n" + "\n".join([f"- #{esc(x.get('no'))} {esc(x.get('name','خدمة'))} - {esc(x.get('total',0))} ج (محجوز)" for x in pending]) + "\n\n"
         if not account.get("orders") and not pending:
             txt = "📦 مفيش طلبات."
         elif account.get("orders"):
-            txt += "✅ <b>طلبات مكتملة:</b>\\n" + "\\n".join([f"- #{esc(o.get('no'))} {esc(o.get('name','خدمة'))} - {esc(o.get('total',0))} ج" for o in account.get("orders", [])])
+            txt += "✅ <b>طلبات مكتملة:</b>\n" + "\n".join([f"- #{esc(o.get('no'))} {esc(o.get('name','خدمة'))} - {esc(o.get('total',0))} ج" for o in account.get("orders", [])])
         edit(cid, mid, txt, [[{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
     if data == "account_back":
         account = get_user(uid)
-        edit(cid,mid,f"👤 <b>حسابك</b>\\n🆔 <code>{esc(uid)}</code>\\n💰 <b>رصيدك:</b> {float(account.get('topup',0) or 0):.2f} ج\\n🔒 الرصيد المحجوز: {float(account.get('held',0) or 0):.2f} ج",[[{"text":"🔌 قسم API","callback_data":"menu_api"}],[{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]]); return
+        edit(cid,mid,f"👤 <b>حسابك</b>\n🆔 <code>{esc(uid)}</code>\n💰 <b>رصيدك:</b> {float(account.get('topup',0) or 0):.2f} ج\n🔒 الرصيد المحجوز: {float(account.get('held',0) or 0):.2f} ج",[[{"text":"🔌 قسم API","callback_data":"menu_api"}],[{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]]); return
     if data == "admin_mods":
         edit(cid, mid, f"👥 <b>المشرفين: {len(get_mods())}</b>\n\nالأدمن فقط يقدر يضيف ويحذف مشرفين.", mods_kb()); return
     if data == "mod_add":
@@ -1563,7 +1563,7 @@ def handle_cb(uid, cid, mid, data):
         total_platform_rows = len(plats_kb("mplat:"))
         total_pages = max(1, (total_platform_rows + 7) // 8)
         page = min(page, total_pages - 1)
-        edit(cid, mid, f"🛠 <b>إدارة المنتجات - اختر المنصة:</b>\\nالصفحة: {page + 1}/{total_pages}", kb)
+        edit(cid, mid, f"🛠 <b>إدارة المنتجات - اختر المنصة:</b>\nالصفحة: {page + 1}/{total_pages}", kb)
     elif data.startswith("mplat:"):
         rest = data[6:].rsplit("|", 1)
         pl = rest[0]
@@ -2169,7 +2169,7 @@ def handle_text(uid, cid, text):
             else: send(cid, "❌ انت مش أدمن.")
             return
     if text in ("🏠 القائمة", "القائمة"):
-        send(cid, "🏠 <b>القائمة الرئيسية - TopReach</b>\\n\\nاختار القسم اللي محتاجه:", main_menu_kb()); return
+        send(cid, "🏠 <b>القائمة الرئيسية - TopReach</b>\n\nاختار القسم اللي محتاجه:", main_menu_kb()); return
     if text in ("🚀 خدمات التزويد", "خدمات التزويد"):
         kb = customer_plats_page(0)
         if not kb: send(cid, "🛒 <b>المتجر فاضي</b>"); return
