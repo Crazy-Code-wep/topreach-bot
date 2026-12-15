@@ -491,8 +491,42 @@ def api_reseller_unit_price(item):
     return round(float(item.get("price", 0) or 0), 2)
 def _service_match_key(value):
     value = ar_service_text(value).lower()
-    value = re.sub(r"[^\w\u0600-\u06ff]+", "", value)
+    value = re.sub(r"[^\w\u0600-\u06ff]+", " ", value)
+    value = re.sub(r"\s+", " ", value).strip()
     return value
+
+def _service_intent(value):
+    """Return a narrow service family so Arabic and English provider names can match."""
+    text = _service_match_key(value)
+    groups = (
+        ("followers", ("followers", "follower", "متابعين", "متابع", "مشتركين", "مشترك", "subscribers", "subscriber")),
+        ("likes", ("likes", "like", "إعجابات", "اعجابات", "إعجاب", "لايكات", "لايك")),
+        ("views", ("views", "view", "مشاهدات", "مشاهدة", "مشاهد")),
+        ("comments", ("comments", "comment", "تعليقات", "تعليق")),
+        ("shares", ("shares", "share", "مشاركات", "مشاركة", "شير")),
+        ("members", ("members", "member", "أعضاء", "اعضاء", "عضو")),
+        ("reactions", ("reaction", "reactions", "تفاعلات", "تفاعل")),
+        ("story_views", ("story", "stories", "ستوري", "ستوريز", "قصة", "قصص")),
+        ("watch_time", ("watchtime", "watch time", "وقت مشاهدة", "ساعات مشاهدة")),
+    )
+    found = [key for key, words in groups if any(word in text for word in words)]
+    # Avoid treating generic "likes" and "reactions" as interchangeable.
+    return found[0] if len(found) == 1 else None
+
+def _service_match_score(local_item, provider_name, provider_sub, provider_type):
+    local_text = " ".join(str(local_item.get(k, "") or "") for k in ("name", "sub", "desc"))
+    provider_text = " ".join(str(v or "") for v in (provider_name, provider_sub, provider_type))
+    local_intent = _service_intent(local_text)
+    provider_intent = _service_intent(provider_text)
+    if not local_intent or local_intent != provider_intent:
+        return 0.0
+    local_key = set(_service_match_key(local_text).split())
+    provider_key = set(_service_match_key(provider_text).split())
+    stop = {"زيادة", "خدمة", "خدمات", "حقيقيين", "حقيقي", "سريع", "فوري", "بدون", "تعويض", "متابعين", "متابع", "مشاهدات", "مشاهدة", "اعجابات", "إعجابات", "لايكات"}
+    local_key -= stop
+    provider_key -= stop
+    overlap = len(local_key & provider_key) / max(1, len(local_key | provider_key))
+    return 0.72 + min(0.28, overlap * 1.4)
 
 def import_all_supplier_services():
     catalog = db_get("topreach:supplier:jtsmmpanel:services", [])
@@ -575,36 +609,39 @@ def import_all_supplier_services():
             if already_linked.get("supplier_price_mode") != "manual":
                 already_linked["price"] = supplier_sale_price(cost_egp, margin, minimum_profit)
                 already_linked["supplier_price_mode"] = "auto"
-                price_updated += 1
             continue
 
-        # Auto-link only a unique exact name + platform match; ambiguous matches
-        # are deliberately left untouched to avoid connecting the wrong service.
-        provider_key = _service_match_key(name)
-        matches = [
-            z for z in services
-            if z.get("supplier") != "jtsmmpanel"
-            and not str(z.get("supplier_service_id") or "").strip()
-            and _service_match_key(z.get("name", "")) == provider_key
-            and canonical_platform(z.get("platform", "")).lower() == canonical_platform(platform).lower()
-        ] if provider_key else []
-        if len(matches) == 1:
-            target = matches[0]
-            target["supplier"] = "jtsmmpanel"
-            target["supplier_service_id"] = sid
-            target["supplier_rate_usd"] = rate_usd
-            target["cost"] = cost_egp
-            target["min"] = minimum
-            target["max"] = maximum
-            target["api_enabled"] = True
-            target["supplier_price_mode"] = "manual"
-            target["supplier_linked_at"] = int(time.time())
-            target["desc"] = (str(target.get("desc") or "")[:350] + f"\\nربط تلقائي مطابق من JTSMMPANEL: {sid}").strip()
-            auto_linked += 1
-            continue
-        if len(matches) > 1:
-            skipped += 1
-            continue
+        # Match by platform + service purpose across Arabic/English wording.
+        # Auto-link only when one local service is clearly the best candidate.
+        ranked = []
+        for local_item in services:
+            if local_item.get("supplier") == "jtsmmpanel" or str(local_item.get("supplier_service_id") or "").strip():
+                continue
+            if canonical_platform(local_item.get("platform", "")).lower() != canonical_platform(platform).lower():
+                continue
+            score = _service_match_score(local_item, name, raw_sub, x.get("type", ""))
+            if score >= 0.72:
+                ranked.append((score, local_item))
+        ranked.sort(key=lambda pair: pair[0], reverse=True)
+        if ranked:
+            best_score = ranked[0][0]
+            second_score = ranked[1][0] if len(ranked) > 1 else 0.0
+            # Require a clear lead; ties and near-ties are not safe to auto-link.
+            if best_score >= 0.78 and (len(ranked) == 1 or best_score - second_score >= 0.12):
+                target = ranked[0][1]
+                target["supplier"] = "jtsmmpanel"
+                target["supplier_service_id"] = sid
+                target["supplier_rate_usd"] = rate_usd
+                target["cost"] = cost_egp
+                target["min"] = minimum
+                target["max"] = maximum
+                target["api_enabled"] = True
+                # Preserve the existing local sale price during automatic matching.
+                target["supplier_price_mode"] = "manual"
+                target["supplier_linked_at"] = int(time.time())
+                target["desc"] = (str(target.get("desc") or "")[:350] + f"\\nربط تلقائي ذكي من JTSMMPANEL: {sid}").strip()
+                auto_linked += 1
+                continue
 
         sale_price = supplier_sale_price(cost_egp, margin, minimum_profit)
         services.append({"id":str(next_id),"name":name,"platform":platform,"sub":sub,"price":sale_price,"cost":cost_egp,"supplier_rate_usd":rate_usd,"min":minimum,"max":maximum,"desc":f"خدمة مستوردة | زيادة {margin:g}% أو حد أدنى ربح {minimum_profit:g} ج/1000 أيهما أعلى | معرف المورد: {sid}","hidden":False,"supplier":"jtsmmpanel","supplier_service_id":sid,"supplier_price_mode":"auto","api_enabled":True,"needs_review":False})
