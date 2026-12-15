@@ -194,7 +194,7 @@ def get_services():
     pricing_cfg = db_get("topreach:supplier:jtsmmpanel", {})
     pricing_migration_needed = isinstance(pricing_cfg, dict) and not pricing_cfg.get("fixed_profit_pricing_v1")
     retail_profit_migration_needed = isinstance(pricing_cfg, dict) and not pricing_cfg.get("retail_profit_3_egp_v1")
-    if not pricing_migration_needed and SERVICES_MEM is not None and now - SERVICES_MEM_TS < SERVICES_CACHE_TTL:
+    if not pricing_migration_needed and not retail_profit_migration_needed and SERVICES_MEM is not None and now - SERVICES_MEM_TS < SERVICES_CACHE_TTL:
         return SERVICES_MEM
     p = db_get("topreach:services", None)
     if not isinstance(p, list) or not p:
