@@ -751,7 +751,7 @@ def import_all_supplier_services():
             skipped += 1
             continue
 
-        average_time = str(x.get("average_time") or "").strip()
+        average_time = format_average_time(x.get("average_time"))
         if already_linked:
             if average_time:
                 already_linked["average_time"] = average_time
@@ -954,7 +954,7 @@ def service_card(s):
         desc = "خدمة تزويد متاحة عبر TopReach."
     service_code = str(s.get("supplier_service_id") or "").strip()
     code_line = f"🆔 <b>كود الخدمة:</b> <code>{esc(service_code)}</code>\n" if service_code else ""
-    average_time = str(s.get("average_time") or "").strip()
+    average_time = format_average_time(s.get("average_time"))
     average_time_line = f"⏱ <b>متوسط وقت التنفيذ:</b> {esc(average_time)}\n" if average_time else ""
     return f"━━━━━━━━━━━━━━\n{plat_emoji(s['platform'])} <b>{esc(s['name'])}</b>\n━━━━━━━━━━━━━━\n\n{code_line}📱 <b>المنصة:</b> {esc(ar_platform(s['platform']))}\n📂 <b>القسم:</b> {esc(s.get('sub', ''))}\n💰 <b>السعر لكل 1000:</b> {esc(s['price'])} ج\n📊 <b>الحد:</b> من {esc(s.get('min', 1))} لـ {esc(s.get('max', 100000))}\n{average_time_line}\n📝 <b>الوصف:</b>\n{esc(desc)}\n\n⚠ تأكد من صحة الرابط قبل الطلب.\n\n📌 <b>ملاحظات هامة:</b>\n• لا تقم بتقديم طلب آخر على نفس الرابط حتى يتم إكمال الطلب الحالي بالكامل.\n• إذا واجهت أي مشاكل، يرجى الاتصال بفريق الدعم لدينا للحصول على المساعدة.\n• لا تطلب محتوىً لحسابات خاصة أو روابط خاصة. لن تتم معالجة طلبات المحتوى الخاص، وقد لا تكون مؤهلة للاسترداد.\n\nلأي استفسار، يُرجى التواصل مع {support_link()}."
 @log_slow("platform_menu_build")
