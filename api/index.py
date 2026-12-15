@@ -740,230 +740,227 @@ def customer_subs_page(pl, page=0):
 
 
 
-# --- TopReach Reseller API / wallet foundation ---
+# --- TopReach customer API: each user owns one API key and one shared wallet ---
 import hashlib, secrets
-from flask import Response
 
-RESELLER_ADMIN_TOKEN = os.environ.get("TOPREACH_RESELLER_ADMIN_TOKEN", "")
-RESELLER_KEY_PREFIX = "tr_live_"
+API_KEY_PREFIX = "tr_live_"
 
-def reseller_for_telegram(uid):
-    for rid,item in reseller_store().items():
-        if str(item.get("telegram_id",""))==str(uid) and item.get("status","active")=="active": return rid,item
-    return None,None
-def reseller_menu_text(uid):
-    rid,item=reseller_for_telegram(uid)
-    if not item: return "👤 <b>حساب الموزع</b>\\nلا يوجد حساب موزع مرتبط بحسابك. تواصل مع الإدارة."
-    return f"👤 <b>حساب الموزع</b>\\n🆔 <code>{esc(rid)}</code>\\n💰 الرصيد: <b>{float(item.get('balance',0) or 0):.2f} ج</b>\\n📈 هامش السعر: {float(item.get('margin_pct',0) or 0):.2f}%"
-def reseller_admin_kb():
-    return [[{"text":"➕ إنشاء موزع","callback_data":"reseller_create"}],[{"text":"👥 قائمة الموزعين","callback_data":"reseller_list"}],[{"text":"💳 طلبات شحن الموزعين","callback_data":"reseller_topups"}],[{"text":"💰 تعديل رصيد موزع","callback_data":"reseller_adjust"}],[{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}]]
-def reseller_user_kb():
-    return [[{"text":"💰 رصيدي","callback_data":"reseller_balance"}],[{"text":"➕ طلب شحن","callback_data":"reseller_topup"}],[{"text":"📜 سجل المعاملات","callback_data":"reseller_ledger"}],[{"text":"🔌 تعليمات API","callback_data":"reseller_api_help"}]]
-
-def reseller_store():
-    value = db_get("topreach:resellers", {})
-    return value if isinstance(value, dict) else {}
-
-def save_reseller_store(value):
-    db_set("topreach:resellers", value)
-
-def reseller_key_hash(raw):
+def api_key_hash(raw):
     return hashlib.sha256(str(raw).encode("utf-8")).hexdigest()
 
-def reseller_by_key(raw):
-    if not raw or not str(raw).startswith(RESELLER_KEY_PREFIX):
-        return None, None
-    digest = reseller_key_hash(raw)
-    for rid, item in reseller_store().items():
-        if hmac.compare_digest(str(item.get("key_hash", "")), digest):
-            if item.get("status", "active") != "active":
-                return None, None
-            return rid, item
-    return None, None
+def api_user_by_key(raw):
+    if not raw or not str(raw).startswith(API_KEY_PREFIX):
+        return None
+    digest = api_key_hash(raw)
+    for uid in db_get("topreach:users", []):
+        user = get_user(str(uid))
+        saved = str(user.get("api_key_hash", ""))
+        if saved and hmac.compare_digest(saved, digest):
+            if user.get("api_enabled", True):
+                return str(uid), user
+            return None
+    return None
 
-def reseller_ledger(rid):
-    value = db_get(f"topreach:reseller:{rid}:ledger", [])
-    return value if isinstance(value, list) else []
+def user_api_text(uid):
+    user = get_user(uid)
+    has_key = bool(user.get("api_key_hash"))
+    return (
+        "🔌 <b>TopReach API</b>\n\n"
+        f"الحالة: {'🟢 مفعّل' if has_key and user.get('api_enabled', True) else '⚪ غير مفعّل'}\n"
+        f"💰 رصيد API: <b>{float(user.get('topup', 0) or 0):.2f} ج</b>\n"
+        "يتم استخدام نفس رصيد حسابك العادي؛ أي طلب من موقعك يُخصم من محفظتك هنا.\n\n"
+        "🔗 API URL:\n<code>https://YOUR-DOMAIN/api/v2</code>\n"
+        "🔐 المصادقة: <code>key</code> أو <code>Authorization: Bearer</code>\n\n"
+        + ("لديك مفتاح API محفوظ. يمكنك إظهار حالة المفتاح أو إنشاء مفتاح جديد (المفتاح القديم سيتوقف)." if has_key else "لم تنشئ مفتاح API بعد.")
+    )
 
-def reseller_record_tx(rid, kind, amount, note, ref=None):
-    rows = reseller_ledger(rid)
-    rows.append({
-        "id": secrets.token_hex(8), "type": str(kind),
-        "amount": round(float(amount), 2), "note": str(note)[:180],
-        "ref": str(ref or "")[:80], "created_at": int(time.time())
-    })
-    db_set(f"topreach:reseller:{rid}:ledger", rows[-1000:])
+def user_api_kb(uid):
+    user = get_user(uid)
+    rows = []
+    if user.get("api_key_hash"):
+        rows.append([{"text":"🔄 إنشاء مفتاح جديد وإلغاء القديم","callback_data":"api_generate"}])
+    else:
+        rows.append([{"text":"🔑 توليد مفتاح API الخاص بي","callback_data":"api_generate"}])
+    rows.append([{"text":"🔄 تحديث الحالة والرصيد","callback_data":"api_status"}])
+    rows.append([{"text":"⬅ حسابي","callback_data":"account_back"}])
+    return rows
 
-def reseller_json_error(message, code=400):
+def api_json_error(message, code=400):
     return jsonify({"error": str(message)}), code
 
-def reseller_auth():
-    auth = request.headers.get("Authorization", "")
-    raw = auth[7:].strip() if auth.lower().startswith("bearer ") else request.form.get("key", "")
-    return reseller_by_key(raw)
+def api_order_for_user(uid, order_no):
+    for order in get_list("topreach:all_orders"):
+        if str(order.get("no")) == str(order_no) and str(order.get("uid")) == str(uid) and order.get("api_source"):
+            return order
+    return None
 
 @app.route("/api/v2", methods=["GET", "POST"])
 @app.route("/api/v2/", methods=["GET", "POST"])
-def reseller_smm_api():
+def customer_smm_api():
     if request.method == "GET":
-        return jsonify({"ok": True, "service": "TopReach Reseller API", "version": "2.0"})
-    rid, reseller = reseller_auth()
-    if not reseller:
-        return reseller_json_error("Invalid or inactive API key", 401)
+        return jsonify({"ok": True, "service": "TopReach API", "version": "2.0"})
+    auth = request.headers.get("Authorization", "")
+    raw_key = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
     payload = request.get_json(silent=True) if request.is_json else request.form
     payload = payload or {}
+    if not raw_key:
+        raw_key = str(payload.get("key", "")).strip()
+    found = api_user_by_key(raw_key)
+    if not found:
+        return api_json_error("Invalid or inactive API key", 401)
+    uid, user = found
     action = str(payload.get("action", "")).strip().lower()
     services = get_services()
-    margin = max(0.0, min(500.0, float(reseller.get("margin_pct", 20) or 20)))
+
     if action == "services":
         result = []
         for item in services:
-            if item.get("hidden") or not item.get("api_enabled", True):
+            if item.get("hidden") or not item.get("api_enabled", False):
                 continue
-            price = round(float(item.get("price", 0) or 0) * (1 + margin / 100), 4)
+            try:
+                rate = round(float(item.get("price", 0) or 0), 4)
+                minimum, maximum = int(item.get("min", 1)), int(item.get("max", 100000))
+            except (TypeError, ValueError):
+                continue
+            if rate <= 0 or minimum <= 0 or maximum < minimum:
+                continue
             result.append({
                 "service": str(item.get("id")), "name": str(item.get("name", "")),
                 "type": str(item.get("api_type", "Default")),
                 "category": f"{item.get('platform','')} - {item.get('sub','')}",
-                "rate": price, "min": int(item.get("min", 1)),
-                "max": int(item.get("max", 100000)), "refill": bool(item.get("refill", False)),
+                "rate": rate, "min": minimum, "max": maximum,
+                "refill": bool(item.get("refill", False)),
                 "cancel": bool(item.get("cancel", False))
             })
         return jsonify(result)
+
     if action == "balance":
-        return jsonify({"balance": round(float(reseller.get("balance", 0) or 0), 2), "currency": "EGP"})
-    if action in ("add", "status", "refill", "cancel"):
-        return reseller_json_error("This API action is not enabled yet. Contact TopReach support.", 501)
-    return reseller_json_error("Unknown action")
+        return jsonify({"balance": round(float(user.get("topup", 0) or 0), 2), "currency": "EGP"})
 
-@app.route("/reseller/admin/create", methods=["POST"])
-def reseller_admin_create():
-    if not RESELLER_ADMIN_TOKEN:
-        return reseller_json_error("Set TOPREACH_RESELLER_ADMIN_TOKEN in Vercel Environment Variables first.", 503)
-    supplied = request.headers.get("X-TopReach-Admin-Token", "")
-    if not hmac.compare_digest(supplied, RESELLER_ADMIN_TOKEN):
-        return reseller_json_error("Unauthorized", 401)
-    data = request.get_json(silent=True) or {}
-    name = str(data.get("name", "")).strip()[:80]
-    if len(name) < 2:
-        return reseller_json_error("A reseller name of at least 2 characters is required.")
-    rid = secrets.token_hex(8)
-    raw_key = RESELLER_KEY_PREFIX + secrets.token_urlsafe(32)
-    store = reseller_store()
-    store[rid] = {
-        "id": rid, "name": name, "key_hash": reseller_key_hash(raw_key),
-        "balance": 0.0, "margin_pct": max(0.0, min(500.0, float(data.get("margin_pct", 20) or 20))),
-        "status": "active", "created_at": int(time.time())
-    }
-    save_reseller_store(store)
-    reseller_record_tx(rid, "account_created", 0, "Reseller account created")
-    return jsonify({"ok": True, "reseller_id": rid, "name": name, "api_key": raw_key,
-                    "warning": "Copy this API key now. It cannot be retrieved later."}), 201
-
-@app.route("/reseller/admin/list", methods=["GET"])
-def reseller_admin_list():
-    if not RESELLER_ADMIN_TOKEN or not hmac.compare_digest(
-        request.headers.get("X-TopReach-Admin-Token", ""), RESELLER_ADMIN_TOKEN
-    ):
-        return reseller_json_error("Unauthorized", 401)
-    rows = []
-    for rid, item in reseller_store().items():
-        rows.append({k: item.get(k) for k in ("id", "name", "balance", "margin_pct", "status", "created_at")})
-    return jsonify({"resellers": rows})
-
-@app.route("/reseller/admin/adjust", methods=["POST"])
-def reseller_admin_adjust():
-    if not RESELLER_ADMIN_TOKEN or not hmac.compare_digest(
-        request.headers.get("X-TopReach-Admin-Token", ""), RESELLER_ADMIN_TOKEN
-    ):
-        return reseller_json_error("Unauthorized", 401)
-    data = request.get_json(silent=True) or {}
-    rid = str(data.get("reseller_id", ""))
-    amount = valid_amount(data.get("amount"))
-    mode = str(data.get("mode", "credit")).lower()
-    store = reseller_store()
-    item = store.get(rid)
-    if not item or amount is None or mode not in ("credit", "debit"):
-        return reseller_json_error("Invalid reseller, amount, or mode.")
-    balance = round(float(item.get("balance", 0) or 0), 2)
-    if mode == "debit" and balance < amount:
-        return reseller_json_error("Insufficient reseller balance.")
-    delta = amount if mode == "credit" else -amount
-    item["balance"] = round(balance + delta, 2)
-    store[rid] = item
-    save_reseller_store(store)
-    reseller_record_tx(rid, mode, delta, str(data.get("note", "Admin balance adjustment")), data.get("ref"))
-    return jsonify({"ok": True, "reseller_id": rid, "balance": item["balance"]})
-
-@app.route("/reseller/topup", methods=["POST"])
-def reseller_topup_request():
-    rid, reseller = reseller_auth()
-    if not reseller:
-        return reseller_json_error("Invalid or inactive API key", 401)
-    data = request.get_json(silent=True) or request.form
-    amount = valid_amount(data.get("amount"))
-    proof = str(data.get("proof", "")).strip()[:300]
-    method = str(data.get("method", "manual")).lower()
-    if amount is None or amount < 10 or amount > 1000000:
-        return reseller_json_error("Top-up amount must be between 10 and 1,000,000 EGP.")
-    if method not in ("manual", "proof") or not proof:
-        return reseller_json_error("Choose manual or proof and include transfer reference/proof.")
-    rows = get_list("topreach:reseller_topups")
-    no = next_no()
-    row = {"no": no, "reseller_id": rid, "name": reseller.get("name"),
-           "amount": round(amount, 2), "method": method, "proof": proof,
-           "status": "pending", "created_at": int(time.time())}
-    rows.append(row)
-    save_list("topreach:reseller_topups", rows)
-    reseller_record_tx(rid, "topup_requested", 0, f"Top-up request #{no}", no)
-    return jsonify({"ok": True, "request_id": no, "status": "pending",
-                    "message": "Top-up request submitted. Balance is credited only after admin approval."}), 201
-
-@app.route("/reseller/admin/topups", methods=["GET"])
-def reseller_admin_topups():
-    if not RESELLER_ADMIN_TOKEN or not hmac.compare_digest(
-        request.headers.get("X-TopReach-Admin-Token", ""), RESELLER_ADMIN_TOKEN
-    ):
-        return reseller_json_error("Unauthorized", 401)
-    return jsonify({"requests": [x for x in get_list("topreach:reseller_topups") if x.get("status") == "pending"]})
-
-@app.route("/reseller/admin/topups/<int:no>/decision", methods=["POST"])
-def reseller_admin_topup_decision(no):
-    if not RESELLER_ADMIN_TOKEN or not hmac.compare_digest(
-        request.headers.get("X-TopReach-Admin-Token", ""), RESELLER_ADMIN_TOKEN
-    ):
-        return reseller_json_error("Unauthorized", 401)
-    data = request.get_json(silent=True) or {}
-    decision = str(data.get("decision", "")).lower()
-    rows = get_list("topreach:reseller_topups")
-    row = next((x for x in rows if int(x.get("no", 0)) == no), None)
-    if not row or row.get("status") != "pending" or decision not in ("approve", "reject"):
-        return reseller_json_error("Request not found or already processed.")
-    row["status"] = "approved" if decision == "approve" else "rejected"
-    row["processed_at"] = int(time.time())
-    if decision == "approve":
-        store = reseller_store()
-        item = store.get(row["reseller_id"])
+    if action == "add":
+        sid = str(payload.get("service", "")).strip()
+        link = str(payload.get("link", payload.get("url", ""))).strip()
+        try:
+            qty_num = float(payload.get("quantity", 0))
+            qty = int(qty_num)
+        except (TypeError, ValueError):
+            return api_json_error("Invalid quantity")
+        if not sid or not link or qty <= 0 or qty_num != qty:
+            return api_json_error("service, link and a whole-number quantity are required")
+        item = next((x for x in services if str(x.get("id")) == sid and not x.get("hidden") and x.get("api_enabled", False)), None)
         if not item:
-            return reseller_json_error("Reseller account no longer exists.", 409)
-        amount = round(float(row["amount"]), 2)
-        item["balance"] = round(float(item.get("balance", 0) or 0) + amount, 2)
-        store[row["reseller_id"]] = item
-        save_reseller_store(store)
-        reseller_record_tx(row["reseller_id"], "topup", amount, f"Approved top-up #{no}", no)
-    save_list("topreach:reseller_topups", rows)
-    return jsonify({"ok": True, "request_id": no, "status": row["status"]})
+            return api_json_error("Service not found or API ordering is disabled", 404)
+        try:
+            minimum, maximum = int(item.get("min", 1)), int(item.get("max", 100000))
+            unit_price = float(item.get("price", 0) or 0)
+        except (TypeError, ValueError):
+            return api_json_error("Service configuration is invalid", 409)
+        if qty < minimum or qty > maximum:
+            return api_json_error(f"Quantity must be between {minimum} and {maximum}")
+        if service_input_type(item) == "link":
+            if len(link) > 1000 or not re.match(r"^https://[^\s/]+(?:/[^\s]*)?$", link, re.IGNORECASE):
+                return api_json_error("A valid https URL is required")
+        elif len(link) > 200 or "://" in link or any(ch.isspace() for ch in link):
+            return api_json_error("Send a username or ID without spaces or URL scheme")
+        client_ref = str(payload.get("client_order_id", "")).strip()[:100]
+        if client_ref:
+            old = next((x for x in get_list("topreach:all_orders")
+                        if str(x.get("uid")) == uid and x.get("api_source")
+                        and str(x.get("api_client_order_id", "")) == client_ref), None)
+            if old:
+                return jsonify({"order": old.get("no"), "status": old.get("status"), "duplicate": True})
+        total = round(unit_price * qty / 1000, 2)
+        if total <= 0:
+            return api_json_error("Order amount is invalid", 409)
+        current = get_user(uid)
+        available = round(float(current.get("topup", 0) or 0), 2)
+        if available < total:
+            return api_json_error("Not enough balance", 402)
+        current["topup"] = round(available - total, 2)
+        current["held"] = round(float(current.get("held", 0) or 0) + total, 2)
+        save_user(current)
+        no = next_no()
+        order = {
+            "no": no, "uid": uid, "sid": sid, "name": item.get("name", ""),
+            "link": link, "qty": qty, "total": total,
+            "estimated_cost": round(float(item.get("cost", 0) or 0) * qty / 1000, 2),
+            "actual_cost": None, "profit": None, "supplier": item.get("supplier", "manual"),
+            "supplier_service_id": item.get("supplier_service_id", ""),
+            "api_enabled": False, "supplier_order_id": "", "status": "pending",
+            "api_source": True, "api_client_order_id": client_ref
+        }
+        pending = get_list("topreach:pending_orders")
+        pending.append(order)
+        save_list("topreach:pending_orders", pending)
+        save_all_order(dict(order))
 
-@app.route("/reseller/ledger", methods=["GET"])
-def reseller_ledger_api():
-    rid, reseller = reseller_auth()
-    if not reseller:
-        return reseller_json_error("Invalid or inactive API key", 401)
-    return jsonify({"balance": round(float(reseller.get("balance", 0) or 0), 2),
-                    "currency": "EGP", "transactions": reseller_ledger(rid)[-100:][::-1]})
+        cfg = supplier_cfg()
+        if cfg.get("mode") == "automatic" and item.get("supplier") == "jtsmmpanel" and item.get("api_enabled") and item.get("supplier_service_id"):
+            try:
+                result = supplier_request("add", service=str(item.get("supplier_service_id")), url=link, quantity=qty)
+                if not isinstance(result, dict) or not result.get("order"):
+                    raise ValueError(str(result.get("error", "Supplier did not return an order ID")) if isinstance(result, dict) else "Unexpected supplier response")
+                all_orders = get_list("topreach:all_orders")
+                for row in all_orders:
+                    if int(row.get("no", -1)) == int(no):
+                        row["supplier_order_id"] = str(result.get("order"))
+                        row["status"] = "processing"
+                        row["api_submitted_at"] = int(time.time())
+                        try:
+                            row["actual_cost"] = round(float(result.get("charge", 0)) * float(cfg.get("usd_egp", 0)), 2)
+                        except (TypeError, ValueError):
+                            pass
+                save_list("topreach:all_orders", all_orders)
+                pending = get_list("topreach:pending_orders")
+                for row in pending:
+                    if int(row.get("no", -1)) == int(no):
+                        row["status"] = "processing"
+                save_list("topreach:pending_orders", pending)
+            except Exception as exc:
+                all_orders = get_list("topreach:all_orders")
+                for row in all_orders:
+                    if int(row.get("no", -1)) == int(no):
+                        row["status"] = "waiting_supplier"
+                        row["api_error"] = str(exc)[:300]
+                save_list("topreach:all_orders", all_orders)
+        send(ADMIN_ID, f"🌐 <b>طلب API جديد #{no}</b>\nالمستخدم: <code>{esc(uid)}</code>\nالخدمة: {esc(item.get('name'))}\nالكمية: {qty}\nالإجمالي: {total:.2f} ج")
+        return jsonify({"order": no}), 200
 
+    if action in ("status", "refill", "cancel"):
+        order_no = str(payload.get("order", "")).strip()
+        order = api_order_for_user(uid, order_no)
+        if not order:
+            return api_json_error("Order not found", 404)
+        if action == "status":
+            status_map = {
+                "pending": "Pending", "waiting_supplier": "Pending",
+                "processing": "In progress", "completed": "Completed",
+                "refunded": "Canceled", "cancelled": "Canceled",
+                "canceled": "Canceled", "rejected": "Canceled", "failed": "Canceled"
+            }
+            status = status_map.get(str(order.get("status", "")).lower(), str(order.get("status", "Pending")))
+            return jsonify({
+                "charge": str(order.get("total", 0)),
+                "start_count": str(order.get("start_count", "")),
+                "status": status,
+                "remains": str(order.get("remains", 0)),
+                "currency": "EGP"
+            })
+        supplier_id = str(order.get("supplier_order_id", "")).strip()
+        if not supplier_id or order.get("supplier") != "jtsmmpanel":
+            return api_json_error("This order does not support this action", 409)
+        service = next((x for x in services if str(x.get("id")) == str(order.get("sid"))), {})
+        if action == "refill" and not service.get("refill", False):
+            return api_json_error("Refill is not available for this service", 409)
+        if action == "cancel" and not service.get("cancel", False):
+            return api_json_error("Cancel is not available for this service", 409)
+        try:
+            result = supplier_request(action, order=supplier_id)
+            return jsonify(result if isinstance(result, (dict, list)) else {"result": result})
+        except Exception as exc:
+            return api_json_error(str(exc)[:300], 502)
 
-
+    return api_json_error("Unknown action")
 @app.route("/", methods=["GET", "POST"])
 @app.route("/webhook", methods=["GET", "POST"])
 @app.route("/api/index", methods=["GET", "POST"])
@@ -1024,7 +1021,7 @@ def admin_panel(cid):
     if has_perm(uid, "orders"): kb.append([{"text": f"📦 إدارة الطلبات ({len(po)})", "callback_data": "admin_orders"}])
     if is_admin(uid):
         kb.append([{"text": "🔌 إدارة المورد و API", "callback_data": "admin_api"}])
-        kb.append([{"text": "🤝 إدارة الموزعين", "callback_data": "admin_resellers"}])
+        kb.append([{"text": "🔑 مستخدمو API", "callback_data": "admin_api_users"}])
         kb.append([{"text": "📊 الأرباح والتقارير", "callback_data": "admin_profit"}])
     if is_admin(uid):
         kb.append([{"text": "👥 المشرفين", "callback_data": "admin_mods"}])
@@ -1041,9 +1038,9 @@ def mods_kb():
     kb.append([{"text": "⬅ لوحة الأدمن", "callback_data": "admin_back"}])
     return kb
 def handle_cb(uid, cid, mid, data):
-    adm = ("admin_", "ao_filter:", "cat_view:", "cat_toggle:", "cat_del:", "cat_rename:", "cat_emoji:", "cat_add_new", "ao_ok:", "ao_no:", "mplat:", "mserv:", "mdel:", "medit_", "at_ok:", "at_no:", "del:", "sub_toggle:", "svc_toggle:", "svc_input:", "mod_", "admin_mods", "ao_view:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_profit", "admin_api", "api_", "admin_resellers", "reseller_create", "reseller_list", "reseller_topups", "reseller_topup_view:", "reseller_topup_decide:", "reseller_adjust")
+    adm = ("admin_", "ao_filter:", "cat_view:", "cat_toggle:", "cat_del:", "cat_rename:", "cat_emoji:", "cat_add_new", "ao_ok:", "ao_no:", "mplat:", "mserv:", "mdel:", "medit_", "at_ok:", "at_no:", "del:", "sub_toggle:", "svc_toggle:", "svc_input:", "mod_", "admin_mods", "ao_view:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_profit", "admin_api", "api_", "admin_api_users", "api_user_toggle:")
     if data.startswith(adm):
-        if data.startswith(("mod_", "admin_mods", "admin_wipe", "admin_cleanup", "admin_profit", "admin_api", "api_", "admin_resellers", "reseller_create", "reseller_list", "reseller_topups", "reseller_topup_view:", "reseller_topup_decide:", "reseller_adjust")) and not is_admin(uid):
+        if data.startswith(("mod_", "admin_mods", "admin_wipe", "admin_cleanup", "admin_profit", "admin_api", "api_", "admin_api_users", "api_user_toggle:")) and not is_admin(uid):
             edit(cid, mid, "❌ انت مش أدمن."); return
         if data.startswith(("ao_ok:", "ao_no:", "ao_view:", "ao_filter:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_orders")) and not has_perm(uid, "orders"):
             edit(cid, mid, "❌ ماعندكش صلاحية الطلبات."); return
@@ -1059,49 +1056,36 @@ def handle_cb(uid, cid, mid, data):
             edit(cid, mid, "❌ ماعندكش صلاحية البحث."); return
         if data == "admin_back" and not can_admin(uid):
             edit(cid, mid, "❌ انت مش أدمن."); return
-    if data == "admin_resellers":
-        edit(cid,mid,"🤝 <b>إدارة الموزعين</b>",reseller_admin_kb()); return
-    if data == "reseller_adjust":
-        save_state(uid,{"step":"reseller_adjust_id"}); edit(cid,mid,"ابعت Telegram ID للموزع المراد تعديل رصيده:"); return
-    if data == "reseller_create":
-        save_state(uid,{"step":"reseller_create_id"}); edit(cid,mid,"ابعت Telegram ID للموزع:"); return
-    if data == "reseller_list":
-        rows=list(reseller_store().values())
-        lines=[f"• {esc(x.get('name'))} | ID: <code>{esc(x.get('telegram_id','—'))}</code> | الرصيد: {float(x.get('balance',0) or 0):.2f} ج | هامش: {float(x.get('margin_pct',0) or 0):.2f}%" for x in rows[-40:]]
-        edit(cid,mid,"👥 <b>الموزعون</b>\\n\\n"+("\\n".join(lines) if lines else "لا يوجد موزعون."),[[{"text":"⬅ رجوع","callback_data":"admin_resellers"}]]); return
-    if data == "reseller_topups":
-        rows=[x for x in get_list("topreach:reseller_topups") if x.get("status")=="pending"]
-        kb=[[{"text":f"#{x.get('no')} — {x.get('name')} — {x.get('amount')} ج","callback_data":f"reseller_topup_view:{x.get('no')}"}] for x in rows[-20:]]
-        kb.append([{"text":"⬅ رجوع","callback_data":"admin_resellers"}])
-        edit(cid,mid,"💳 <b>طلبات شحن الموزعين</b>",kb); return
-    if data.startswith("reseller_topup_view:"):
-        no=data.split(":",1)[1]; x=next((z for z in get_list("topreach:reseller_topups") if str(z.get("no"))==no and z.get("status")=="pending"),None)
-        if not x: edit(cid,mid,"الطلب غير موجود أو تمت معالجته."); return
-        msg=f"💳 <b>طلب شحن #{no}</b>\\nالموزع: {esc(x.get('name'))}\\nID: <code>{esc(x.get('telegram_id',''))}</code>\\nالمبلغ: {x.get('amount')} ج\\nالإثبات: {esc(x.get('proof'))}"
-        edit(cid,mid,msg,[[{"text":"✅ قبول","callback_data":f"reseller_topup_decide:approve:{no}"},{"text":"❌ رفض","callback_data":f"reseller_topup_decide:reject:{no}"}],[{"text":"⬅ الطلبات","callback_data":"reseller_topups"}]]); return
-    if data.startswith("reseller_topup_decide:"):
-        _,decision,no=data.split(":",2); rows=get_list("topreach:reseller_topups")
-        x=next((z for z in rows if str(z.get("no"))==no),None)
-        if not x or x.get("status")!="pending" or decision not in ("approve","reject"): edit(cid,mid,"⚠️ الطلب غير موجود أو تمت معالجته."); return
-        if decision=="approve":
-            store=reseller_store(); item=store.get(x.get("reseller_id"))
-            if not item: edit(cid,mid,"حساب الموزع غير موجود."); return
-            amount=round(float(x.get("amount",0) or 0),2); item["balance"]=round(float(item.get("balance",0) or 0)+amount,2)
-            store[x["reseller_id"]]=item; save_reseller_store(store); reseller_record_tx(x["reseller_id"],"topup",amount,f"Approved top-up #{no}",no)
-            x["status"]="approved"
-        else: x["status"]="rejected"
-        x["processed_at"]=int(time.time()); save_list("topreach:reseller_topups",rows)
-        if x.get("telegram_id"): send(x["telegram_id"],f"{'✅ تم قبول' if decision=='approve' else '❌ تم رفض'} طلب الشحن #{no}.")
-        edit(cid,mid,f"تم {'قبول' if decision=='approve' else 'رفض'} طلب الشحن #{no}.",[[{"text":"⬅ الطلبات","callback_data":"reseller_topups"}]]); return
-    if data in ("reseller_balance","reseller_topup","reseller_ledger","reseller_api_help"):
-        rid,item=reseller_for_telegram(uid)
-        if not item: edit(cid,mid,"لا يوجد حساب موزع مرتبط بحسابك."); return
-        if data=="reseller_balance": edit(cid,mid,reseller_menu_text(uid),reseller_user_kb()); return
-        if data=="reseller_topup": save_state(uid,{"step":"reseller_topup_amount"}); edit(cid,mid,"اكتب مبلغ الشحن بالجنيه (10 إلى 1,000,000):"); return
-        if data=="reseller_ledger":
-            tx=reseller_ledger(rid)[-15:][::-1]; lines=[f"• {esc(z.get('type'))}: {float(z.get('amount',0) or 0):+.2f} ج — {esc(z.get('note'))}" for z in tx]
-            edit(cid,mid,"📜 <b>سجل المعاملات</b>\\n\\n"+("\\n".join(lines) if lines else "لا توجد معاملات."),reseller_user_kb()); return
-        edit(cid,mid,"🔌 <b>TopReach API</b>\\nPOST /api/v2\\nAuthorization: Bearer API_KEY\\nالأوامر المتاحة حاليًا: services و balance. تنفيذ الطلبات قيد الاستكمال.",reseller_user_kb()); return
+    if data == "admin_api_users":
+        users = db_get("topreach:users", [])
+        rows = []
+        for user_id in users[-40:][::-1]:
+            account = get_user(str(user_id))
+            if account.get("api_key_hash"):
+                rows.append([{"text":f"{'🟢' if account.get('api_enabled', True) else '🔴'} {user_id} — رصيد {float(account.get('topup',0) or 0):.2f} ج","callback_data":f"api_user_toggle:{user_id}"}])
+        rows.append([{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}])
+        edit(cid,mid,"🔑 <b>مستخدمو API</b>\nاضغط على المستخدم لتفعيل أو إيقاف مفتاحه.",rows); return
+    if data.startswith("api_user_toggle:"):
+        target = data.split(":",1)[1]
+        account = get_user(target)
+        if not account.get("api_key_hash"):
+            edit(cid,mid,"المستخدم لم ينشئ مفتاح API بعد.",[[{"text":"⬅ المستخدمون","callback_data":"admin_api_users"}]]); return
+        account["api_enabled"] = not account.get("api_enabled", True)
+        save_user(account)
+        edit(cid,mid,f"تم {'تفعيل' if account['api_enabled'] else 'إيقاف'} API للمستخدم <code>{esc(target)}</code>.",[[{"text":"⬅ مستخدمو API","callback_data":"admin_api_users"}]]); return
+    if data in ("menu_api", "api_status", "api_generate"):
+        if data == "api_generate":
+            account = get_user(uid)
+            raw = API_KEY_PREFIX + secrets.token_urlsafe(32)
+            account["api_key_hash"] = api_key_hash(raw)
+            account["api_enabled"] = True
+            account["api_key_created_at"] = int(time.time())
+            save_user(account)
+            edit(cid,mid,"🔑 <b>تم إنشاء مفتاح API الخاص بك</b>\n\n<code>"+esc(raw)+"</code>\n\n⚠️ انسخه واحفظه الآن؛ لن نعرض المفتاح كاملًا مرة أخرى. إنشاء مفتاح جديد يلغي المفتاح السابق فورًا.\n\n"+user_api_text(uid),user_api_kb(uid)); return
+        edit(cid,mid,user_api_text(uid),user_api_kb(uid)); return
+    if data == "account_back":
+        account = get_user(uid)
+        edit(cid,mid,f"👤 <b>حسابك</b>\n🆔 <code>{esc(uid)}</code>\n💰 <b>رصيدك:</b> {float(account.get('topup',0) or 0):.2f} ج\n🔒 الرصيد المحجوز: {float(account.get('held',0) or 0):.2f} ج",[[{"text":"🔌 قسم API","callback_data":"menu_api"}],[{"text":"⬅ القائمة الرئيسية","callback_data":"menu_services"}]]); return
     if data == "admin_mods":
         edit(cid, mid, f"👥 <b>المشرفين: {len(get_mods())}</b>\n\nالأدمن فقط يقدر يضيف ويحذف مشرفين.", mods_kb()); return
     if data == "mod_add":
@@ -1605,15 +1589,13 @@ def handle_text(uid, cid, text):
             if is_admin(uid): wipe_all(); send(cid, "✅ اتمسح كل حاجة.")
             else: send(cid, "❌ انت مش أدمن.")
             return
-    if text in ("/reseller", "🤝 حساب الموزع", "حساب الموزع"):
-        send(cid,reseller_menu_text(uid),reseller_user_kb()); return
     if text in ("🏠 القائمة", "القائمة", "🚀 خدمات التزويد", "خدمات التزويد"):
         kb = customer_plats_page(0)
         if not kb: send(cid, "🛒 <b>المتجر فاضي</b>"); return
         send(cid, "🚀 <b>خدمات التزويد - اختر المنصة:</b>", kb); return
     if text in ("💰 شحن رصيد", "شحن رصيد"): send(cid, "💰 <b>شحن رصيد</b>", [[{"text": "🟣 فودافون كاش", "callback_data": "topup_vod"}, {"text": "🟢 اتصالات كاش", "callback_data": "topup_ets"}]]); return
     if text in ("👤 حسابي", "حسابي"):
-        u = get_user(uid); send(cid, f"👤 <b>حسابك</b>\n🆔 {esc(uid)}\n💰 <b>رصيدك:</b> {esc(u['topup'])} ج\n\nتقدر تشتري بيه أي خدمة من خدمات التزويد"); return
+        u = get_user(uid); send(cid, f"👤 <b>حسابك</b>\n🆔 <code>{esc(uid)}</code>\n💰 <b>رصيدك:</b> {esc(u[\'topup\])} ج\n\nتقدر تشتري بيه أي خدمة من خدمات التزويد", [[{"text":"🔌 قسم API","callback_data":"menu_api"}]]); return
     if text in ("📋 طلباتي", "طلباتي"):
         u = get_user(uid); po = [x for x in get_list("topreach:pending_orders") if str(x["uid"]) == str(uid)]
         txt = ""
@@ -1637,7 +1619,7 @@ def handle_text(uid, cid, text):
         "add_name": "products", "add_platform": "products", "add_sub": "products",
         "add_price": "products", "add_min": "products", "add_max": "products",
         "add_desc": "products", "add_cost": "products",
-        "reseller_create_id": "owner", "reseller_create_name": "owner", "reseller_create_margin": "owner", "reseller_adjust_id": "owner", "reseller_adjust_amount": "owner",
+        
     }
     required = step_permissions.get(step)
     if required:
@@ -1647,57 +1629,6 @@ def handle_text(uid, cid, text):
             send(cid, "❌ انتهت صلاحيتك لتنفيذ هذا الإجراء. افتح لوحة الإدارة من جديد.")
             return
     if not step: send(cid, "استخدم القائمة بالأسفل.", bottom=True); return
-    if step == "reseller_adjust_id":
-        target=text.strip(); rid,item=reseller_for_telegram(target)
-        if not item: send(cid,"❌ لا يوجد موزع مرتبط بالـ Telegram ID ده."); return
-        st["target_id"]=target; st["reseller_id"]=rid; st["step"]="reseller_adjust_amount"; save_state(uid,st)
-        send(cid,f"رصيد {esc(item.get('name'))} الحالي: {float(item.get('balance',0) or 0):.2f} ج\\nابعت قيمة التعديل: رقم موجب للإضافة أو سالب للخصم. مثال: 250 أو -100"); return
-    if step == "reseller_adjust_amount":
-        try: delta=float(text.strip().replace(",",".")) 
-        except: send(cid,"❌ ابعت رقم صحيح، مثل 250 أو -100."); return
-        if not delta or abs(delta)>1000000: send(cid,"❌ قيمة التعديل غير صالحة."); return
-        store=reseller_store(); item=store.get(st.get("reseller_id"))
-        if not item: clear_state(uid); send(cid,"الموزع غير موجود."); return
-        balance=round(float(item.get("balance",0) or 0),2)
-        if balance+delta<0: send(cid,"❌ لا يمكن خصم مبلغ أكبر من الرصيد الحالي."); return
-        item["balance"]=round(balance+delta,2); store[item["id"]]=item; save_reseller_store(store)
-        reseller_record_tx(item["id"],"admin_adjustment",delta,"Manual admin wallet adjustment")
-        target=st.get("target_id"); clear_state(uid)
-        send(cid,f"✅ تم تعديل رصيد {esc(item.get('name'))}.\\nالرصيد الجديد: <b>{item['balance']:.2f} ج</b>")
-        send(target,f"💰 تم تعديل رصيد حساب الموزع الخاص بك.\\nقيمة التعديل: {delta:+.2f} ج\\nالرصيد الحالي: {item['balance']:.2f} ج")
-        return
-    if step == "reseller_create_id":
-        target=text.strip()
-        if not target.isdigit(): send(cid,"❌ Telegram ID لازم يكون أرقام."); return
-        if reseller_for_telegram(target)[1]: send(cid,"⚠️ يوجد حساب موزع مرتبط بهذا الـ ID."); clear_state(uid); return
-        st["target_id"]=target; st["step"]="reseller_create_name"; save_state(uid,st); send(cid,"ابعت اسم الموزع:"); return
-    if step == "reseller_create_name":
-        name=text.strip()[:80]
-        if len(name)<2: send(cid,"❌ الاسم غير صحيح."); return
-        st["target_name"]=name; st["step"]="reseller_create_margin"; save_state(uid,st); send(cid,"ابعت هامش السعر كنسبة مئوية، مثال 20:"); return
-    if step == "reseller_create_margin":
-        try: margin=float(text.strip().replace(",",".")) 
-        except: send(cid,"❌ اكتب نسبة رقمية."); return
-        if not 0<=margin<=500: send(cid,"❌ النسبة من 0 إلى 500."); return
-        rid=secrets.token_hex(8); key=RESELLER_KEY_PREFIX+secrets.token_urlsafe(32); store=reseller_store()
-        store[rid]={"id":rid,"name":st["target_name"],"telegram_id":st["target_id"],"key_hash":reseller_key_hash(key),"balance":0.0,"margin_pct":margin,"status":"active","created_at":int(time.time())}
-        save_reseller_store(store); reseller_record_tx(rid,"account_created",0,"Reseller account created")
-        target=st["target_id"]; name=st["target_name"]; clear_state(uid)
-        send(cid,f"✅ تم إنشاء حساب الموزع: {esc(name)}\\nTelegram ID: <code>{esc(target)}</code>\\nهامش السعر: {margin:.2f}%\\n\\n🔑 مفتاح API (يظهر مرة واحدة):\\n<code>{esc(key)}</code>\\nاحتفظ به في مكان آمن.")
-        send(target,"🎉 تم إنشاء حساب موزع TopReach. اكتب /reseller لفتح حسابك."); return
-    if step == "reseller_topup_amount":
-        amount=valid_amount(text)
-        if amount is None or not 10<=amount<=1000000: send(cid,"❌ المبلغ من 10 إلى 1,000,000 جنيه."); return
-        st["amount"]=round(amount,2); st["step"]="reseller_topup_proof"; save_state(uid,st); send(cid,"بعد التحويل ابعت رقم العملية أو إثبات التحويل:"); return
-    if step == "reseller_topup_proof":
-        rid,item=reseller_for_telegram(uid)
-        if not item: clear_state(uid); send(cid,"حساب الموزع غير موجود."); return
-        proof=text.strip()[:300]
-        if not proof: send(cid,"ابعت رقم العملية أو الإثبات."); return
-        no=next_no(); row={"no":no,"reseller_id":rid,"telegram_id":uid,"name":item.get("name"),"amount":st["amount"],"method":"telegram_proof","proof":proof,"status":"pending","created_at":int(time.time())}
-        rows=get_list("topreach:reseller_topups"); rows.append(row); save_list("topreach:reseller_topups",rows); reseller_record_tx(rid,"topup_requested",0,f"Top-up request #{no}",no); clear_state(uid)
-        send(cid,f"⏳ تم إرسال طلب الشحن #{no} للأدمن للمراجعة.")
-        send(ADMIN_ID,f"💳 <b>طلب شحن موزع #{no}</b>\\nالموزع: {esc(item.get('name'))}\\nID: <code>{esc(uid)}</code>\\nالمبلغ: {row['amount']} ج\\nالإثبات: {esc(proof)}",[[{"text":"مراجعة طلبات الموزعين","callback_data":"reseller_topups"}]]); return
     if step == "mod_add_id":
         if not text.strip().isdigit(): send(cid, "❌ ابعت ID أرقام بس."); return
         if text.strip() == str(ADMIN_ID): send(cid, "❌ ده ID الأدمن نفسه."); return
