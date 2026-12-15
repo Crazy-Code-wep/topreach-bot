@@ -738,6 +738,218 @@ def customer_subs_page(pl, page=0):
     kb.append([{"text": "⬅ المنصات", "callback_data": "menu_services"}])
     return kb, page, total_pages, len(items)
 
+
+
+# --- TopReach Reseller API / wallet foundation ---
+import hashlib, secrets
+from flask import Response
+
+RESELLER_ADMIN_TOKEN = os.environ.get("TOPREACH_RESELLER_ADMIN_TOKEN", "")
+RESELLER_KEY_PREFIX = "tr_live_"
+
+def reseller_store():
+    value = db_get("topreach:resellers", {})
+    return value if isinstance(value, dict) else {}
+
+def save_reseller_store(value):
+    db_set("topreach:resellers", value)
+
+def reseller_key_hash(raw):
+    return hashlib.sha256(str(raw).encode("utf-8")).hexdigest()
+
+def reseller_by_key(raw):
+    if not raw or not str(raw).startswith(RESELLER_KEY_PREFIX):
+        return None, None
+    digest = reseller_key_hash(raw)
+    for rid, item in reseller_store().items():
+        if hmac.compare_digest(str(item.get("key_hash", "")), digest):
+            if item.get("status", "active") != "active":
+                return None, None
+            return rid, item
+    return None, None
+
+def reseller_ledger(rid):
+    value = db_get(f"topreach:reseller:{rid}:ledger", [])
+    return value if isinstance(value, list) else []
+
+def reseller_record_tx(rid, kind, amount, note, ref=None):
+    rows = reseller_ledger(rid)
+    rows.append({
+        "id": secrets.token_hex(8), "type": str(kind),
+        "amount": round(float(amount), 2), "note": str(note)[:180],
+        "ref": str(ref or "")[:80], "created_at": int(time.time())
+    })
+    db_set(f"topreach:reseller:{rid}:ledger", rows[-1000:])
+
+def reseller_json_error(message, code=400):
+    return jsonify({"error": str(message)}), code
+
+def reseller_auth():
+    auth = request.headers.get("Authorization", "")
+    raw = auth[7:].strip() if auth.lower().startswith("bearer ") else request.form.get("key", "")
+    return reseller_by_key(raw)
+
+@app.route("/api/v2", methods=["GET", "POST"])
+@app.route("/api/v2/", methods=["GET", "POST"])
+def reseller_smm_api():
+    if request.method == "GET":
+        return jsonify({"ok": True, "service": "TopReach Reseller API", "version": "2.0"})
+    rid, reseller = reseller_auth()
+    if not reseller:
+        return reseller_json_error("Invalid or inactive API key", 401)
+    payload = request.get_json(silent=True) if request.is_json else request.form
+    payload = payload or {}
+    action = str(payload.get("action", "")).strip().lower()
+    services = get_services()
+    margin = max(0.0, min(500.0, float(reseller.get("margin_pct", 20) or 20)))
+    if action == "services":
+        result = []
+        for item in services:
+            if item.get("hidden") or not item.get("api_enabled", True):
+                continue
+            price = round(float(item.get("price", 0) or 0) * (1 + margin / 100), 4)
+            result.append({
+                "service": str(item.get("id")), "name": str(item.get("name", "")),
+                "type": str(item.get("api_type", "Default")),
+                "category": f"{item.get('platform','')} - {item.get('sub','')}",
+                "rate": price, "min": int(item.get("min", 1)),
+                "max": int(item.get("max", 100000)), "refill": bool(item.get("refill", False)),
+                "cancel": bool(item.get("cancel", False))
+            })
+        return jsonify(result)
+    if action == "balance":
+        return jsonify({"balance": round(float(reseller.get("balance", 0) or 0), 2), "currency": "EGP"})
+    if action in ("add", "status", "refill", "cancel"):
+        return reseller_json_error("This API action is not enabled yet. Contact TopReach support.", 501)
+    return reseller_json_error("Unknown action")
+
+@app.route("/reseller/admin/create", methods=["POST"])
+def reseller_admin_create():
+    if not RESELLER_ADMIN_TOKEN:
+        return reseller_json_error("Set TOPREACH_RESELLER_ADMIN_TOKEN in Vercel Environment Variables first.", 503)
+    supplied = request.headers.get("X-TopReach-Admin-Token", "")
+    if not hmac.compare_digest(supplied, RESELLER_ADMIN_TOKEN):
+        return reseller_json_error("Unauthorized", 401)
+    data = request.get_json(silent=True) or {}
+    name = str(data.get("name", "")).strip()[:80]
+    if len(name) < 2:
+        return reseller_json_error("A reseller name of at least 2 characters is required.")
+    rid = secrets.token_hex(8)
+    raw_key = RESELLER_KEY_PREFIX + secrets.token_urlsafe(32)
+    store = reseller_store()
+    store[rid] = {
+        "id": rid, "name": name, "key_hash": reseller_key_hash(raw_key),
+        "balance": 0.0, "margin_pct": max(0.0, min(500.0, float(data.get("margin_pct", 20) or 20))),
+        "status": "active", "created_at": int(time.time())
+    }
+    save_reseller_store(store)
+    reseller_record_tx(rid, "account_created", 0, "Reseller account created")
+    return jsonify({"ok": True, "reseller_id": rid, "name": name, "api_key": raw_key,
+                    "warning": "Copy this API key now. It cannot be retrieved later."}), 201
+
+@app.route("/reseller/admin/list", methods=["GET"])
+def reseller_admin_list():
+    if not RESELLER_ADMIN_TOKEN or not hmac.compare_digest(
+        request.headers.get("X-TopReach-Admin-Token", ""), RESELLER_ADMIN_TOKEN
+    ):
+        return reseller_json_error("Unauthorized", 401)
+    rows = []
+    for rid, item in reseller_store().items():
+        rows.append({k: item.get(k) for k in ("id", "name", "balance", "margin_pct", "status", "created_at")})
+    return jsonify({"resellers": rows})
+
+@app.route("/reseller/admin/adjust", methods=["POST"])
+def reseller_admin_adjust():
+    if not RESELLER_ADMIN_TOKEN or not hmac.compare_digest(
+        request.headers.get("X-TopReach-Admin-Token", ""), RESELLER_ADMIN_TOKEN
+    ):
+        return reseller_json_error("Unauthorized", 401)
+    data = request.get_json(silent=True) or {}
+    rid = str(data.get("reseller_id", ""))
+    amount = valid_amount(data.get("amount"))
+    mode = str(data.get("mode", "credit")).lower()
+    store = reseller_store()
+    item = store.get(rid)
+    if not item or amount is None or mode not in ("credit", "debit"):
+        return reseller_json_error("Invalid reseller, amount, or mode.")
+    balance = round(float(item.get("balance", 0) or 0), 2)
+    if mode == "debit" and balance < amount:
+        return reseller_json_error("Insufficient reseller balance.")
+    delta = amount if mode == "credit" else -amount
+    item["balance"] = round(balance + delta, 2)
+    store[rid] = item
+    save_reseller_store(store)
+    reseller_record_tx(rid, mode, delta, str(data.get("note", "Admin balance adjustment")), data.get("ref"))
+    return jsonify({"ok": True, "reseller_id": rid, "balance": item["balance"]})
+
+@app.route("/reseller/topup", methods=["POST"])
+def reseller_topup_request():
+    rid, reseller = reseller_auth()
+    if not reseller:
+        return reseller_json_error("Invalid or inactive API key", 401)
+    data = request.get_json(silent=True) or request.form
+    amount = valid_amount(data.get("amount"))
+    proof = str(data.get("proof", "")).strip()[:300]
+    method = str(data.get("method", "manual")).lower()
+    if amount is None or amount < 10 or amount > 1000000:
+        return reseller_json_error("Top-up amount must be between 10 and 1,000,000 EGP.")
+    if method not in ("manual", "proof") or not proof:
+        return reseller_json_error("Choose manual or proof and include transfer reference/proof.")
+    rows = get_list("topreach:reseller_topups")
+    no = next_no()
+    row = {"no": no, "reseller_id": rid, "name": reseller.get("name"),
+           "amount": round(amount, 2), "method": method, "proof": proof,
+           "status": "pending", "created_at": int(time.time())}
+    rows.append(row)
+    save_list("topreach:reseller_topups", rows)
+    reseller_record_tx(rid, "topup_requested", 0, f"Top-up request #{no}", no)
+    return jsonify({"ok": True, "request_id": no, "status": "pending",
+                    "message": "Top-up request submitted. Balance is credited only after admin approval."}), 201
+
+@app.route("/reseller/admin/topups", methods=["GET"])
+def reseller_admin_topups():
+    if not RESELLER_ADMIN_TOKEN or not hmac.compare_digest(
+        request.headers.get("X-TopReach-Admin-Token", ""), RESELLER_ADMIN_TOKEN
+    ):
+        return reseller_json_error("Unauthorized", 401)
+    return jsonify({"requests": [x for x in get_list("topreach:reseller_topups") if x.get("status") == "pending"]})
+
+@app.route("/reseller/admin/topups/<int:no>/decision", methods=["POST"])
+def reseller_admin_topup_decision(no):
+    if not RESELLER_ADMIN_TOKEN or not hmac.compare_digest(
+        request.headers.get("X-TopReach-Admin-Token", ""), RESELLER_ADMIN_TOKEN
+    ):
+        return reseller_json_error("Unauthorized", 401)
+    data = request.get_json(silent=True) or {}
+    decision = str(data.get("decision", "")).lower()
+    rows = get_list("topreach:reseller_topups")
+    row = next((x for x in rows if int(x.get("no", 0)) == no), None)
+    if not row or row.get("status") != "pending" or decision not in ("approve", "reject"):
+        return reseller_json_error("Request not found or already processed.")
+    row["status"] = "approved" if decision == "approve" else "rejected"
+    row["processed_at"] = int(time.time())
+    if decision == "approve":
+        store = reseller_store()
+        item = store.get(row["reseller_id"])
+        if not item:
+            return reseller_json_error("Reseller account no longer exists.", 409)
+        amount = round(float(row["amount"]), 2)
+        item["balance"] = round(float(item.get("balance", 0) or 0) + amount, 2)
+        store[row["reseller_id"]] = item
+        save_reseller_store(store)
+        reseller_record_tx(row["reseller_id"], "topup", amount, f"Approved top-up #{no}", no)
+    save_list("topreach:reseller_topups", rows)
+    return jsonify({"ok": True, "request_id": no, "status": row["status"]})
+
+@app.route("/reseller/ledger", methods=["GET"])
+def reseller_ledger_api():
+    rid, reseller = reseller_auth()
+    if not reseller:
+        return reseller_json_error("Invalid or inactive API key", 401)
+    return jsonify({"balance": round(float(reseller.get("balance", 0) or 0), 2),
+                    "currency": "EGP", "transactions": reseller_ledger(rid)[-100:][::-1]})
+
+
 @app.route("/", methods=["GET", "POST"])
 @app.route("/webhook", methods=["GET", "POST"])
 @app.route("/api/index", methods=["GET", "POST"])
