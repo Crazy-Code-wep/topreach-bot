@@ -1,4 +1,4 @@
-import os, json, requests, html, time, hmac, re, unicodedata, functools
+import os, json, requests, html, time, hmac, re, unicodedata, functools, traceback
 from flask import Flask, request, jsonify
 app = Flask(__name__)
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
@@ -316,10 +316,15 @@ def find_plat(raw, inc_hidden=False):
         if c.lower() == low or c.lower() == can.lower(): return c
     return None
 def get_subs(pl):
+    # Ignore malformed catalog entries instead of letting one bad row break
+    # the entire platform menu (e.g. Facebook with a large imported catalog).
     subs = []
     for service in get_services():
-        if str(service.get("platform", "")) == str(pl) and service.get("sub") and service["sub"] not in subs:
-            subs.append(service["sub"])
+        if not isinstance(service, dict):
+            continue
+        sub = service.get("sub")
+        if str(service.get("platform", "")) == str(pl) and sub and sub not in subs:
+            subs.append(sub)
     return subs
 def get_user(uid):
     u = db_get(f"topreach:user:{uid}", None)
@@ -1242,12 +1247,21 @@ def webhook():
         got = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
         if not hmac.compare_digest(got, WEBHOOK_SECRET): return jsonify({"ok": False}), 403
     upd = request.get_json(force=True, silent=True) or {}
-    try: handle(upd)
-    except:
+    try:
+        handle(upd)
+    except Exception:
+        # Keep the webhook response safe, but preserve the traceback in Vercel
+        # Runtime Logs so callback failures can be diagnosed instead of hidden.
+        print("[WEBHOOK_ERROR] Telegram update processing failed", flush=True)
+        traceback.print_exc()
         try:
-            if "message" in upd: send(upd["message"]["chat"]["id"], "حصلت مشكلة، جرب تاني")
-            if "callback_query" in upd: send(upd["callback_query"]["message"]["chat"]["id"], "حصلت مشكلة، جرب تاني")
-        except: pass
+            if "message" in upd:
+                send(upd["message"]["chat"]["id"], "حصلت مشكلة أثناء تنفيذ الطلب. حاول مرة تانية.")
+            if "callback_query" in upd:
+                send(upd["callback_query"]["message"]["chat"]["id"], "تعذر فتح القائمة بسبب خطأ مؤقت. حاول مرة تانية.")
+        except Exception:
+            print("[WEBHOOK_ERROR] Failed to send the user-facing error message", flush=True)
+            traceback.print_exc()
     return jsonify({"ok": True})
 @app.route("/<path:path>", methods=["GET", "POST"])
 def catch_all(path):
