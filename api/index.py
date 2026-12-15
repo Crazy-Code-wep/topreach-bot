@@ -375,6 +375,34 @@ def find_admin_service(key):
             if admin_service_key(service.get("id")) == str(key):
                 return service
     return None
+def user_currency(uid):
+    user = get_user(str(uid))
+    return "USD" if user.get("currency") == "USD" else "EGP"
+def currency_fx_rate():
+    cfg = supplier_cfg()
+    try: rate = float(cfg.get("usd_egp", 0) or 0)
+    except (TypeError, ValueError): rate = 0.0
+    return rate if rate > 0 else 0.0
+def amount_from_egp(amount, currency):
+    amount = float(amount or 0)
+    if currency == "USD":
+        rate = currency_fx_rate()
+        if rate <= 0: raise ValueError("USD exchange rate is unavailable.")
+        return amount / rate
+    return amount
+def money(amount_egp, currency):
+    value = amount_from_egp(amount_egp, currency)
+    return f"{value:.2f} {'USD' if currency == 'USD' else 'EGP'}"
+def currency_menu_text(uid):
+    cur = user_currency(uid)
+    rate = currency_fx_rate()
+    rate_line = f"\nسعر التحويل الحالي: 1 USD = {rate:.2f} EGP" if rate > 0 else "\nسعر الدولار غير متاح حاليًا."
+    return f"💱 <b>عملة حسابك</b>\nالعملة الحالية: <b>{cur}</b>\n\nاختر العملة التي تريد عرض رصيدك وأسعار الخدمات بها.{rate_line}"
+def currency_menu_kb(uid):
+    cur = user_currency(uid)
+    return [[{"text": ("✅ " if cur == "EGP" else "") + "🇪🇬 الجنيه المصري (EGP)", "callback_data":"currency_set:EGP"}],
+            [{"text": ("✅ " if cur == "USD" else "") + "🇺🇸 الدولار الأمريكي (USD)", "callback_data":"currency_set:USD"}],
+            [{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]]
 def get_user(uid):
     u = db_get(f"topreach:user:{uid}", None)
     if not isinstance(u, dict):
@@ -950,11 +978,12 @@ def main_menu_kb():
         [{"text": "🚀 خدمات التزويد", "callback_data": "menu_services"}],
         [{"text": "💰 شحن رصيد", "callback_data": "menu_topup"}, {"text": "👤 حسابي", "callback_data": "account_back"}],
         [{"text": "📋 طلباتي", "callback_data": "menu_orders"}, {"text": "🔌 قسم API", "callback_data": "menu_api"}],
+        [{"text": "💱 العملة", "callback_data": "currency_menu"}],
         [{"text": "✈️ قناة Telegram الرسمية", "url": "https://t.me/TopReachPanel"}, {"text": "📘 صفحة Facebook الرسمية", "url": "https://www.facebook.com/TopReachPanel"}],
         [{"text": "🆘 الدعم", "url": SUPPORT_URL}],
     ]
 BOTTOM_KB = {"keyboard": [[{"text": "🏠 القائمة"}, {"text": "💰 شحن رصيد"}, {"text": "📋 طلباتي"}], [{"text": "👤 حسابي"}, {"text": "🌐 تابعنا"}], [{"text": "🔌 قسم API"}, {"text": "🆘 الدعم"}]], "resize_keyboard": True, "is_persistent": True}
-BOTTOM_TEXTS = {"🏠 القائمة", "القائمة", "🚀 خدمات التزويد", "خدمات التزويد", "📋 طلباتي", "طلباتي", "💰 شحن رصيد", "شحن رصيد", "👤 حسابي", "حسابي", "🌐 تابعنا", "تابعنا", "🔌 قسم API", "قسم API", "API", "🆘 الدعم", "الدعم", "🏠 Menu", "Menu", "💰 Add Funds", "Add Funds", "📋 My Orders", "My Orders", "👤 My Account", "My Account", "🌐 Follow us", "Follow us", "🔌 API", "🆘 Support", "Support", "🌐 Language", "🌐 اللغة / Language"}
+BOTTOM_TEXTS = {"🏠 القائمة", "القائمة", "🚀 خدمات التزويد", "خدمات التزويد", "📋 طلباتي", "طلباتي", "💰 شحن رصيد", "شحن رصيد", "👤 حسابي", "حسابي", "🌐 تابعنا", "تابعنا", "🔌 قسم API", "قسم API", "API", "🆘 الدعم", "الدعم", "🏠 Menu", "Menu", "💰 Add Funds", "Add Funds", "📋 My Orders", "My Orders", "👤 My Account", "My Account", "🌐 Follow us", "Follow us", "🔌 API", "🆘 Support", "Support", "🌐 Language", "🌐 اللغة / Language", "💱 Currency", "💱 العملة"}
 def _full_width_inline_keyboard(kb):
     # Telegram inline buttons size themselves from their labels. Apply the
     # same balanced spacing centrally to every inline menu in the bot.
@@ -1216,11 +1245,13 @@ def customer_bottom_keyboard(uid):
     if user_lang(uid) == "en":
         rows = [[{"text":"🏠 Menu"},{"text":"💰 Add Funds"},{"text":"📋 My Orders"}],
                 [{"text":"👤 My Account"},{"text":"🌐 Follow us"}],
+                [{"text":"💱 Currency"}],
                 [{"text":"🌐 Language"}],
                 [{"text":"🔌 API"},{"text":"🆘 Support"}]]
     else:
         rows = [[{"text":"🏠 القائمة"},{"text":"💰 شحن رصيد"},{"text":"📋 طلباتي"}],
                 [{"text":"👤 حسابي"},{"text":"🌐 تابعنا"}],
+                [{"text":"💱 العملة"}],
                 [{"text":"🌐 اللغة / Language"}],
                 [{"text":"🔌 قسم API"},{"text":"🆘 الدعم"}]]
     return {"keyboard": rows, "resize_keyboard": True, "is_persistent": True}
@@ -1289,7 +1320,9 @@ def format_average_time(value):
     if minutes:
         parts.append(f"{minutes} دقيقة" if minutes == 1 else f"{minutes} دقيقة")
     return " و".join(parts) if parts else "أقل من دقيقة"
-def service_card(s):
+def service_card(s, uid=None):
+    currency = user_currency(uid) if uid is not None else "EGP"
+    shown_price = money(s.get("price", 0), currency)
     desc = str(s.get("desc", "") or "").strip()
     # Hide internal supplier identifiers and wholesale markup from customers.
     internal_markers = ("خدمة مستوردة", "jtsmmpanel", "زيادة سعر افتراضية", "معرف المورد")
@@ -1299,7 +1332,7 @@ def service_card(s):
     code_line = f"🆔 <b>كود الخدمة:</b> <code>{esc(service_code)}</code>\n" if service_code else ""
     average_time = format_average_time(s.get("average_time"))
     average_time_line = f"⏱ <b>متوسط وقت التنفيذ:</b> {esc(average_time)}\n" if average_time else ""
-    return f"━━━━━━━━━━━━━━\n{plat_emoji(s['platform'])} <b>{esc(s['name'])}</b>\n━━━━━━━━━━━━━━\n\n{code_line}📱 <b>المنصة:</b> {esc(ar_platform(s['platform']))}\n📂 <b>القسم:</b> {esc(s.get('sub', ''))}\n💰 <b>السعر لكل 1000:</b> {esc(s['price'])} ج\n📊 <b>الحد:</b> من {esc(s.get('min', 1))} لـ {esc(s.get('max', 100000))}\n{average_time_line}\n📝 <b>الوصف:</b>\n{esc(desc)}\n\n⚠ تأكد من صحة الرابط قبل الطلب.\n\n📌 <b>ملاحظات هامة:</b>\n• لا تقم بتقديم طلب آخر على نفس الرابط حتى يتم إكمال الطلب الحالي بالكامل.\n• إذا واجهت أي مشاكل، يرجى الاتصال بفريق الدعم لدينا للحصول على المساعدة.\n• لا تطلب محتوىً لحسابات خاصة أو روابط خاصة. لن تتم معالجة طلبات المحتوى الخاص، وقد لا تكون مؤهلة للاسترداد.\n\nلأي استفسار، يُرجى التواصل مع {support_link()}."
+    return f"━━━━━━━━━━━━━━\n{plat_emoji(s['platform'])} <b>{esc(s['name'])}</b>\n━━━━━━━━━━━━━━\n\n{code_line}📱 <b>المنصة:</b> {esc(ar_platform(s['platform']))}\n📂 <b>القسم:</b> {esc(s.get('sub', ''))}\n💰 <b>السعر لكل 1000:</b> {esc(shown_price)}\n📊 <b>الحد:</b> من {esc(s.get('min', 1))} لـ {esc(s.get('max', 100000))}\n{average_time_line}\n📝 <b>الوصف:</b>\n{esc(desc)}\n\n⚠ تأكد من صحة الرابط قبل الطلب.\n\n📌 <b>ملاحظات هامة:</b>\n• لا تقم بتقديم طلب آخر على نفس الرابط حتى يتم إكمال الطلب الحالي بالكامل.\n• إذا واجهت أي مشاكل، يرجى الاتصال بفريق الدعم لدينا للحصول على المساعدة.\n• لا تطلب محتوىً لحسابات خاصة أو روابط خاصة. لن تتم معالجة طلبات المحتوى الخاص، وقد لا تكون مؤهلة للاسترداد.\n\nلأي استفسار، يُرجى التواصل مع {support_link()}."
 @log_slow("platform_menu_build")
 def plats_kb(prefix="plat:"):
     kb = []; row = []
@@ -1501,7 +1534,7 @@ def customer_smm_api():
             if item.get("hidden"):
                 continue
             try:
-                rate = round(api_reseller_unit_price(item), 4)
+                rate = round(amount_from_egp(api_reseller_unit_price(item), user_currency(uid)), 4)
                 minimum, maximum = int(item.get("min", 1)), int(item.get("max", 100000))
             except (TypeError, ValueError):
                 continue
@@ -1519,7 +1552,8 @@ def customer_smm_api():
         return jsonify(result)
 
     if action == "balance":
-        return jsonify({"balance": round(float(user.get("topup", 0) or 0), 2), "currency": "EGP"})
+        cur = user_currency(uid)
+        return jsonify({"balance": round(amount_from_egp(float(user.get("topup", 0) or 0), cur), 2), "currency": cur})
 
     if action == "add":
         sid = str(payload.get("service", "")).strip()
@@ -1554,6 +1588,7 @@ def customer_smm_api():
             if old:
                 return jsonify({"order": old.get("no"), "status": old.get("status"), "duplicate": True})
         total = round(unit_price * qty / 1000, 2)
+        total_currency = round(amount_from_egp(total, user_currency(uid)), 2)
         if total <= 0:
             return api_json_error("Order amount is invalid", 409)
         current = get_user(uid)
@@ -1572,7 +1607,7 @@ def customer_smm_api():
             "supplier_service_id": item.get("supplier_service_id", ""),
             "api_enabled": False, "supplier_order_id": "", "status": "pending",
             "api_source": True, "api_client_order_id": client_ref,
-            "api_unit_price_per_1000": unit_price, "pricing_tier": "reseller_25pct_min_1_5"
+            "api_unit_price_per_1000": unit_price, "currency": user_currency(uid), "api_total_currency": total_currency, "pricing_tier": "reseller_25pct_min_1_5"
         }
         pending = get_list("topreach:pending_orders")
         pending.append(order)
@@ -1745,6 +1780,21 @@ def mods_kb():
     kb.append([{"text": "⬅ لوحة الأدمن", "callback_data": "admin_back"}])
     return kb
 def handle_cb(uid, cid, mid, data):
+    if data == "currency_menu":
+        edit(cid, mid, currency_menu_text(uid), currency_menu_kb(uid)); return
+    if data.startswith("currency_set:"):
+        chosen = data.split(":", 1)[1]
+        if chosen not in ("EGP", "USD"): return
+        if chosen == "USD" and currency_fx_rate() <= 0:
+            ok, error = refresh_usd_egp(force=True)
+            if not ok or currency_fx_rate() <= 0:
+                edit(cid, mid, "⚠️ تعذر الحصول على سعر صرف الدولار الآن. حاول مرة أخرى لاحقًا.", currency_menu_kb(uid)); return
+        account = get_user(uid)
+        account["currency"] = chosen
+        account["currency_updated_at"] = int(time.time())
+        save_user(account)
+        edit(cid, mid, "✅ تم حفظ عملتك: " + chosen + "\\nيمكنك تغييرها في أي وقت من زرار العملة.", currency_menu_kb(uid))
+        return
     if data == "lang_menu":
         language_menu(cid); return
     if data.startswith("lang_set:"):
@@ -1840,7 +1890,8 @@ def handle_cb(uid, cid, mid, data):
         edit(cid, mid, txt, [[{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
     if data == "account_back":
         account = get_user(uid)
-        edit(cid,mid,f"👤 <b>حسابك</b>\n🆔 <code>{esc(uid)}</code>\n💰 <b>رصيدك:</b> {float(account.get('topup',0) or 0):.2f} ج\n🔒 الرصيد المحجوز: {float(account.get('held',0) or 0):.2f} ج",[[{"text":"🔌 قسم API","callback_data":"menu_api"}],[{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]]); return
+        cur = user_currency(uid)
+        edit(cid,mid,f"👤 <b>حسابك</b>\n🆔 <code>{esc(uid)}</code>\n💱 العملة: {cur}\n💰 <b>رصيدك:</b> {esc(money(account.get('topup',0), cur))}\n🔒 الرصيد المحجوز: {esc(money(account.get('held',0), cur))}",[[{"text":"🔌 قسم API","callback_data":"menu_api"}],[{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]]); return
     if data == "admin_mods":
         edit(cid, mid, f"👥 <b>المشرفين: {len(get_mods())}</b>\n\nالأدمن فقط يقدر يضيف ويحذف مشرفين.", mods_kb()); return
     if data == "mod_add":
@@ -2438,7 +2489,8 @@ def handle_cb(uid, cid, mid, data):
         kb = []
         key = __import__("hashlib").sha1((str(pl) + "\0" + str(sub)).encode("utf-8")).hexdigest()[:12]
         for item in chunk:
-            kb.append([{"text": f"{plat_emoji(pl)} {esc(item['name'])} - {esc(item['price'])} ج / 1000", "callback_data": f"servp:{item['id']}|{page}"}])
+            shown_price = money(item.get("price", 0), user_currency(uid))
+            kb.append([{"text": f"{plat_emoji(pl)} {esc(item['name'])} - {esc(shown_price)} / 1000", "callback_data": f"servp:{item['id']}|{page}"}])
 
         if total_pages > 1:
             nav = []
@@ -2460,7 +2512,7 @@ def handle_cb(uid, cid, mid, data):
         s = next((x for x in get_services() if x["id"] == sid), None)
         if not s or s.get("hidden") or is_sub_hidden(s["platform"], s.get("sub", "")): return
         key = __import__("hashlib").sha1((str(s["platform"]) + "\0" + str(s.get("sub", ""))).encode("utf-8")).hexdigest()[:12]
-        edit(cid, mid, service_card(s), [[{"text": "🛒 اطلب الآن", "callback_data": f"buy:{sid}"}], [{"text": "⬅ رجوع", "callback_data": f"subp:{key}:{page}"}]])
+        edit(cid, mid, service_card(s, uid), [[{"text": "🛒 اطلب الآن", "callback_data": f"buy:{sid}"}], [{"text": "⬅ رجوع", "callback_data": f"subp:{key}:{page}"}]])
     elif data.startswith("buy:"):
         sid = data[4:]; s = next((x for x in get_services() if x["id"] == sid), None)
         if not s or s.get("hidden"): return
@@ -2475,14 +2527,15 @@ def handle_cb(uid, cid, mid, data):
         if st.get("step") != "order_confirm": edit(cid, mid, "الطلب انتهى."); return
         s = next((x for x in get_services() if x["id"] == st["sid"]), None)
         if not s or s.get("hidden"): edit(cid, mid, "الخدمة مش موجودة."); return
-        total = round(s["price"] * st["qty"] / 1000, 2); u = get_user(uid); avail = u["topup"]
-        if avail < total: edit(cid, mid, f"❌ رصيدك مش كافي.\nالمتاح: {esc(avail)} ج\nالمطلوب: {esc(total)} ج"); return
+        total = round(s["price"] * st["qty"] / 1000, 2); u = get_user(uid); avail = float(u.get("topup", 0) or 0)
+        cur = user_currency(uid)
+        if avail < total: edit(cid, mid, f"❌ رصيدك مش كافي.\nالمتاح: {esc(money(avail, cur))}\nالمطلوب: {esc(money(total, cur))}"); return
         u["topup"] -= total; u["held"] = u.get("held", 0) + total; save_user(u)
         no = next_no()
-        ord_obj = {"no": no, "uid": uid, "sid": st["sid"], "name": s["name"], "link": st["link"], "qty": st["qty"], "total": total, "estimated_cost": round(float(s.get("cost", 0)) * st["qty"] / 1000, 2), "actual_cost": None, "profit": None, "supplier": s.get("supplier", "manual"), "supplier_service_id": s.get("supplier_service_id", ""), "api_enabled": False, "supplier_order_id": "", "status": "pending"}
+        ord_obj = {"no": no, "uid": uid, "sid": st["sid"], "name": s["name"], "link": st["link"], "qty": st["qty"], "total": total, "estimated_cost": round(float(s.get("cost", 0)) * st["qty"] / 1000, 2), "actual_cost": None, "profit": None, "supplier": s.get("supplier", "manual"), "supplier_service_id": s.get("supplier_service_id", ""), "api_enabled": False, "supplier_order_id": "", "status": "pending", "currency": cur}
         lst = get_list("topreach:pending_orders"); lst.append(ord_obj); save_list("topreach:pending_orders", lst)
         save_all_order(dict(ord_obj))
-        clear_state(uid); edit(cid, mid, f"⏳ <b>تم استلام طلبك #{no} بنجاح، وجارٍ تجهيز طلبك.</b>\n\n🛒 {esc(s['name'])}\n🔗 {esc(st['link'])}\n📊 الكمية: {esc(st['qty'])}\n💰 المبلغ المحجوز: {esc(total)} ج")
+        clear_state(uid); edit(cid, mid, f"⏳ <b>تم استلام طلبك #{no} بنجاح، وجارٍ تجهيز طلبك.</b>\n\n🛒 {esc(s['name'])}\n🔗 {esc(st['link'])}\n📊 الكمية: {esc(st['qty'])}\n💰 المبلغ المحجوز: {esc(money(total, cur))}")
         cfg=supplier_cfg()
         if cfg.get("mode")=="automatic" and s.get("supplier")=="jtsmmpanel" and s.get("api_enabled") and s.get("supplier_service_id"):
             try:
@@ -2536,7 +2589,7 @@ def handle_text(uid, cid, text):
         send(cid, "🚀 <b>خدمات التزويد - اختر المنصة:</b>", kb); return
     if text in ("💰 شحن رصيد", "شحن رصيد", "💰 Add Funds", "Add Funds"): send(cid, "💰 <b>شحن رصيد</b>", [[{"text": "🟣 فودافون كاش", "callback_data": "topup_vod"}, {"text": "🟢 اتصالات كاش", "callback_data": "topup_ets"}], [{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
     if text in ("👤 حسابي", "حسابي", "👤 My Account", "My Account"):
-        u = get_user(uid); send(cid, f"👤 <b>حسابك</b>\n🆔 <code>{esc(uid)}</code>\n💰 <b>رصيدك:</b> {esc(u.get('topup', 0))} ج\n\nتقدر تشتري بيه أي خدمة من خدمات التزويد", [[{"text":"🔌 قسم API","callback_data":"menu_api"}], [{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]]); return
+        u = get_user(uid); cur = user_currency(uid); send(cid, f"👤 <b>حسابك</b>\n🆔 <code>{esc(uid)}</code>\n💱 العملة: {cur}\n💰 <b>رصيدك:</b> {esc(money(u.get('topup', 0), cur))}\n\nتقدر تشتري بيه أي خدمة من خدمات التزويد", [[{"text":"🔌 قسم API","callback_data":"menu_api"}], [{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]]); return
     if text in ("📋 طلباتي", "طلباتي", "📋 My Orders", "My Orders"):
         u = get_user(uid); po = [x for x in get_list("topreach:pending_orders") if str(x.get("uid")) == str(uid)]
         txt = ""
@@ -2547,6 +2600,8 @@ def handle_text(uid, cid, text):
     if text in ("🌐 تابعنا", "تابعنا", "🌐 Follow us", "Follow us"):
         send(cid, "🌐 <b>تابع TopReach على منصاتنا الرسمية:</b>\n\nاختر المنصة لفتح صفحتنا الرسمية.", [[{"text": "✈️ قناة Telegram الرسمية", "url": "https://t.me/TopReachPanel"}], [{"text": "📘 صفحة Facebook الرسمية", "url": "https://www.facebook.com/TopReachPanel"}]])
         return
+    if text in ("💱 العملة", "💱 Currency", "Currency"):
+        send(cid, currency_menu_text(uid), currency_menu_kb(uid)); return
     if text in ("🌐 اللغة / Language", "🌐 Language", "Language"):
         language_menu(cid); return
     if text in ("🔌 قسم API", "قسم API", "API", "🔌 API"):
@@ -2737,8 +2792,9 @@ def handle_text(uid, cid, text):
         s = next((x for x in get_services() if x["id"] == st["sid"]), None)
         if not s or s.get("hidden"): send(cid, "الخدمة مش موجودة."); clear_state(uid); return
         if qty < s.get("min", 1) or qty > s.get("max", 100000): send(cid, f"❌ الكمية لازم تكون من {esc(s.get('min', 1))} لـ {esc(s.get('max', 100000))}"); return
-        total = round(s["price"] * qty / 1000, 2); st["qty"] = qty; st["step"] = "order_confirm"; save_state(uid, st)
-        send(cid, f"📋 <b>تأكيد الطلب</b>\n\n🛒 {esc(s['name'])}\n{'🆔 المعرف' if st.get('input_type') == 'username' else '🔗 الرابط'}: {esc(st['link'])}\n📊 الكمية: {esc(qty)}\n💰 الإجمالي: {esc(total)} ج", [[{"text": "✅ تأكيد", "callback_data": "confirm_order"}, {"text": "❌ إلغاء", "callback_data": "cancel_order"}]])
+        total = round(s["price"] * qty / 1000, 2); st["qty"] = qty; st["step"] = "order_confirm"; st["currency"] = user_currency(uid); save_state(uid, st)
+        shown_total = money(total, st["currency"])
+        send(cid, f"📋 <b>تأكيد الطلب</b>\n\n🛒 {esc(s['name'])}\n{'🆔 المعرف' if st.get('input_type') == 'username' else '🔗 الرابط'}: {esc(st['link'])}\n📊 الكمية: {esc(qty)}\n💰 الإجمالي: {esc(shown_total)}", [[{"text": "✅ تأكيد", "callback_data": "confirm_order"}, {"text": "❌ إلغاء", "callback_data": "cancel_order"}]])
     elif step == "add_name": st["name"] = text.strip()[:80]; st["step"] = "add_platform"; save_state(uid, st); send(cid, "ابعت اسم المنصة بالانجليزي؟ مثال: " + "Insta" + "gram")
     elif step == "add_platform":
         found = find_plat(text, True)
