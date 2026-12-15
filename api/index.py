@@ -741,7 +741,7 @@ def import_all_supplier_services():
                 # Preserve the existing local sale price during automatic matching.
                 target["supplier_price_mode"] = "manual"
                 target["supplier_linked_at"] = int(time.time())
-                target["desc"] = (str(target.get("desc") or "")[:350] + f"\\nربط تلقائي ذكي من JTSMMPANEL: {sid}").strip()
+                target["desc"] = (str(target.get("desc") or "")[:350] + f"\nربط تلقائي ذكي من JTSMMPANEL: {sid}").strip()
                 auto_linked += 1
                 continue
 
@@ -859,8 +859,8 @@ def service_card(s):
     if any(marker.lower() in desc.lower() for marker in internal_markers):
         desc = "خدمة تزويد متاحة عبر TopReach."
     service_code = str(s.get("supplier_service_id") or "").strip()
-    code_line = f"🆔 <b>كود الخدمة:</b> <code>{esc(service_code)}</code>\\n" if service_code else ""
-    return f"━━━━━━━━━━━━━━\\n{plat_emoji(s['platform'])} <b>{esc(s['name'])}</b>\\n━━━━━━━━━━━━━━\\n\\n{code_line}📱 <b>المنصة:</b> {esc(ar_platform(s['platform']))}\\n📂 <b>القسم:</b> {esc(s.get('sub', ''))}\\n💰 <b>السعر لكل 1000:</b> {esc(s['price'])} ج\\n📊 <b>الحد:</b> من {esc(s.get('min', 1))} لـ {esc(s.get('max', 100000))}\\n\\n📝 <b>الوصف:</b>\\n{esc(desc)}\\n\\n⚠ تأكد من صحة الرابط قبل الطلب.\\n\\n📌 <b>ملاحظات هامة:</b>\\n• لا تقم بتقديم طلب آخر على نفس الرابط حتى يتم إكمال الطلب الحالي بالكامل.\\n• إذا واجهت أي مشاكل، يرجى الاتصال بفريق الدعم لدينا للحصول على المساعدة.\\n• لا تطلب محتوىً لحسابات خاصة أو روابط خاصة. لن تتم معالجة طلبات المحتوى الخاص، وقد لا تكون مؤهلة للاسترداد.\\n\\nلأي استفسار، يُرجى التواصل مع {support_link()}."
+    code_line = f"🆔 <b>كود الخدمة:</b> <code>{esc(service_code)}</code>\n" if service_code else ""
+    return f"━━━━━━━━━━━━━━\n{plat_emoji(s['platform'])} <b>{esc(s['name'])}</b>\n━━━━━━━━━━━━━━\n\n{code_line}📱 <b>المنصة:</b> {esc(ar_platform(s['platform']))}\n📂 <b>القسم:</b> {esc(s.get('sub', ''))}\n💰 <b>السعر لكل 1000:</b> {esc(s['price'])} ج\n📊 <b>الحد:</b> من {esc(s.get('min', 1))} لـ {esc(s.get('max', 100000))}\n\n📝 <b>الوصف:</b>\n{esc(desc)}\n\n⚠ تأكد من صحة الرابط قبل الطلب.\n\n📌 <b>ملاحظات هامة:</b>\n• لا تقم بتقديم طلب آخر على نفس الرابط حتى يتم إكمال الطلب الحالي بالكامل.\n• إذا واجهت أي مشاكل، يرجى الاتصال بفريق الدعم لدينا للحصول على المساعدة.\n• لا تطلب محتوىً لحسابات خاصة أو روابط خاصة. لن تتم معالجة طلبات المحتوى الخاص، وقد لا تكون مؤهلة للاسترداد.\n\nلأي استفسار، يُرجى التواصل مع {support_link()}."
 @log_slow("platform_menu_build")
 def plats_kb(prefix="plat:"):
     kb = []; row = []
@@ -1767,7 +1767,7 @@ def handle_cb(uid, cid, mid, data):
         if start+size<len(choices): nav.append({"text":"التالي ➡","callback_data":f"api_link_page:{sid}:{page+1}"})
         if nav: kb.append(nav)
         kb.append([{"text":"⬅ تفاصيل خدمة المورد","callback_data":f"api_svc:{sid}"}])
-        edit(cid,mid,f"🔗 <b>ربط خدمة موجودة</b>\\n\\nخدمة المورد: <b>{esc(ar_service_text(provider.get('name')))}</b>\\nمعرف المورد: <code>{esc(sid)}</code>\\n\\nاختار الخدمة الموجودة في متجرك لربطها بها. السعر الحالي للعملاء لن يتغير.\\nالخدمات المتاحة: {len(choices)}\\nالصفحة: {page+1}",kb)
+        edit(cid,mid,f"🔗 <b>ربط خدمة موجودة</b>\n\nخدمة المورد: <b>{esc(ar_service_text(provider.get('name')))}</b>\nمعرف المورد: <code>{esc(sid)}</code>\n\nاختار الخدمة الموجودة في متجرك لربطها بها. السعر الحالي للعملاء لن يتغير.\nالخدمات المتاحة: {len(choices)}\nالصفحة: {page+1}",kb)
     elif data.startswith("api_link:"):
         parts=data.split(":")
         if len(parts)<3: edit(cid,mid,"بيانات الربط غير مكتملة."); return
@@ -1797,9 +1797,9 @@ def handle_cb(uid, cid, mid, data):
         target["api_enabled"]=True
         target["supplier_price_mode"]="manual"
         target["supplier_linked_at"]=int(time.time())
-        target["desc"]=(str(target.get("desc") or "")[:350]+f"\\nربط JTSMMPANEL: {sid}").strip()
+        target["desc"]=(str(target.get("desc") or "")[:350]+f"\nربط JTSMMPANEL: {sid}").strip()
         save_services(services)
-        edit(cid,mid,f"✅ <b>تم ربط الخدمة بنجاح</b>\\n\\n🛍 خدمة متجرك: {esc(target.get('name'))} (#{esc(local_id)})\\n🔗 معرف المورد: <code>{esc(sid)}</code>\\n💸 تكلفة المورد: {cost:.4f} ج / 1000\\n💰 سعر البيع الحالي محفوظ كما هو: {float(target.get('price',0) or 0):.2f} ج / 1000\\n\\nأصبح بإمكان API حساب سعر الموزع من تكلفة المورد، ويمكن إرسال الطلب للمورد عند تفعيل الوضع التلقائي.",[[{"text":"⬅ إعدادات المورد","callback_data":"admin_api"}],[{"text":"🛍 إدارة الخدمات","callback_data":"admin_products"}]])
+        edit(cid,mid,f"✅ <b>تم ربط الخدمة بنجاح</b>\n\n🛍 خدمة متجرك: {esc(target.get('name'))} (#{esc(local_id)})\n🔗 معرف المورد: <code>{esc(sid)}</code>\n💸 تكلفة المورد: {cost:.4f} ج / 1000\n💰 سعر البيع الحالي محفوظ كما هو: {float(target.get('price',0) or 0):.2f} ج / 1000\n\nأصبح بإمكان API حساب سعر الموزع من تكلفة المورد، ويمكن إرسال الطلب للمورد عند تفعيل الوضع التلقائي.",[[{"text":"⬅ إعدادات المورد","callback_data":"admin_api"}],[{"text":"🛍 إدارة الخدمات","callback_data":"admin_products"}]])
     elif data.startswith("api_import:"):
         sid=data.split(":",1)[1]; catalog=db_get("topreach:supplier:jtsmmpanel:services",[]); x=next((z for z in catalog if str(z.get("service"))==sid),None)
         if not x: edit(cid,mid,"الخدمة غير موجودة."); return
