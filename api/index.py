@@ -1770,6 +1770,7 @@ def admin_panel(cid):
         kb.append([{"text": "🔑 مستخدمو API", "callback_data": "admin_api_users"}])
         kb.append([{"text": "📊 الأرباح والتقارير", "callback_data": "admin_profit"}])
     if is_admin(uid):
+        kb.append([{"text": "📢 رسالة جماعية", "callback_data": "broadcast_start"}])
         kb.append([{"text": "👥 المشرفين", "callback_data": "admin_mods"}])
         kb.append([{"text": "🧹 تنظيف", "callback_data": "admin_cleanup"}])
         kb.append([{"text": "🗑 مسح كل حاجة", "callback_data": "admin_wipe"}])
@@ -1783,7 +1784,75 @@ def mods_kb():
     kb.append([{"text": "➕ إضافة مشرف", "callback_data": "mod_add"}])
     kb.append([{"text": "⬅ لوحة الأدمن", "callback_data": "admin_back"}])
     return kb
+def broadcast_send_batch(cid, campaign):
+    """Send a small batch per admin action to stay within serverless execution limits."""
+    users = campaign.get("users", [])
+    start = int(campaign.get("index", 0) or 0)
+    end = min(start + 8, len(users))
+    sent_count = int(campaign.get("sent", 0) or 0)
+    failed_count = int(campaign.get("failed", 0) or 0)
+    for target in users[start:end]:
+        response = tg("sendMessage", {"chat_id": str(target), "text": campaign.get("text", "")})
+        try:
+            ok = bool(response and response.status_code == 200 and response.json().get("ok"))
+        except Exception:
+            ok = False
+        if ok: sent_count += 1
+        else: failed_count += 1
+    campaign["index"] = end
+    campaign["sent"] = sent_count
+    campaign["failed"] = failed_count
+    db_set("topreach:broadcast_active", campaign)
+    remaining = max(0, len(users) - end)
+    if remaining:
+        send(cid, f"📢 <b>جاري إرسال الرسالة الجماعية</b>\n\n✅ تم الإرسال: {sent_count}\n⚠️ تعذّر الإرسال: {failed_count}\n⏳ المتبقي: {remaining}", [[{"text":"▶️ متابعة الإرسال","callback_data":"broadcast_next"}], [{"text":"⏹ إيقاف الحملة","callback_data":"broadcast_cancel"}]])
+    else:
+        db_set("topreach:broadcast_active", {})
+        send(cid, f"✅ <b>انتهى إرسال الرسالة الجماعية</b>\n\n👥 إجمالي المستخدمين: {len(users)}\n✅ تم الإرسال بنجاح: {sent_count}\n⚠️ تعذّر الإرسال: {failed_count}", [[{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}]])
+
 def handle_cb(uid, cid, mid, data):
+    if data.startswith("broadcast_"):
+        if not is_admin(uid):
+            edit(cid, mid, "❌ الخاصية دي متاحة للأدمن الرئيسي فقط.")
+            return
+        if data == "broadcast_start":
+            active = db_get("topreach:broadcast_active", {})
+            if isinstance(active, dict) and active.get("users") and int(active.get("index", 0) or 0) < len(active.get("users", [])):
+                edit(cid, mid, "⚠️ فيه حملة إرسال قائمة بالفعل. كمّلها أو أوقفها أولاً.", [[{"text":"▶️ متابعة الإرسال","callback_data":"broadcast_next"}], [{"text":"⏹ إيقاف الحملة","callback_data":"broadcast_cancel"}]])
+                return
+            clear_state(uid)
+            save_state(uid, {"step":"broadcast_text"})
+            edit(cid, mid, "📢 <b>رسالة جماعية</b>\n\nابعت نص الرسالة اللي عايز توصل لكل مستخدمي البوت. تقدر تضيف إيموجي وروابط.")
+            return
+        if data == "broadcast_confirm":
+            campaign = db_get("topreach:broadcast_draft", {})
+            if not isinstance(campaign, dict) or not campaign.get("text"):
+                edit(cid, mid, "❌ مفيش رسالة جاهزة للإرسال. ابدأ من جديد من لوحة الأدمن.")
+                return
+            users = db_get("topreach:users", [])
+            users = list(dict.fromkeys(str(x) for x in users if str(x).strip()))
+            if not users:
+                edit(cid, mid, "⚠️ مفيش مستخدمين مسجلين في البوت.")
+                return
+            campaign.update({"users":users, "index":0, "sent":0, "failed":0, "started_at":int(time.time())})
+            db_set("topreach:broadcast_active", campaign)
+            db_set("topreach:broadcast_draft", {})
+            broadcast_send_batch(cid, campaign)
+            return
+        if data == "broadcast_next":
+            campaign = db_get("topreach:broadcast_active", {})
+            if not isinstance(campaign, dict) or not campaign.get("users"):
+                edit(cid, mid, "مفيش حملة إرسال متوقفة أو معلقة.")
+                return
+            broadcast_send_batch(cid, campaign)
+            return
+        if data == "broadcast_cancel":
+            campaign = db_get("topreach:broadcast_active", {})
+            db_set("topreach:broadcast_active", {})
+            sent_count = int(campaign.get("sent", 0) or 0) if isinstance(campaign, dict) else 0
+            remaining = max(0, len(campaign.get("users", [])) - int(campaign.get("index", 0) or 0)) if isinstance(campaign, dict) else 0
+            edit(cid, mid, f"⏹ تم إيقاف الحملة.\nتم إرسالها إلى: {sent_count}\nلم يتم إرسالها إلى: {remaining}")
+            return
     if data == "currency_menu":
         edit(cid, mid, currency_menu_text(uid), currency_menu_kb(uid)); return
     if data.startswith("currency_set:"):
@@ -2623,6 +2692,7 @@ def handle_text(uid, cid, text):
         "search_user": "search", "search_order_no": "search",
         "api_key": "owner", "api_fx": "owner", "api_import_price": "owner",
         "order_supplier_id": "orders", "order_actual_cost": "orders",
+        "broadcast_text": "owner",
         "add_name": "products", "add_platform": "products", "add_sub": "products",
         "add_price": "products", "add_min": "products", "add_max": "products",
         "add_desc": "products", "add_cost": "products",
@@ -2636,6 +2706,23 @@ def handle_text(uid, cid, text):
             send(cid, "❌ انتهت صلاحيتك لتنفيذ هذا الإجراء. افتح لوحة الإدارة من جديد.")
             return
     if not step: send(cid, "استخدم القائمة بالأسفل.", bottom=True); return
+    if step == "broadcast_text":
+        if not is_admin(uid):
+            clear_state(uid)
+            send(cid, "❌ الخاصية دي متاحة للأدمن الرئيسي فقط.")
+            return
+        message_text = text.strip()
+        if not message_text:
+            send(cid, "❌ الرسالة لا يمكن أن تكون فارغة. ابعت نص الرسالة.")
+            return
+        if len(message_text) > 4000:
+            send(cid, "❌ الرسالة طويلة جدًا. الحد الأقصى 4000 حرف.")
+            return
+        clear_state(uid)
+        db_set("topreach:broadcast_draft", {"text":message_text, "created_at":int(time.time())})
+        users_count = len(list(dict.fromkeys(str(x) for x in db_get("topreach:users", []) if str(x).strip())))
+        send(cid, f"👁 <b>معاينة الرسالة الجماعية</b>\n\n{esc(message_text)}\n\n👥 عدد المستخدمين المستهدفين حاليًا: {users_count}\n\nهل تؤكد بدء الإرسال؟", [[{"text":"✅ تأكيد الإرسال","callback_data":"broadcast_confirm"}], [{"text":"❌ إلغاء","callback_data":"broadcast_cancel"}]])
+        return
     if step == "mod_add_id":
         if not text.strip().isdigit(): send(cid, "❌ ابعت ID أرقام بس."); return
         if text.strip() == str(ADMIN_ID): send(cid, "❌ ده ID الأدمن نفسه."); return
