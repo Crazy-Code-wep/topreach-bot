@@ -863,6 +863,14 @@ def api_services_page(page=0):
     if nav: kb.append(nav)
     kb.append([{"text":"⬅ إعدادات المورد","callback_data":"admin_api"}])
     return kb, f"📥 <b>خدمات JTSMMPANEL</b>\nإجمالي الخدمات المحفوظة: {len(catalog)}\nاختر خدمة لعرض تفاصيلها وربطها بمتجرك.\nالصفحة: {page+1}"
+def main_menu_kb():
+    return [
+        [{"text": "🚀 خدمات التزويد", "callback_data": "menu_services"}],
+        [{"text": "💰 شحن رصيد", "callback_data": "menu_topup"}, {"text": "👤 حسابي", "callback_data": "account_back"}],
+        [{"text": "📋 طلباتي", "callback_data": "menu_orders"}, {"text": "🔌 قسم API", "callback_data": "menu_api"}],
+        [{"text": "🌐 تابعنا", "url": "https://t.me/TopReachPanel"}, {"text": "📘 Facebook", "url": "https://www.facebook.com/TopReachPanel"}],
+        [{"text": "🆘 الدعم", "url": SUPPORT_URL}],
+    ]
 BOTTOM_KB = {"keyboard": [[{"text": "🏠 القائمة"}, {"text": "🚀 خدمات التزويد"}, {"text": "📋 طلباتي"}], [{"text": "💰 شحن رصيد"}, {"text": "👤 حسابي"}], [{"text": "🌐 تابعنا"}, {"text": "🆘 الدعم"}]], "resize_keyboard": True, "is_persistent": True}
 BOTTOM_TEXTS = {"🏠 القائمة", "القائمة", "🚀 خدمات التزويد", "خدمات التزويد", "📋 طلباتي", "طلباتي", "💰 شحن رصيد", "شحن رصيد", "👤 حسابي", "حسابي", "🌐 تابعنا", "تابعنا", "🆘 الدعم", "الدعم"}
 def send(cid, text, kb=None, bottom=False):
@@ -1457,9 +1465,24 @@ def handle_cb(uid, cid, mid, data):
         if data == "api_hide":
             edit(cid,mid,user_api_text(uid, False),user_api_kb(uid, False)); return
         edit(cid,mid,user_api_text(uid),user_api_kb(uid)); return
+    if data == "menu_home":
+        edit(cid, mid, "🏠 <b>القائمة الرئيسية - TopReach</b>\n\nاختار القسم اللي محتاجه:", main_menu_kb()); return
+    if data == "menu_topup":
+        edit(cid, mid, "💰 <b>شحن رصيد</b>\nاختار وسيلة الشحن:", [[{"text": "🟣 فودافون كاش", "callback_data": "topup_vod"}, {"text": "🟢 اتصالات كاش", "callback_data": "topup_ets"}], [{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
+    if data == "menu_orders":
+        account = get_user(uid)
+        pending = [x for x in get_list("topreach:pending_orders") if str(x.get("uid")) == str(uid)]
+        txt = ""
+        if pending:
+            txt += "⏳ <b>طلبات معلقة:</b>\\n" + "\\n".join([f"- #{esc(x.get('no'))} {esc(x.get('name','خدمة'))} - {esc(x.get('total',0))} ج (محجوز)" for x in pending]) + "\\n\\n"
+        if not account.get("orders") and not pending:
+            txt = "📦 مفيش طلبات."
+        elif account.get("orders"):
+            txt += "✅ <b>طلبات مكتملة:</b>\\n" + "\\n".join([f"- #{esc(o.get('no'))} {esc(o.get('name','خدمة'))} - {esc(o.get('total',0))} ج" for o in account.get("orders", [])])
+        edit(cid, mid, txt, [[{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
     if data == "account_back":
         account = get_user(uid)
-        edit(cid,mid,f"👤 <b>حسابك</b>\n🆔 <code>{esc(uid)}</code>\n💰 <b>رصيدك:</b> {float(account.get('topup',0) or 0):.2f} ج\n🔒 الرصيد المحجوز: {float(account.get('held',0) or 0):.2f} ج",[[{"text":"🔌 قسم API","callback_data":"menu_api"}],[{"text":"⬅ القائمة الرئيسية","callback_data":"menu_services"}]]); return
+        edit(cid,mid,f"👤 <b>حسابك</b>\\n🆔 <code>{esc(uid)}</code>\\n💰 <b>رصيدك:</b> {float(account.get('topup',0) or 0):.2f} ج\\n🔒 الرصيد المحجوز: {float(account.get('held',0) or 0):.2f} ج",[[{"text":"🔌 قسم API","callback_data":"menu_api"}],[{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]]); return
     if data == "admin_mods":
         edit(cid, mid, f"👥 <b>المشرفين: {len(get_mods())}</b>\n\nالأدمن فقط يقدر يضيف ويحذف مشرفين.", mods_kb()); return
     if data == "mod_add":
@@ -2145,20 +2168,22 @@ def handle_text(uid, cid, text):
             if is_admin(uid): wipe_all(); send(cid, "✅ اتمسح كل حاجة.")
             else: send(cid, "❌ انت مش أدمن.")
             return
-    if text in ("🏠 القائمة", "القائمة", "🚀 خدمات التزويد", "خدمات التزويد"):
+    if text in ("🏠 القائمة", "القائمة"):
+        send(cid, "🏠 <b>القائمة الرئيسية - TopReach</b>\\n\\nاختار القسم اللي محتاجه:", main_menu_kb()); return
+    if text in ("🚀 خدمات التزويد", "خدمات التزويد"):
         kb = customer_plats_page(0)
         if not kb: send(cid, "🛒 <b>المتجر فاضي</b>"); return
         send(cid, "🚀 <b>خدمات التزويد - اختر المنصة:</b>", kb); return
-    if text in ("💰 شحن رصيد", "شحن رصيد"): send(cid, "💰 <b>شحن رصيد</b>", [[{"text": "🟣 فودافون كاش", "callback_data": "topup_vod"}, {"text": "🟢 اتصالات كاش", "callback_data": "topup_ets"}]]); return
+    if text in ("💰 شحن رصيد", "شحن رصيد"): send(cid, "💰 <b>شحن رصيد</b>", [[{"text": "🟣 فودافون كاش", "callback_data": "topup_vod"}, {"text": "🟢 اتصالات كاش", "callback_data": "topup_ets"}], [{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
     if text in ("👤 حسابي", "حسابي"):
-        u = get_user(uid); send(cid, f"👤 <b>حسابك</b>\n🆔 <code>{esc(uid)}</code>\n💰 <b>رصيدك:</b> {esc(u.get('topup', 0))} ج\n\nتقدر تشتري بيه أي خدمة من خدمات التزويد", [[{"text":"🔌 قسم API","callback_data":"menu_api"}]]); return
+        u = get_user(uid); send(cid, f"👤 <b>حسابك</b>\n🆔 <code>{esc(uid)}</code>\n💰 <b>رصيدك:</b> {esc(u.get('topup', 0))} ج\n\nتقدر تشتري بيه أي خدمة من خدمات التزويد", [[{"text":"🔌 قسم API","callback_data":"menu_api"}], [{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]]); return
     if text in ("📋 طلباتي", "طلباتي"):
-        u = get_user(uid); po = [x for x in get_list("topreach:pending_orders") if str(x["uid"]) == str(uid)]
+        u = get_user(uid); po = [x for x in get_list("topreach:pending_orders") if str(x.get("uid")) == str(uid)]
         txt = ""
-        if po: txt += "⏳ <b>طلبات معلقة:</b>\n" + "\n".join([f"- #{esc(x.get('no'))} {esc(x['name'])} - {esc(x['total'])} ج (محجوز)" for x in po]) + "\n\n"
-        if not u["orders"] and not po: txt = "📦 مفيش طلبات."
-        elif u["orders"]: txt += "✅ <b>طلبات مكتملة:</b>\n" + "\n".join([f"- #{esc(o.get('no'))} {esc(o['name'])} - {esc(o['total'])} ج" for o in u["orders"]])
-        send(cid, txt); return
+        if po: txt += "⏳ <b>طلبات معلقة:</b>\n" + "\n".join([f"- #{esc(x.get('no'))} {esc(x.get('name','خدمة'))} - {esc(x.get('total',0))} ج (محجوز)" for x in po]) + "\n\n"
+        if not u.get("orders") and not po: txt = "📦 مفيش طلبات."
+        elif u.get("orders"): txt += "✅ <b>طلبات مكتملة:</b>\n" + "\n".join([f"- #{esc(o.get('no'))} {esc(o.get('name','خدمة'))} - {esc(o.get('total',0))} ج" for o in u.get("orders", [])])
+        send(cid, txt, [[{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
     if text in ("🌐 تابعنا", "تابعنا"):
         send(cid, "🌐 <b>تابع TopReach على منصاتنا الرسمية:</b>\n\nاختر المنصة لفتح صفحتنا الرسمية.", [[{"text": "✈️ قناة Telegram الرسمية", "url": "https://t.me/TopReachPanel"}], [{"text": "📘 صفحة Facebook الرسمية", "url": "https://www.facebook.com/TopReachPanel"}]])
         return
