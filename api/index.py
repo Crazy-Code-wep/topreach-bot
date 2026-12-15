@@ -950,6 +950,37 @@ def reseller_ledger_api():
                     "currency": "EGP", "transactions": reseller_ledger(rid)[-100:][::-1]})
 
 
+
+@app.route("/reseller", methods=["GET"])
+def reseller_portal():
+    page = r'''<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TopReach Reseller</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b1020;color:#eef2ff;font:15px system-ui,Arial}.wrap{max-width:980px;margin:30px auto;padding:16px}.hero,.card{background:#151d32;border:1px solid #293653;border-radius:18px;padding:20px;margin-bottom:16px}.hero h1{margin:0 0 8px;color:#9c8cff}.muted{color:#aab6d0}input,select,button{font:inherit;border-radius:10px;padding:12px;border:1px solid #394969;background:#0c1427;color:#fff;width:100%;margin:6px 0}button{background:#7057e8;border:0;font-weight:700;cursor:pointer}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}.metric{font-size:26px;font-weight:800;color:#b5a8ff}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#0c1427;padding:12px;border-radius:10px}.hidden{display:none}.row{display:flex;gap:8px}.row>*{flex:1}@media(max-width:520px){.wrap{margin:8px auto}.row{display:block}}
+</style><div class="wrap"><header class="hero"><h1>TopReach Reseller</h1><div class="muted">لوحة إدارة الموزعين وشحن الرصيد — الجنيه المصري EGP</div></header>
+<section class="card"><h3>دخول الموزع</h3><input id="key" placeholder="أدخل API Key الخاص بك" type="password"><button onclick="login()">دخول وعرض الحساب</button><div id="loginMsg" class="muted"></div></section>
+<section id="dash" class="hidden"><div class="grid"><div class="card"><div class="muted">رصيد المحفظة</div><div class="metric" id="balance">—</div><div>EGP</div></div><div class="card"><div class="muted">حالة الحساب</div><div class="metric">نشط</div><div class="muted">TopReach API v2</div></div></div>
+<div class="card"><h3>طلب شحن رصيد</h3><input id="amount" type="number" min="10" step=".01" placeholder="المبلغ بالجنيه"><select id="method"><option value="manual">تحويل يدوي</option><option value="proof">إرسال إثبات التحويل</option></select><input id="proof" placeholder="رقم العملية / مرجع التحويل / تفاصيل الإثبات"><button onclick="topup()">إرسال طلب الشحن</button><div id="topMsg" class="muted"></div></div>
+<div class="card"><h3>سجل المحفظة</h3><button onclick="ledger()">تحديث السجل</button><pre id="history">—</pre></div>
+<div class="card"><h3>ربط موقعك أو نظامك</h3><pre>POST /api/v2
+Authorization: Bearer YOUR_API_KEY
+action=services | balance | add | status</pre><div class="muted">مفتاحك سري. لا تشاركه ولا تضعه في كود واجهة الموقع العام.</div></div></section>
+<section class="card"><h3>إدارة TopReach</h3><input id="adminToken" type="password" placeholder="TOPREACH_RESELLER_ADMIN_TOKEN"><button onclick="adminLoad()">فتح أدوات الإدارة</button><div id="admin" class="hidden"><div class="row"><input id="newName" placeholder="اسم الموزع"><input id="margin" type="number" value="20" placeholder="هامش السعر %"></div><button onclick="createReseller()">إنشاء موزع ومفتاح API</button><pre id="newKey"></pre><button onclick="adminRefresh()">تحديث الموزعين وطلبات الشحن</button><pre id="adminData"></pre><div class="row"><input id="rid" placeholder="معرف الموزع"><input id="adjAmount" type="number" min=".01" step=".01" placeholder="المبلغ"></div><div class="row"><select id="adjMode"><option value="credit">إضافة رصيد</option><option value="debit">خصم رصيد</option></select><input id="adjNote" placeholder="سبب العملية"></div><button onclick="adjust()">تنفيذ التسوية</button><input id="topupNo" type="number" placeholder="رقم طلب الشحن"><div class="row"><button onclick="decide('approve')">موافقة على الشحن</button><button onclick="decide('reject')">رفض الشحن</button></div></div></section>
+</div><script>
+let apiKey="";
+const el=id=>document.getElementById(id);
+async function call(url,body,admin=false){let h={"Content-Type":"application/json"};if(admin)h["X-TopReach-Admin-Token"]=el("adminToken").value;else h["Authorization"]="Bearer "+apiKey;let r=await fetch(url,{method:body?"POST":"GET",headers:h,body:body?JSON.stringify(body):undefined});let d=await r.json();if(!r.ok)throw Error(d.error||"حدث خطأ");return d}
+async function login(){apiKey=el("key").value.trim();try{let d=await call("/reseller/ledger");el("dash").classList.remove("hidden");el("balance").textContent=Number(d.balance).toFixed(2);el("loginMsg").textContent="تم تسجيل الدخول";ledger()}catch(e){el("loginMsg").textContent=e.message}}
+async function ledger(){try{let d=await call("/reseller/ledger");el("balance").textContent=Number(d.balance).toFixed(2);el("history").textContent=JSON.stringify(d.transactions,null,2)}catch(e){el("history").textContent=e.message}}
+async function topup(){try{let d=await call("/reseller/topup",{amount:el("amount").value,method:el("method").value,proof:el("proof").value});el("topMsg").textContent="تم إرسال طلب الشحن رقم "+d.request_id+" وهو قيد المراجعة."}catch(e){el("topMsg").textContent=e.message}}
+async function adminLoad(){try{await call("/reseller/admin/list",null,true);el("admin").classList.remove("hidden");adminRefresh()}catch(e){alert(e.message)}}
+async function adminRefresh(){try{let a=await call("/reseller/admin/list",null,true),b=await call("/reseller/admin/topups",null,true);el("adminData").textContent="الموزعون:\n"+JSON.stringify(a.resellers,null,2)+"\nطلبات الشحن المعلقة:\n"+JSON.stringify(b.requests,null,2)}catch(e){alert(e.message)}}
+async function createReseller(){try{let d=await call("/reseller/admin/create",{name:el("newName").value,margin_pct:el("margin").value},true);el("newKey").textContent=JSON.stringify(d,null,2);adminRefresh()}catch(e){alert(e.message)}}
+async function adjust(){try{let d=await call("/reseller/admin/adjust",{reseller_id:el("rid").value,amount:el("adjAmount").value,mode:el("adjMode").value,note:el("adjNote").value},true);alert("الرصيد الجديد: "+d.balance);adminRefresh()}catch(e){alert(e.message)}}
+async function decide(decision){try{let d=await call("/reseller/admin/topups/"+el("topupNo").value+"/decision",{decision},true);alert("تم تحديث طلب الشحن: "+d.status);adminRefresh()}catch(e){alert(e.message)}}
+</script></html>'''
+    return Response(page, mimetype="text/html; charset=utf-8")
+
+
 @app.route("/", methods=["GET", "POST"])
 @app.route("/webhook", methods=["GET", "POST"])
 @app.route("/api/index", methods=["GET", "POST"])
