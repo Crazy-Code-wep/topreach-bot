@@ -1617,9 +1617,10 @@ def handle_cb(uid, cid, mid, data):
             kb.append([{"text":f"🔗 #{sid} | {rate:g}$ | {cost:.3f}ج","callback_data":f"match_pick:{local_id}:{sid}"}])
         kb.append([{"text":"⬅ خدمات غير مربوطة","callback_data":"match_report:0"}])
         details=f"🛍 <b>الخدمة المحلية #{esc(local_id)}</b>\n{esc(local.get('name'))}\nالمنصة: {esc(ar_platform(local.get('platform')))} | القسم: {esc(local.get('sub',''))}\nسعر العميل الحالي: {float(local.get('price',0) or 0):.2f} ج / 1000\n"
-        if not matches: details+="\n⚠️ لم أجد مرشحًا مطابقًا على نفس المنصة وبنفس نوع الخدمة."
+        if not matches: details+="\n⚠️ لم أجد خدمات لدى المورد تحمل نوع الخدمة نفسه. قد يكون اسم الخدمة أو تصنيفها مختلفًا."
         for i,(score,p,platform,sub,rate,cost,minimum,maximum) in enumerate(matches,1):
-            details+=f"\n\n<b>المرشح {i}</b> — نفس نوع الخدمة\n{esc(ar_service_text(p.get('name')))}\nID المورد: <code>{esc(p.get('service'))}</code> | {esc(ar_platform(platform))} / {esc(ar_service_text(sub))}\nسعر المورد: {rate:g} USD | التكلفة: {cost:.4f} ج / 1000\nالحدود: {minimum} - {maximum}"
+            shown_platform = ar_platform(platform) if platform else "غير محددة"
+            details+=f"\n\n<b>المرشح {i}</b>\n{esc(ar_service_text(p.get('name')))}\nID المورد: <code>{esc(p.get('service'))}</code>\nالمنصة: {esc(shown_platform)} | القسم: {esc(ar_service_text(sub))}\nتصنيف المورد الأصلي: {esc(p.get('category') or 'غير محدد')}\nالنوع الأصلي: {esc(p.get('type') or 'غير محدد')}\nسعر المورد: {rate:g} USD | التكلفة: {cost:.4f} ج / 1000\nالحدود: {minimum} - {maximum}
         edit(cid,mid,details,kb)
     elif data.startswith("match_pick:"):
         if not is_admin(uid): edit(cid,mid,"❌ غير مسموح."); return
