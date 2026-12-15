@@ -578,29 +578,65 @@ def _service_match_score(local_item, provider_name, provider_sub, provider_type)
     return 0.82 + min(0.18, overlap * 0.9)
 
 
+def _provider_service_section(item, fallback=""):
+    """Infer a useful customer-facing section from provider category and service title."""
+    name = str(item.get("name") or "")
+    category = str(item.get("category") or "")
+    service_type = str(item.get("type") or "")
+    hay = unicodedata.normalize("NFKC", " ".join((name, category, service_type))).lower()
+    rules = (
+        (("followers", "follower", "subscribers", "subscriber", "متابع", "مشترك"), "متابعين"),
+        (("likes", "like", "reactions", "reaction", "إعجاب", "اعجابات", "تفاعل"), "إعجابات وتفاعلات"),
+        (("views", "view", "مشاهد", "مشاهدة"), "مشاهدات"),
+        (("comments", "comment", "تعليق"), "تعليقات"),
+        (("shares", "share", "مشاركة"), "مشاركات"),
+        (("members", "member", "أعضاء", "عضو"), "أعضاء"),
+        (("live stream", "livestream", "live viewers", "بث مباشر"), "بث مباشر"),
+        (("website traffic", "web traffic", "site traffic", "زيارات الموقع", "ترافيك الموقع"), "زيارات الموقع"),
+        (("reviews", "review", "تقييم", "مراجعات"), "تقييمات ومراجعات"),
+        (("downloads", "download", "تنزيل", "تحميل"), "تحميلات"),
+        (("watch time", "ساعات مشاهدة", "وقت مشاهدة"), "ساعات المشاهدة"),
+        (("stories", "story", "ستوري", "قصص"), "مشاهدات القصص"),
+        (("saves", "save", "حفظ"), "حفظ"),
+        (("votes", "vote", "تصويت"), "تصويت"),
+        (("traffic", "زيارات", "زيارة"), "زيارات الموقع"),
+    )
+    for words, section in rules:
+        for word in words:
+            if re.fullmatch(r"[a-z ]+", word):
+                if re.search(r"(?<![a-z])" + re.escape(word) + r"(?![a-z])", hay):
+                    return section
+            elif word in hay:
+                return section
+    fallback = ar_service_text(fallback or "")
+    generic = {"", "خدمات", "خدمات أخرى", "default", "other", "others", "services", "egypt services", "usa services"}
+    if fallback.lower() not in generic and not re.fullmatch(r"(?:خدمات\s*)?(?:أخرى|عام|افتراضي)", fallback):
+        return fallback[:40]
+    return "خدمات متنوعة"
+
+
 def _provider_platform_guess(item):
     category = str(item.get("category") or "")
     service_name = str(item.get("name") or "")
     service_type = str(item.get("type") or "خدمات")
     platform, sub = split_supplier_category(category, service_type)
+    inferred_sub = _provider_service_section(item, sub)
     if platform and platform in PLAT_EMOJI:
-        # Website traffic categories often include country/target labels.
         if platform == "Website Traffic":
-            detail = re.sub(r"(?i)^website\s*traffic\s*", "", category).strip(" -:|")
-            return platform, ("زيارات الموقع" + (f" • {ar_service_text(detail)}" if detail else ""))
-        return platform, sub
+            return platform, "زيارات الموقع"
+        return platform, inferred_sub
     hay = " ".join((category, service_name, service_type)).lower()
     for alias in PLAT_ALIASES_SORTED:
         if re.search(r"(?<![a-z])" + re.escape(alias) + r"(?![a-z])", hay):
             canonical = PLAT_ALIASES[alias]
             if canonical == "Website Traffic":
                 return canonical, "زيارات الموقع"
-            return canonical, (sub or service_type or "خدمات")
+            return canonical, inferred_sub
     arabic = (("فيسبوك","Facebook"),("انستجرام","Instagram"),("إنستجرام","Instagram"),("تيك توك","TikTok"),("يوتيوب","YouTube"),("تليجرام","Telegram"),("إكس","Twitter"),("واتساب","WhatsApp"))
     for label, canonical in arabic:
         if label in hay:
             return canonical, (sub or service_type or "خدمات")
-    return None, (sub or service_type or "خدمات")
+    return None, inferred_sub
 
 def _provider_follower_candidate(provider):
     """Broad fallback for provider follower services with different wording."""
