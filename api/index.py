@@ -756,7 +756,7 @@ def reseller_menu_text(uid):
     if not item: return "👤 <b>حساب الموزع</b>\\nلا يوجد حساب موزع مرتبط بحسابك. تواصل مع الإدارة."
     return f"👤 <b>حساب الموزع</b>\\n🆔 <code>{esc(rid)}</code>\\n💰 الرصيد: <b>{float(item.get('balance',0) or 0):.2f} ج</b>\\n📈 هامش السعر: {float(item.get('margin_pct',0) or 0):.2f}%"
 def reseller_admin_kb():
-    return [[{"text":"➕ إنشاء موزع","callback_data":"reseller_create"}],[{"text":"👥 قائمة الموزعين","callback_data":"reseller_list"}],[{"text":"💳 طلبات شحن الموزعين","callback_data":"reseller_topups"}],[{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}]]
+    return [[{"text":"➕ إنشاء موزع","callback_data":"reseller_create"}],[{"text":"👥 قائمة الموزعين","callback_data":"reseller_list"}],[{"text":"💳 طلبات شحن الموزعين","callback_data":"reseller_topups"}],[{"text":"💰 تعديل رصيد موزع","callback_data":"reseller_adjust"}],[{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}]]
 def reseller_user_kb():
     return [[{"text":"💰 رصيدي","callback_data":"reseller_balance"}],[{"text":"➕ طلب شحن","callback_data":"reseller_topup"}],[{"text":"📜 سجل المعاملات","callback_data":"reseller_ledger"}],[{"text":"🔌 تعليمات API","callback_data":"reseller_api_help"}]]
 
@@ -1041,9 +1041,9 @@ def mods_kb():
     kb.append([{"text": "⬅ لوحة الأدمن", "callback_data": "admin_back"}])
     return kb
 def handle_cb(uid, cid, mid, data):
-    adm = ("admin_", "ao_filter:", "cat_view:", "cat_toggle:", "cat_del:", "cat_rename:", "cat_emoji:", "cat_add_new", "ao_ok:", "ao_no:", "mplat:", "mserv:", "mdel:", "medit_", "at_ok:", "at_no:", "del:", "sub_toggle:", "svc_toggle:", "svc_input:", "mod_", "admin_mods", "ao_view:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_profit", "admin_api", "api_", "admin_resellers", "reseller_create", "reseller_list", "reseller_topups", "reseller_topup_view:", "reseller_topup_decide:")
+    adm = ("admin_", "ao_filter:", "cat_view:", "cat_toggle:", "cat_del:", "cat_rename:", "cat_emoji:", "cat_add_new", "ao_ok:", "ao_no:", "mplat:", "mserv:", "mdel:", "medit_", "at_ok:", "at_no:", "del:", "sub_toggle:", "svc_toggle:", "svc_input:", "mod_", "admin_mods", "ao_view:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_profit", "admin_api", "api_", "admin_resellers", "reseller_create", "reseller_list", "reseller_topups", "reseller_topup_view:", "reseller_topup_decide:", "reseller_adjust")
     if data.startswith(adm):
-        if data.startswith(("mod_", "admin_mods", "admin_wipe", "admin_cleanup", "admin_profit", "admin_api", "api_", "admin_resellers", "reseller_create", "reseller_list", "reseller_topups", "reseller_topup_view:", "reseller_topup_decide:")) and not is_admin(uid):
+        if data.startswith(("mod_", "admin_mods", "admin_wipe", "admin_cleanup", "admin_profit", "admin_api", "api_", "admin_resellers", "reseller_create", "reseller_list", "reseller_topups", "reseller_topup_view:", "reseller_topup_decide:", "reseller_adjust")) and not is_admin(uid):
             edit(cid, mid, "❌ انت مش أدمن."); return
         if data.startswith(("ao_ok:", "ao_no:", "ao_view:", "ao_filter:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_orders")) and not has_perm(uid, "orders"):
             edit(cid, mid, "❌ ماعندكش صلاحية الطلبات."); return
@@ -1061,6 +1061,8 @@ def handle_cb(uid, cid, mid, data):
             edit(cid, mid, "❌ انت مش أدمن."); return
     if data == "admin_resellers":
         edit(cid,mid,"🤝 <b>إدارة الموزعين</b>",reseller_admin_kb()); return
+    if data == "reseller_adjust":
+        save_state(uid,{"step":"reseller_adjust_id"}); edit(cid,mid,"ابعت Telegram ID للموزع المراد تعديل رصيده:"); return
     if data == "reseller_create":
         save_state(uid,{"step":"reseller_create_id"}); edit(cid,mid,"ابعت Telegram ID للموزع:"); return
     if data == "reseller_list":
@@ -1635,7 +1637,7 @@ def handle_text(uid, cid, text):
         "add_name": "products", "add_platform": "products", "add_sub": "products",
         "add_price": "products", "add_min": "products", "add_max": "products",
         "add_desc": "products", "add_cost": "products",
-        "reseller_create_id": "owner", "reseller_create_name": "owner", "reseller_create_margin": "owner",
+        "reseller_create_id": "owner", "reseller_create_name": "owner", "reseller_create_margin": "owner", "reseller_adjust_id": "owner", "reseller_adjust_amount": "owner",
     }
     required = step_permissions.get(step)
     if required:
@@ -1645,6 +1647,25 @@ def handle_text(uid, cid, text):
             send(cid, "❌ انتهت صلاحيتك لتنفيذ هذا الإجراء. افتح لوحة الإدارة من جديد.")
             return
     if not step: send(cid, "استخدم القائمة بالأسفل.", bottom=True); return
+    if step == "reseller_adjust_id":
+        target=text.strip(); rid,item=reseller_for_telegram(target)
+        if not item: send(cid,"❌ لا يوجد موزع مرتبط بالـ Telegram ID ده."); return
+        st["target_id"]=target; st["reseller_id"]=rid; st["step"]="reseller_adjust_amount"; save_state(uid,st)
+        send(cid,f"رصيد {esc(item.get('name'))} الحالي: {float(item.get('balance',0) or 0):.2f} ج\\nابعت قيمة التعديل: رقم موجب للإضافة أو سالب للخصم. مثال: 250 أو -100"); return
+    if step == "reseller_adjust_amount":
+        try: delta=float(text.strip().replace(",",".")) 
+        except: send(cid,"❌ ابعت رقم صحيح، مثل 250 أو -100."); return
+        if not delta or abs(delta)>1000000: send(cid,"❌ قيمة التعديل غير صالحة."); return
+        store=reseller_store(); item=store.get(st.get("reseller_id"))
+        if not item: clear_state(uid); send(cid,"الموزع غير موجود."); return
+        balance=round(float(item.get("balance",0) or 0),2)
+        if balance+delta<0: send(cid,"❌ لا يمكن خصم مبلغ أكبر من الرصيد الحالي."); return
+        item["balance"]=round(balance+delta,2); store[item["id"]]=item; save_reseller_store(store)
+        reseller_record_tx(item["id"],"admin_adjustment",delta,"Manual admin wallet adjustment")
+        target=st.get("target_id"); clear_state(uid)
+        send(cid,f"✅ تم تعديل رصيد {esc(item.get('name'))}.\\nالرصيد الجديد: <b>{item['balance']:.2f} ج</b>")
+        send(target,f"💰 تم تعديل رصيد حساب الموزع الخاص بك.\\nقيمة التعديل: {delta:+.2f} ج\\nالرصيد الحالي: {item['balance']:.2f} ج")
+        return
     if step == "reseller_create_id":
         target=text.strip()
         if not target.isdigit(): send(cid,"❌ Telegram ID لازم يكون أرقام."); return
