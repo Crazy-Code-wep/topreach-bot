@@ -761,24 +761,36 @@ def api_user_by_key(raw):
             return None
     return None
 
-def user_api_text(uid):
+def user_api_text(uid, show_key=False):
     user = get_user(uid)
     has_key = bool(user.get("api_key_hash"))
+    saved_key = str(user.get("api_key", "") or "")
+    key_line = ""
+    if has_key and not saved_key:
+        key_line = "\n\n⚠️ المفتاح الحالي أُنشئ قبل تحديث النظام ولا يمكن استرجاعه. أنشئ مفتاحًا جديدًا مرة واحدة."
+    elif saved_key and show_key:
+        key_line = "\n\n🔑 <b>مفتاح API الخاص بك:</b>\n<code>" + esc(saved_key) + "</code>"
+    elif saved_key:
+        key_line = "\n\n🔐 مفتاحك محفوظ بأمان داخل حسابك. اضغط «إظهار المفتاح» لعرضه أو «نسخ المفتاح» لنسخه."
     return (
         "🔌 <b>TopReach API</b>\n\n"
         f"الحالة: {'🟢 مفعّل' if has_key and user.get('api_enabled', True) else '⚪ غير مفعّل'}\n"
         f"💰 رصيد API: <b>{float(user.get('topup', 0) or 0):.2f} ج</b>\n"
         "يتم استخدام نفس رصيد حسابك العادي؛ أي طلب من موقعك يُخصم من محفظتك هنا.\n\n"
         f"🔗 API URL:\n<code>{esc(request.host_url.rstrip('/') + '/api/v2')}</code>\n"
-        "🔐 المصادقة: <code>key</code> أو <code>Authorization: Bearer</code>\n\n"
-        + ("لديك مفتاح API محفوظ. يمكنك إظهار حالة المفتاح أو إنشاء مفتاح جديد (المفتاح القديم سيتوقف)." if has_key else "لم تنشئ مفتاح API بعد.")
+        "🔐 المصادقة: <code>key</code> أو <code>Authorization: Bearer</code>"
+        + key_line
+        + ("\n\n⚠️ إنشاء مفتاح جديد يلغي المفتاح القديم فورًا." if has_key else "\n\nلم تنشئ مفتاح API بعد.")
     )
 
-def user_api_kb(uid):
+def user_api_kb(uid, show_key=False):
     user = get_user(uid)
     rows = []
     if user.get("api_key_hash"):
-        rows.append([{"text":"🔄 إنشاء مفتاح جديد وإلغاء القديم","callback_data":"api_generate"}])
+        if user.get("api_key"):
+            rows.append([{"text":"🙈 إخفاء المفتاح" if show_key else "👁 إظهار المفتاح","callback_data":"api_hide" if show_key else "api_show"}])
+            rows.append([{"text":"📋 نسخ المفتاح","copy_text":{"text":str(user.get("api_key"))}}])
+        rows.append([{"text":"🔄 تغيير المفتاح (إلغاء القديم)","callback_data":"api_rotate_confirm"}])
     else:
         rows.append([{"text":"🔑 توليد مفتاح API الخاص بي","callback_data":"api_generate"}])
     rows.append([{"text":"🔄 تحديث الحالة والرصيد","callback_data":"api_status"}])
@@ -1040,7 +1052,7 @@ def mods_kb():
 def handle_cb(uid, cid, mid, data):
     adm = ("admin_", "ao_filter:", "cat_view:", "cat_toggle:", "cat_del:", "cat_rename:", "cat_emoji:", "cat_add_new", "ao_ok:", "ao_no:", "mplat:", "mserv:", "mdel:", "medit_", "at_ok:", "at_no:", "del:", "sub_toggle:", "svc_toggle:", "svc_input:", "mod_", "admin_mods", "ao_view:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_profit", "admin_api", "api_", "admin_api_users", "api_user_toggle:")
     if data.startswith(adm) and data not in ("api_status", "api_generate"):
-        if data.startswith(("mod_", "admin_mods", "admin_wipe", "admin_cleanup", "admin_profit", "admin_api", "api_", "admin_api_users", "api_user_toggle:")) and not is_admin(uid):
+        if data.startswith(("mod_", "admin_mods", "admin_wipe", "admin_cleanup", "admin_profit", "admin_api", "api_user_toggle:")) and not is_admin(uid):
             edit(cid, mid, "❌ انت مش أدمن."); return
         if data.startswith(("ao_ok:", "ao_no:", "ao_view:", "ao_filter:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_orders")) and not has_perm(uid, "orders"):
             edit(cid, mid, "❌ ماعندكش صلاحية الطلبات."); return
@@ -1074,17 +1086,30 @@ def handle_cb(uid, cid, mid, data):
         account["api_admin_disabled"] = not account["api_enabled"]
         save_user(account)
         edit(cid,mid,f"تم {'تفعيل' if account['api_enabled'] else 'إيقاف'} API للمستخدم <code>{esc(target)}</code>.",[[{"text":"⬅ مستخدمو API","callback_data":"admin_api_users"}]]); return
-    if data in ("menu_api", "api_status", "api_generate"):
-        if data == "api_generate":
-            account = get_user(uid)
+    if data in ("menu_api", "api_status", "api_generate", "api_show", "api_hide", "api_rotate_confirm", "api_rotate_yes", "api_rotate_no"):
+        account = get_user(uid)
+        if data == "api_generate" and account.get("api_key_hash"):
+            if account.get("api_key"):
+                edit(cid,mid,"⚠️ لديك مفتاح API بالفعل. لتغييره يجب تأكيد إلغاء المفتاح الحالي أولًا.",[[{"text":"🔄 نعم، أريد تغيير المفتاح","callback_data":"api_rotate_confirm"}],[{"text":"⬅ رجوع","callback_data":"menu_api"}]]); return
+            edit(cid,mid,"⚠️ المفتاح القديم غير قابل للاسترجاع لأنه أُنشئ قبل تحديث النظام. يمكنك إنشاء مفتاح بديل؛ المفتاح القديم سيتوقف بعد التأكيد.",[[{"text":"🔄 إنشاء مفتاح بديل","callback_data":"api_rotate_confirm"}],[{"text":"⬅ رجوع","callback_data":"menu_api"}]]); return
+        if data == "api_rotate_confirm":
+            edit(cid,mid,"⚠️ <b>تأكيد تغيير مفتاح API</b>\n\nسيتم إلغاء المفتاح الحالي فورًا، وأي موقع يستخدمه سيفقد الاتصال حتى تضع المفتاح الجديد. هل تريد المتابعة؟",[[{"text":"✅ نعم، غيّر المفتاح","callback_data":"api_rotate_yes"}],[{"text":"❌ لا، احتفظ بالمفتاح الحالي","callback_data":"api_rotate_no"}]]); return
+        if data == "api_rotate_no":
+            edit(cid,mid,user_api_text(uid),user_api_kb(uid)); return
+        if data in ("api_generate", "api_rotate_yes"):
             if account.get("api_admin_disabled"):
                 edit(cid,mid,"⛔ تم إيقاف API لحسابك من الإدارة. تواصل مع الدعم لإعادة تفعيله.",user_api_kb(uid)); return
             raw = API_KEY_PREFIX + secrets.token_urlsafe(32)
+            account["api_key"] = raw
             account["api_key_hash"] = api_key_hash(raw)
             account["api_enabled"] = True
             account["api_key_created_at"] = int(time.time())
             save_user(account)
-            edit(cid,mid,"🔑 <b>تم إنشاء مفتاح API الخاص بك</b>\n\n<code>"+esc(raw)+"</code>\n\n⚠️ انسخه واحفظه الآن؛ لن نعرض المفتاح كاملًا مرة أخرى. إنشاء مفتاح جديد يلغي المفتاح السابق فورًا.\n\n"+user_api_text(uid),user_api_kb(uid)); return
+            edit(cid,mid,"✅ <b>تم حفظ مفتاح API في حسابك.</b> يمكنك الرجوع للقسم في أي وقت لعرضه أو نسخه.\n\n"+user_api_text(uid, True),user_api_kb(uid, True)); return
+        if data == "api_show":
+            edit(cid,mid,user_api_text(uid, True),user_api_kb(uid, True)); return
+        if data == "api_hide":
+            edit(cid,mid,user_api_text(uid, False),user_api_kb(uid, False)); return
         edit(cid,mid,user_api_text(uid),user_api_kb(uid)); return
     if data == "account_back":
         account = get_user(uid)
