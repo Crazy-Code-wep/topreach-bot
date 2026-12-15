@@ -526,7 +526,7 @@ def _service_match_score(local_item, provider_name, provider_sub, provider_type)
     local_key -= stop
     provider_key -= stop
     overlap = len(local_key & provider_key) / max(1, len(local_key | provider_key))
-    return 0.72 + min(0.28, overlap * 1.4)
+    return 0.82 + min(0.18, overlap * 0.9)
 
 def import_all_supplier_services():
     catalog = db_get("topreach:supplier:jtsmmpanel:services", [])
