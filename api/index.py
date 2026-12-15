@@ -874,14 +874,20 @@ def main_menu_kb():
 BOTTOM_KB = {"keyboard": [[{"text": "🏠 القائمة"}, {"text": "💰 شحن رصيد"}, {"text": "📋 طلباتي"}], [{"text": "👤 حسابي"}, {"text": "🌐 تابعنا"}], [{"text": "🔌 قسم API"}, {"text": "🆘 الدعم"}]], "resize_keyboard": True, "is_persistent": True}
 BOTTOM_TEXTS = {"🏠 القائمة", "القائمة", "🚀 خدمات التزويد", "خدمات التزويد", "📋 طلباتي", "طلباتي", "💰 شحن رصيد", "شحن رصيد", "👤 حسابي", "حسابي", "🌐 تابعنا", "تابعنا", "🔌 قسم API", "قسم API", "API", "🆘 الدعم", "الدعم"}
 def send(cid, text, kb=None, bottom=False):
+    lang = user_lang(str(cid))
+    text = tr_text(text, lang)
+    kb = tr_keyboard(kb, lang)
     d = {"chat_id": cid, "text": text, "parse_mode": "HTML"}
     if kb: d["reply_markup"] = {"inline_keyboard": kb}
-    if bottom: d["reply_markup"] = BOTTOM_KB
+    if bottom: d["reply_markup"] = customer_bottom_keyboard(str(cid))
     tg("sendMessage", d)
 def edit(cid, mid, text, kb=None):
     # Move every new screen to the end of the chat instead of editing an
     # old message in place. This keeps the active menu visible without
     # scrolling through newer/older conversation messages.
+    lang = user_lang(str(cid))
+    text = tr_text(text, lang)
+    kb = tr_keyboard(kb, lang)
     d = {"chat_id": cid, "text": text, "parse_mode": "HTML"}
     if kb is not None: d["reply_markup"] = {"inline_keyboard": kb}
     sent = tg("sendMessage", d)
@@ -896,6 +902,108 @@ def edit(cid, mid, text, kb=None):
         return tg("editMessageText", fallback)
     tg("deleteMessage", {"chat_id": cid, "message_id": mid})
     return sent
+
+# --- Customer language support (Arabic / English) ---
+def user_lang(uid):
+    if is_admin(uid) or is_mod(uid):
+        return "ar"
+    return "en" if get_user(str(uid)).get("language") == "en" else "ar"
+
+def tr_text(value, lang):
+    if lang != "en" or not isinstance(value, str):
+        return value
+    replacements = [
+        ("🏠 <b>القائمة - اختر المنصة:</b>", "🏠 <b>Menu - Choose a platform:</b>"),
+        ("🚀 <b>خدمات التزويد - اختر المنصة:</b>", "🚀 <b>Services - Choose a platform:</b>"),
+        ("🛒 <b>المتجر فاضي</b>", "🛒 <b>The store is currently empty.</b>"),
+        ("💰 <b>شحن رصيد</b>", "💰 <b>Add Funds</b>"),
+        ("اختار وسيلة الشحن:", "Choose a payment method:"),
+        ("👤 <b>حسابك</b>", "👤 <b>Your Account</b>"),
+        ("💰 <b>رصيدك:</b>", "💰 <b>Balance:</b>"),
+        ("🔒 الرصيد المحجوز:", "🔒 Held balance:"),
+        ("تقدر تشتري بيه أي خدمة من خدمات التزويد", "You can use your balance to purchase any service."),
+        ("⏳ <b>طلبات معلقة:</b>", "⏳ <b>Pending orders:</b>"),
+        ("✅ <b>طلبات مكتملة:</b>", "✅ <b>Completed orders:</b>"),
+        ("📦 مفيش طلبات.", "📦 You have no orders yet."),
+        ("⬅ القائمة الرئيسية", "⬅ Main menu"),
+        ("⬅ المنصات", "⬅ Platforms"),
+        ("⬅ السابق", "⬅ Previous"),
+        ("التالي ➡", "Next ➡"),
+        ("🌐 تابع TopReach على منصاتنا الرسمية:", "🌐 Follow TopReach on our official channels:"),
+        ("اختر المنصة لفتح صفحتنا الرسمية.", "Choose a platform to visit our official page."),
+        ("✈️ قناة Telegram الرسمية", "✈️ Official Telegram Channel"),
+        ("📘 صفحة Facebook الرسمية", "📘 Official Facebook Page"),
+        ("🆘 للتواصل مع", "🆘 Contact "),
+        ("استخدم القائمة بالأسفل.", "Use the menu below."),
+        ("👋 أهلاً بيك في <b>TopReach</b>", "👋 Welcome to <b>TopReach</b>"),
+        ("تم استلام بيانات عملية الدفع بنجاح!", "Your payment details have been received!"),
+        ("جاري مراجعة التحويل والتأكد من استلام المبلغ.", "Your transfer is being reviewed and verified."),
+        ("سيتم تنفيذ طلبك بعد تأكيد الدفع من فريق TopReach.", "Your order will be processed after TopReach confirms the payment."),
+        ("شكراً لثقتك بنا", "Thank you for choosing us"),
+        ("ابعت الرابط المطلوب للخدمة", "Send the link required for this service"),
+        ("اكتب الكمية", "Enter the quantity"),
+        ("📋 <b>تأكيد الطلب</b>", "📋 <b>Confirm Order</b>"),
+        ("📊 الكمية:", "📊 Quantity:"),
+        ("💰 الإجمالي:", "💰 Total:"),
+        ("✅ تأكيد", "✅ Confirm"),
+        ("❌ إلغاء", "❌ Cancel"),
+        ("🟣 فودافون كاش", "🟣 Vodafone Cash"),
+        ("🟢 اتصالات كاش", "🟢 Etisalat Cash"),
+        ("💰 شحن رصيد", "💰 Add Funds"),
+        ("👤 حسابي", "👤 My Account"),
+        ("📋 طلباتي", "📋 My Orders"),
+        ("🏠 القائمة", "🏠 Menu"),
+        ("🌐 اللغة / Language", "🌐 Language"),
+        ("🔌 قسم API", "🔌 API"),
+        ("🆘 الدعم", "🆘 Support"),
+        ("منصات أخرى", "Other Platforms"),
+        ("خدمة تزويد", "Growth Service"),
+    ]
+    out = value
+    for old, new in replacements:
+        out = out.replace(old, new)
+    # Translate known platform names without changing supplier IDs or catalog data.
+    for ar, en in [("إنستجرام","Instagram"),("تيك توك","TikTok"),("فيسبوك","Facebook"),("يوتيوب","YouTube"),("تليجرام","Telegram"),("إكس","X"),("كواي","Kwai"),("ثريدز","Threads"),("سبوتيفاي","Spotify"),("ساوند كلاود","SoundCloud"),("سناب شات","Snapchat"),("ديسكورد","Discord"),("بينتريست","Pinterest"),("لينكد إن","LinkedIn"),("ريديت","Reddit")]:
+        out = out.replace(ar, en)
+    # Reverse common Arabic service labels for English-speaking customers.
+    for ar, en in [("متابعين","Followers"),("متابع","Follower"),("مشتركين","Subscribers"),("مشترك","Subscriber"),("إعجابات","Likes"),("إعجاب","Like"),("مشاهدات","Views"),("مشاهدة","View"),("تعليقات","Comments"),("تعليق","Comment"),("مشاركات","Shares"),("مشاركة","Share"),("أعضاء","Members"),("عضو","Member"),("بدون تعويض","No Refill"),("بدون نقص","No Drop"),("الحد الأقصى","Max"),("الحد الأدنى","Min"),("جودة عالية","High Quality"),("عالمي","Worldwide"),("فوري","Instant"),("مخفي","Hidden"),("أيام","Days"),("يوميًا","Daily"),("سريع","Fast"),("اقتصادي","Cheap"),("مميز","Premium"),("قائمة تشغيل","Playlist"),("تشغيلات","Plays"),("تشغيل","Play"),("جديد","New"),("حقيقيين","Real"),("افتراضي","Default")]:
+        out = out.replace(ar, en)
+    return out
+
+def tr_keyboard(kb, lang):
+    if not kb or lang != "en":
+        return kb
+    result = []
+    for row in kb:
+        new_row = []
+        for button in row:
+            if not isinstance(button, dict):
+                new_row.append(button)
+                continue
+            item = dict(button)
+            if "text" in item:
+                item["text"] = tr_text(item["text"], lang)
+            new_row.append(item)
+        result.append(new_row)
+    return result
+
+def customer_bottom_keyboard(uid):
+    if user_lang(uid) == "en":
+        rows = [[{"text":"🏠 Menu"},{"text":"💰 Add Funds"},{"text":"📋 My Orders"}],
+                [{"text":"👤 My Account"},{"text":"🌐 Follow us"}],
+                [{"text":"🌐 Language"},{"text":"🔌 API"},{"text":"🆘 Support"}]]
+    else:
+        rows = [[{"text":"🏠 القائمة"},{"text":"💰 شحن رصيد"},{"text":"📋 طلباتي"}],
+                [{"text":"👤 حسابي"},{"text":"🌐 تابعنا"}],
+                [{"text":"🌐 اللغة / Language"},{"text":"🔌 قسم API"},{"text":"🆘 الدعم"}]]
+    return {"keyboard": rows, "resize_keyboard": True, "is_persistent": True}
+
+def language_menu(cid):
+    send(cid, "🌐 <b>اختر لغة البوت / Choose your language</b>",
+         [[{"text":"🇪🇬 العربية","callback_data":"lang_set:ar"},
+           {"text":"🇬🇧 English","callback_data":"lang_set:en"}],
+          [{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]])
+
 def service_input_type(s):
     return "username" if str(s.get("input_type", "link")).lower() in ("username", "id", "user", "identifier") else "link"
 def service_input_prompt(s):
@@ -1404,6 +1512,21 @@ def mods_kb():
     kb.append([{"text": "⬅ لوحة الأدمن", "callback_data": "admin_back"}])
     return kb
 def handle_cb(uid, cid, mid, data):
+    if data == "lang_menu":
+        language_menu(cid); return
+    if data.startswith("lang_set:"):
+        chosen = data.split(":", 1)[1]
+        if chosen not in ("ar", "en"):
+            return
+        account = get_user(uid)
+        account["language"] = chosen
+        save_user(account)
+        edit(cid, mid,
+             "✅ تم تغيير اللغة إلى العربية." if chosen == "ar" else "✅ Language changed to English.",
+             [[{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]])
+        # Refresh the persistent reply keyboard in the selected language.
+        send(cid, "🌐 اللغة / Language", bottom=True)
+        return
     adm = ("admin_", "ao_filter:", "cat_view:", "cat_toggle:", "cat_del:", "cat_rename:", "cat_emoji:", "cat_add_new", "ao_ok:", "ao_no:", "mplat:", "mserv:", "mdel:", "medit_", "at_ok:", "at_no:", "del:", "sub_toggle:", "svc_toggle:", "svc_input:", "mod_", "admin_mods", "ao_view:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_profit", "admin_api", "api_", "admin_api_users", "api_user_toggle:")
     if data.startswith(adm) and data not in ("api_status", "api_generate"):
         if data.startswith(("mod_", "admin_mods", "admin_wipe", "admin_cleanup", "admin_profit", "admin_api", "api_user_toggle:")) and not is_admin(uid):
@@ -2170,7 +2293,7 @@ def handle_text(uid, cid, text):
             if is_admin(uid): wipe_all(); send(cid, "✅ اتمسح كل حاجة.")
             else: send(cid, "❌ انت مش أدمن.")
             return
-    if text in ("🏠 القائمة", "القائمة"):
+    if text in ("🏠 القائمة", "القائمة", "🏠 Menu", "Menu"):
         kb = customer_plats_page(0)
         if not kb: send(cid, "🛒 <b>المتجر فاضي</b>"); return
         send(cid, "🏠 <b>القائمة - اختر المنصة:</b>", kb); return
@@ -2178,22 +2301,24 @@ def handle_text(uid, cid, text):
         kb = customer_plats_page(0)
         if not kb: send(cid, "🛒 <b>المتجر فاضي</b>"); return
         send(cid, "🚀 <b>خدمات التزويد - اختر المنصة:</b>", kb); return
-    if text in ("💰 شحن رصيد", "شحن رصيد"): send(cid, "💰 <b>شحن رصيد</b>", [[{"text": "🟣 فودافون كاش", "callback_data": "topup_vod"}, {"text": "🟢 اتصالات كاش", "callback_data": "topup_ets"}], [{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
-    if text in ("👤 حسابي", "حسابي"):
+    if text in ("💰 شحن رصيد", "شحن رصيد", "💰 Add Funds", "Add Funds"): send(cid, "💰 <b>شحن رصيد</b>", [[{"text": "🟣 فودافون كاش", "callback_data": "topup_vod"}, {"text": "🟢 اتصالات كاش", "callback_data": "topup_ets"}], [{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
+    if text in ("👤 حسابي", "حسابي", "👤 My Account", "My Account"):
         u = get_user(uid); send(cid, f"👤 <b>حسابك</b>\n🆔 <code>{esc(uid)}</code>\n💰 <b>رصيدك:</b> {esc(u.get('topup', 0))} ج\n\nتقدر تشتري بيه أي خدمة من خدمات التزويد", [[{"text":"🔌 قسم API","callback_data":"menu_api"}], [{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]]); return
-    if text in ("📋 طلباتي", "طلباتي"):
+    if text in ("📋 طلباتي", "طلباتي", "📋 My Orders", "My Orders"):
         u = get_user(uid); po = [x for x in get_list("topreach:pending_orders") if str(x.get("uid")) == str(uid)]
         txt = ""
         if po: txt += "⏳ <b>طلبات معلقة:</b>\n" + "\n".join([f"- #{esc(x.get('no'))} {esc(x.get('name','خدمة'))} - {esc(x.get('total',0))} ج (محجوز)" for x in po]) + "\n\n"
         if not u.get("orders") and not po: txt = "📦 مفيش طلبات."
         elif u.get("orders"): txt += "✅ <b>طلبات مكتملة:</b>\n" + "\n".join([f"- #{esc(o.get('no'))} {esc(o.get('name','خدمة'))} - {esc(o.get('total',0))} ج" for o in u.get("orders", [])])
         send(cid, txt, [[{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
-    if text in ("🌐 تابعنا", "تابعنا"):
+    if text in ("🌐 تابعنا", "تابعنا", "🌐 Follow us", "Follow us"):
         send(cid, "🌐 <b>تابع TopReach على منصاتنا الرسمية:</b>\n\nاختر المنصة لفتح صفحتنا الرسمية.", [[{"text": "✈️ قناة Telegram الرسمية", "url": "https://t.me/TopReachPanel"}], [{"text": "📘 صفحة Facebook الرسمية", "url": "https://www.facebook.com/TopReachPanel"}]])
         return
-    if text in ("🔌 قسم API", "قسم API", "API"):
+    if text in ("🌐 اللغة / Language", "🌐 Language", "Language"):
+        language_menu(cid); return
+    if text in ("🔌 قسم API", "قسم API", "API", "🔌 API"):
         send(cid, user_api_text(uid), user_api_kb(uid)); return
-    if text in ("🆘 الدعم", "الدعم"): send(cid, f"🆘 للتواصل مع {support_link()}."); return
+    if text in ("🆘 الدعم", "الدعم", "🆘 Support", "Support"): send(cid, f"🆘 للتواصل مع {support_link()}."); return
     st = get_state(uid); step = st.get("step")
     # Re-check authorization on every text step, not only when the admin menu
     # button is opened. This prevents stale moderator/admin states from being
