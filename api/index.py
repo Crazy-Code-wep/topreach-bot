@@ -528,6 +528,53 @@ def _service_match_score(local_item, provider_name, provider_sub, provider_type)
     overlap = len(local_key & provider_key) / max(1, len(local_key | provider_key))
     return 0.82 + min(0.18, overlap * 0.9)
 
+
+def _provider_platform_guess(item):
+    category = str(item.get("category") or "")
+    platform, sub = split_supplier_category(category, item.get("type") or "خدمات")
+    if platform and platform in PLAT_EMOJI:
+        return platform, sub
+    hay = " ".join(str(item.get(k) or "") for k in ("category", "name", "type")).lower()
+    for alias in PLAT_ALIASES_SORTED:
+        if re.search(r"(?<![a-z])" + re.escape(alias) + r"(?![a-z])", hay):
+            return PLAT_ALIASES[alias], (sub or item.get("type") or "خدمات")
+    arabic = (("فيسبوك","Facebook"),("انستجرام","Instagram"),("إنستجرام","Instagram"),("تيك توك","TikTok"),("يوتيوب","YouTube"),("تليجرام","Telegram"),("إكس","Twitter"))
+    for label, canonical in arabic:
+        if label in hay:
+            return canonical, (sub or item.get("type") or "خدمات")
+    return None, (sub or item.get("type") or "خدمات")
+
+def unmatched_service_matches(local_item, limit=3):
+    catalog = db_get("topreach:supplier:jtsmmpanel:services", [])
+    cfg = supplier_cfg()
+    try: fx = float(cfg.get("usd_egp", 0) or 0)
+    except (TypeError, ValueError): fx = 0
+    used = {str(z.get("supplier_service_id") or "") for z in get_services() if z.get("supplier") == "jtsmmpanel"}
+    ranked = []
+    for provider in catalog if isinstance(catalog, list) else []:
+        sid = str(provider.get("service") or "").strip()
+        if not sid or sid in used: continue
+        platform, sub = _provider_platform_guess(provider)
+        if not platform or canonical_platform(local_item.get("platform", "")).lower() != canonical_platform(platform).lower():
+            continue
+        try:
+            rate = float(provider.get("rate", 0) or 0)
+            if rate <= 0: continue
+            cost = round(rate * fx, 4) if fx > 0 else 0
+            minimum = int(float(provider.get("min", 1) or 1))
+            maximum = int(float(provider.get("max", 100000) or 100000))
+        except (TypeError, ValueError):
+            continue
+        name = ar_service_text(provider.get("name") or "")
+        score = _service_match_score(local_item, name, sub, provider.get("type", ""))
+        if score <= 0: continue
+        ranked.append((score, provider, platform, sub, rate, cost, minimum, maximum))
+    ranked.sort(key=lambda z: z[0], reverse=True)
+    return ranked[:limit]
+
+def unmatched_local_services():
+    return [z for z in get_services() if z.get("supplier") != "jtsmmpanel" and not str(z.get("supplier_service_id") or "").strip()]
+
 def import_all_supplier_services():
     catalog = db_get("topreach:supplier:jtsmmpanel:services", [])
     if not isinstance(catalog, list) or not catalog:
@@ -680,6 +727,7 @@ def api_settings_kb():
     return [[{"text":"🔑 إضافة / تغيير API Key","callback_data":"api_set_key"}],
             [{"text":"🧪 اختبار الاتصال والرصيد","callback_data":"api_test"},{"text":"📥 جلب خدمات المورد","callback_data":"api_fetch"}],
             [{"text":"⚡ استيراد كل الخدمات تلقائيًا","callback_data":"api_import_all"}],
+            [{"text":"🧭 تقرير مطابقة الخدمات غير المربوطة","callback_data":"match_report:0"}],
             [{"text":"🔄 تفعيل / تحديث سعر الدولار تلقائيًا","callback_data":"api_auto_fx"}],
             [{"text":"💱 تحديد سعر الدولار يدويًا","callback_data":"api_set_fx"}],
             [{"text":"🖐 تشغيل يدوي" + (" ✅" if mode=="manual" else ""),"callback_data":"api_mode:manual"},{"text":"🤖 تشغيل تلقائي" + (" ✅" if mode=="automatic" else ""),"callback_data":"api_mode:automatic"}],
@@ -1533,6 +1581,79 @@ def handle_cb(uid, cid, mid, data):
             edit(cid,mid,f"✅ <b>اكتمل استيراد ومزامنة الخدمات</b>\n\n📥 خدمات المورد في القائمة: {catalog_total}\n🆕 خدمات جديدة تمت إضافتها: {added}\n🔗 خدمات موجودة تم ربطها تلقائيًا: {auto_linked}\n♻️ خدمات قديمة تم تفعيلها: {activated}\n💰 أسعار خدمات تم تحديثها: {price_updated}\n⏭ خدمات تم تخطيها (مكررة أو بياناتها غير صالحة): {skipped}\n📦 إجمالي خدمات المورد المحفوظة: {current_total}\n\n💰 طريقة التسعير: زيادة {margin:g}% أو ربح أدنى 3 ج لكل 1000 (يُطبّق السعر الأعلى).\n👁 الخدمات الصالحة مفعّلة للظهور للعملاء.",[[{"text":"🛍 إدارة الخدمات","callback_data":"admin_products"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
         except Exception as e:
             edit(cid,mid,"❌ فشل استيراد الخدمات: "+esc(str(e)[:350])+"\n\nلم يتم تأكيد اكتمال العملية. راجع إعدادات المورد ثم أعد المحاولة.",[[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}],[{"text":"📥 جلب خدمات المورد","callback_data":"api_fetch"}]])
+    elif data.startswith("match_report:"):
+        if not is_admin(uid): edit(cid,mid,"❌ غير مسموح."); return
+        try: page=max(0,int(data.split(":",1)[1]))
+        except: page=0
+        locals_unlinked=unmatched_local_services()
+        size=8; start=page*size; chunk=locals_unlinked[start:start+size]
+        kb=[]
+        for local in chunk:
+            matches=unmatched_service_matches(local,1)
+            hint=f" ← مرشح #{matches[0][1].get('service')}" if matches else " ← لا يوجد مرشح واضح"
+            kb.append([{"text":f"#{local.get('id')} {str(local.get('name','خدمة'))[:28]}{hint}","callback_data":f"match_local:{local.get('id')}:0"}])
+        nav=[]
+        if page>0: nav.append({"text":"⬅ السابق","callback_data":f"match_report:{page-1}"})
+        if start+size<len(locals_unlinked): nav.append({"text":"التالي ➡","callback_data":f"match_report:{page+1}"})
+        if nav: kb.append(nav)
+        kb.append([{"text":"⬅ إعدادات المورد","callback_data":"admin_api"}])
+        edit(cid,mid,f"🧭 <b>تقرير مطابقة الخدمات</b>\\n\\nالخدمات المحلية غير المربوطة: {len(locals_unlinked)}\\nاختر خدمة لعرض أفضل 3 مرشحين من المورد. لا يتم أي ربط تلقائي من هذه الشاشة.",kb)
+    elif data.startswith("match_local:"):
+        if not is_admin(uid): edit(cid,mid,"❌ غير مسموح."); return
+        parts=data.split(":"); local_id=parts[1] if len(parts)>1 else ""
+        try: page=max(0,int(parts[2])) if len(parts)>2 else 0
+        except: page=0
+        local=next((z for z in get_services() if str(z.get("id"))==local_id),None)
+        if not local or local.get("supplier")=="jtsmmpanel":
+            edit(cid,mid,"الخدمة المحلية غير موجودة أو مرتبطة بالفعل.",[[{"text":"⬅ التقرير","callback_data":"match_report:0"}]]); return
+        matches=unmatched_service_matches(local,3)
+        kb=[]
+        for score,p,platform,sub,rate,cost,minimum,maximum in matches:
+            sid=str(p.get("service"))
+            kb.append([{"text":f"🔗 #{sid} | {rate:g}$ | {cost:.3f}ج","callback_data":f"match_pick:{local_id}:{sid}"}])
+        kb.append([{"text":"⬅ خدمات غير مربوطة","callback_data":"match_report:0"}])
+        details=f"🛍 <b>الخدمة المحلية #{esc(local_id)}</b>\\n{esc(local.get('name'))}\\nالمنصة: {esc(ar_platform(local.get('platform')))} | القسم: {esc(local.get('sub',''))}\\nسعر العميل الحالي: {float(local.get('price',0) or 0):.2f} ج / 1000\\n"
+        if not matches: details+="\\n⚠️ لم أجد مرشحًا مطابقًا على نفس المنصة وبنفس نوع الخدمة."
+        for i,(score,p,platform,sub,rate,cost,minimum,maximum) in enumerate(matches,1):
+            details+=f"\\n\\n<b>المرشح {i}</b> — تطابق {score*100:.0f}%\\n{esc(ar_service_text(p.get('name')))}\\nID المورد: <code>{esc(p.get('service'))}</code> | {esc(ar_platform(platform))} / {esc(ar_service_text(sub))}\\nسعر المورد: {rate:g} USD | التكلفة: {cost:.4f} ج / 1000\\nالحدود: {minimum} - {maximum}"
+        edit(cid,mid,details,kb)
+    elif data.startswith("match_pick:"):
+        if not is_admin(uid): edit(cid,mid,"❌ غير مسموح."); return
+        parts=data.split(":"); local_id=parts[1] if len(parts)>1 else ""; sid=parts[2] if len(parts)>2 else ""
+        local=next((z for z in get_services() if str(z.get("id"))==local_id),None)
+        catalog=db_get("topreach:supplier:jtsmmpanel:services",[])
+        provider=next((z for z in catalog if str(z.get("service"))==sid),None)
+        if not local or not provider or local.get("supplier")=="jtsmmpanel":
+            edit(cid,mid,"تعذر العثور على الخدمة أو أنها مرتبطة بالفعل."); return
+        matches=unmatched_service_matches(local,100)
+        chosen=next((z for z in matches if str(z[1].get("service"))==sid),None)
+        if not chosen:
+            edit(cid,mid,"المرشح لم يعد متاحًا أو لا يطابق المنصة. أعد فتح التقرير."); return
+        score,p,platform,sub,rate,cost,minimum,maximum=chosen
+        if cost<=0:
+            edit(cid,mid,"⚠️ حدد سعر الدولار من إعدادات المورد أولًا.",[[{"text":"إعدادات المورد","callback_data":"admin_api"}]]); return
+        edit(cid,mid,f"⚠️ <b>تأكيد ربط الخدمة</b>\\n\\nالمحلية: {esc(local.get('name'))} (#{esc(local_id)})\\nالمورد: {esc(ar_service_text(provider.get('name')))}\\nمعرف المورد: <code>{esc(sid)}</code>\\nالتكلفة: {cost:.4f} ج / 1000\\nسعر العميل الذي سيظل كما هو: {float(local.get('price',0) or 0):.2f} ج / 1000\\n\\nهل تؤكد الربط؟",[[{"text":"✅ تأكيد الربط","callback_data":f"match_confirm:{local_id}:{sid}"},{"text":"❌ إلغاء","callback_data":f"match_local:{local_id}:0"}]])
+    elif data.startswith("match_confirm:"):
+        if not is_admin(uid): edit(cid,mid,"❌ غير مسموح."); return
+        parts=data.split(":"); local_id=parts[1] if len(parts)>1 else ""; sid=parts[2] if len(parts)>2 else ""
+        services=get_services(); local=next((z for z in services if str(z.get("id"))==local_id),None)
+        catalog=db_get("topreach:supplier:jtsmmpanel:services",[])
+        provider=next((z for z in catalog if str(z.get("service"))==sid),None)
+        if not local or not provider or local.get("supplier")=="jtsmmpanel" or any(z is not local and z.get("supplier")=="jtsmmpanel" and str(z.get("supplier_service_id"))==sid for z in services):
+            edit(cid,mid,"⚠️ تعذر الربط: الخدمة غير متاحة أو مرتبطة بالفعل."); return
+        cfg=supplier_cfg()
+        try:
+            rate=float(provider.get("rate",0) or 0); fx=float(cfg.get("usd_egp",0) or 0)
+            if rate<=0 or fx<=0: raise ValueError()
+            cost=round(rate*fx,4)
+            minimum=max(1,int(float(provider.get("min",1) or 1)))
+            maximum=max(minimum,int(float(provider.get("max",100000) or 100000)))
+        except (TypeError,ValueError):
+            edit(cid,mid,"⚠️ لا يمكن الربط قبل تحديد سعر الدولار والتأكد من بيانات المورد."); return
+        local.update({"supplier":"jtsmmpanel","supplier_service_id":sid,"supplier_rate_usd":rate,"cost":cost,"min":minimum,"max":maximum,"api_enabled":True,"supplier_price_mode":"manual","supplier_linked_at":int(time.time())})
+        local["desc"]=(str(local.get("desc") or "")[:350]+f"\\nربط JTSMMPANEL من تقرير المطابقة: {sid}").strip()
+        save_services(services)
+        edit(cid,mid,f"✅ <b>تم الربط بنجاح</b>\\nالخدمة: {esc(local.get('name'))} (#{esc(local_id)})\\nكود المورد: <code>{esc(sid)}</code>\\nتكلفة المورد: {cost:.4f} ج / 1000\\nسعر العميل محفوظ دون تغيير: {float(local.get('price',0) or 0):.2f} ج / 1000",[[{"text":"⬅ تقرير المطابقة","callback_data":"match_report:0"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
     elif data.startswith("api_page:"):
         try: page=max(0,int(data.split(":",1)[1]))
         except: page=0
