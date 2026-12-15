@@ -1730,7 +1730,7 @@ def handle_cb(uid, cid, mid, data):
         score,p,platform,sub,rate,cost,minimum,maximum=chosen
         if cost<=0:
             edit(cid,mid,"⚠️ حدد سعر الدولار من إعدادات المورد أولًا.",[[{"text":"إعدادات المورد","callback_data":"admin_api"}]]); return
-        edit(cid,mid,f"⚠️ <b>تأكيد ربط الخدمة</b>\n\nالمحلية: {esc(local.get('name'))} (#{esc(local_id)})\nالمورد: {esc(ar_service_text(provider.get('name')))}\nمعرف المورد: <code>{esc(sid)}</code>\nالتكلفة: {cost:.4f} ج / 1000\nسعر العميل الذي سيظل كما هو: {float(local.get('price',0) or 0):.2f} ج / 1000\n\nهل تؤكد الربط؟",[[{"text":"✅ تأكيد الربط","callback_data":f"match_confirm:{local_id}:{sid}"},{"text":"❌ إلغاء","callback_data":f"match_local:{local_id}:0"}]])
+        edit(cid,mid,f"⚠️ <b>تأكيد ربط الخدمة</b>\n\nالمحلية: {esc(local.get('name'))} (#{esc(local_id)})\nالمورد: {esc(ar_service_text(provider.get('name')))}\nمعرف المورد: <code>{esc(sid)}</code>\nالتكلفة: {cost:.4f} ج / 1000\nسعر العميل بعد الربط: {supplier_sale_price(cost, minimum_profit=2.0):.2f} ج / 1000\n\nهل تؤكد الربط؟",[[{"text":"✅ تأكيد الربط","callback_data":f"match_confirm:{local_id}:{sid}"},{"text":"❌ إلغاء","callback_data":f"match_local:{local_id}:0"}]])
     elif data.startswith("match_confirm:"):
         if not is_admin(uid): edit(cid,mid,"❌ غير مسموح."); return
         parts=data.split(":"); local_id=parts[1] if len(parts)>1 else ""; sid=parts[2] if len(parts)>2 else ""
