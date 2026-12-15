@@ -1792,7 +1792,9 @@ def broadcast_send_batch(cid, campaign):
     sent_count = int(campaign.get("sent", 0) or 0)
     failed_count = int(campaign.get("failed", 0) or 0)
     for target in users[start:end]:
-        response = tg("sendMessage", {"chat_id": str(target), "text": campaign.get("text", "")})
+        message_text = campaign.get("text", "")
+        branded_text = "📢 رسالة من إدارة TopReach\n━━━━━━━━━━━━━━\n\n" + message_text + "\n\n━━━━━━━━━━━━━━\nمع تحيات إدارة TopReach ❤️"
+        response = tg("sendMessage", {"chat_id": str(target), "text": branded_text})
         try:
             ok = bool(response and response.status_code == 200 and response.json().get("ok"))
         except Exception:
