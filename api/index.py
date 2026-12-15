@@ -910,7 +910,8 @@ def customer_smm_api():
             "actual_cost": None, "profit": None, "supplier": item.get("supplier", "manual"),
             "supplier_service_id": item.get("supplier_service_id", ""),
             "api_enabled": False, "supplier_order_id": "", "status": "pending",
-            "api_source": True, "api_client_order_id": client_ref,\n            "api_unit_price_per_1000": unit_price, "pricing_tier": "reseller_25pct_min_1_5"
+            "api_source": True, "api_client_order_id": client_ref,
+            "api_unit_price_per_1000": unit_price, "pricing_tier": "reseller_25pct_min_1_5"
         }
         pending = get_list("topreach:pending_orders")
         pending.append(order)
