@@ -123,9 +123,9 @@ def wipe_all():
     db_set("topreach:all_orders", [])
     db_set("topreach:all_topups", [])
     db_set("topreach:counter", 0)
-PLAT_EMOJI = {"Instagram":"📸","TikTok":"🎶","Facebook":"👥","YouTube":"▶","Telegram":"✈","Twitter":"𝕏","Kwai":"🧡","Threads":"🧵","Spotify":"🎧","SoundCloud":"☁️","Snapchat":"👻","Twitch":"🟣","Discord":"🎮","Pinterest":"📌","LinkedIn":"💼","Reddit":"👽"}
-PLAT_AR = {"Instagram":"إنستجرام","TikTok":"تيك توك","Facebook":"فيسبوك","YouTube":"يوتيوب","Telegram":"تليجرام","Twitter":"إكس","Kwai":"كواي","Threads":"ثريدز","Spotify":"سبوتيفاي","SoundCloud":"ساوند كلاود","Snapchat":"سناب شات","Twitch":"تويتش","Discord":"ديسكورد","Pinterest":"بينتريست","LinkedIn":"لينكد إن","Reddit":"ريديت"}
-PLAT_ALIASES = {"instagram":"Instagram","tik tok":"TikTok","tiktok":"TikTok","facebook":"Facebook","youtube":"YouTube","telegram":"Telegram","twitter":"Twitter","x":"Twitter","x (twitter)":"Twitter","kwai":"Kwai","threads":"Threads","spotify":"Spotify","soundcloud":"SoundCloud","snapchat":"Snapchat","twitch":"Twitch","discord":"Discord","pinterest":"Pinterest","linkedin":"LinkedIn","reddit":"Reddit"}
+PLAT_EMOJI = {"Instagram":"📸","TikTok":"🎶","Facebook":"👥","YouTube":"▶","Telegram":"✈","WhatsApp":"💬","Twitter":"𝕏","Kwai":"🧡","Threads":"🧵","Spotify":"🎧","SoundCloud":"☁️","Snapchat":"👻","Twitch":"🟣","Discord":"🎮","Pinterest":"📌","LinkedIn":"💼","Reddit":"👽"}
+PLAT_AR = {"Instagram":"إنستجرام","TikTok":"تيك توك","Facebook":"فيسبوك","YouTube":"يوتيوب","Telegram":"تليجرام","WhatsApp":"واتساب","Twitter":"إكس","Kwai":"كواي","Threads":"ثريدز","Spotify":"سبوتيفاي","SoundCloud":"ساوند كلاود","Snapchat":"سناب شات","Twitch":"تويتش","Discord":"ديسكورد","Pinterest":"بينتريست","LinkedIn":"لينكد إن","Reddit":"ريديت"}
+PLAT_ALIASES = {"instagram":"Instagram","tik tok":"TikTok","tiktok":"TikTok","facebook":"Facebook","youtube":"YouTube","telegram":"Telegram","whatsapp":"WhatsApp","whats app":"WhatsApp","whats-app":"WhatsApp","واتساب":"WhatsApp","واتس اب":"WhatsApp","twitter":"Twitter","x":"Twitter","x (twitter)":"Twitter","kwai":"Kwai","threads":"Threads","spotify":"Spotify","soundcloud":"SoundCloud","snapchat":"Snapchat","twitch":"Twitch","discord":"Discord","pinterest":"Pinterest","linkedin":"LinkedIn","reddit":"Reddit"}
 # Precompute alias order once; avoid sorting it for every imported service.
 PLAT_ALIASES_SORTED = tuple(sorted(PLAT_ALIASES, key=len, reverse=True))
 def canonical_platform(value):
@@ -148,7 +148,7 @@ def split_supplier_category(category, fallback_type="خدمات"):
         if low.startswith(alias + " "):
             return PLAT_ALIASES[alias], head[len(alias):].strip(" -:|") or fallback_type
     # Handle Arabic platform names in supplier category strings.
-    arabic = {"فيسبوك":"Facebook","إنستجرام":"Instagram","انستجرام":"Instagram","تيك توك":"TikTok","يوتيوب":"YouTube","تليجرام":"Telegram","إكس":"Twitter","كواي":"Kwai","ثريدز":"Threads"}
+    arabic = {"فيسبوك":"Facebook","إنستجرام":"Instagram","انستجرام":"Instagram","تيك توك":"TikTok","يوتيوب":"YouTube","تليجرام":"Telegram","واتساب":"WhatsApp","واتس اب":"WhatsApp","إكس":"Twitter","كواي":"Kwai","ثريدز":"Threads"}
     for label, platform in arabic.items():
         if head == label or head.startswith(label + " "):
             return platform, head[len(label):].strip(" -:|") or fallback_type
@@ -159,7 +159,7 @@ def ar_platform(value):
     return PLAT_AR.get(canonical, ar_service_text(canonical) if "ar_service_text" in globals() else canonical or "منصات أخرى")
 # Keep the exact replacement order, but compile each case-insensitive pattern only once.
 _AR_SERVICE_SWAPS = (
-    ("TikTok","تيك توك"),("Instagram","إنستجرام"),("Facebook","فيسبوك"),("YouTube","يوتيوب"),("Telegram","تليجرام"),("Spotify","سبوتيفاي"),("SoundCloud","ساوند كلاود"),("Snapchat","سناب شات"),("X (Twitter)","إكس"),
+    ("WhatsApp","واتساب"),("TikTok","تيك توك"),("Instagram","إنستجرام"),("Facebook","فيسبوك"),("YouTube","يوتيوب"),("Telegram","تليجرام"),("Spotify","سبوتيفاي"),("SoundCloud","ساوند كلاود"),("Snapchat","سناب شات"),("X (Twitter)","إكس"),
     ("Playlist Followers","متابعين قوائم التشغيل"),("Playlist Plays","تشغيلات قوائم التشغيل"),("Premium Playlist","قوائم تشغيل مميزة"),("Free Plays","تشغيلات مجانية"),("Fast Plays","تشغيلات سريعة"),("Real Audio","استماعات حقيقية"),("Device Targeting","استهداف الأجهزة"),
     ("Playlist","قائمة تشغيل"),("Plays","تشغيلات"),("Play","تشغيل"),("Followers","متابعين"),("Follower","متابع"),("Subscribers","مشتركين"),("Subscriber","مشترك"),
     ("Likes","إعجابات"),("Like","إعجاب"),("Views","مشاهدات"),("View","مشاهدة"),
