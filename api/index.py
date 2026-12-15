@@ -130,12 +130,208 @@ def db_export_all():
                         value = json.loads(value)
                     except (TypeError, ValueError):
                         pass
+                if key == "topreach:restore_draft":
+                    continue
                 exported[key] = value
                 if len(exported) > 20000:
                     raise ValueError("Too many database keys for safe export.")
         if int(cursor) == 0:
             break
     return exported
+
+
+RESTORE_MAX_BYTES = 3 * 1024 * 1024
+RESTORE_MAX_KEYS = 5000
+
+def _restore_scan_keys():
+    cursor = 0
+    found = []
+    while True:
+        cursor, keys = _db_backend_scan(cursor=cursor, count=100)
+        for key in keys or []:
+            key = key.decode("utf-8") if isinstance(key, bytes) else str(key)
+            if key != "topreach:restore_draft":
+                found.append(key)
+                if len(found) > 20000:
+                    raise ValueError("Current database contains too many keys.")
+        if int(cursor) == 0:
+            break
+    return found
+
+def _send_database_backup(database, caption):
+    backup = {
+        "format": "topreach-database-json",
+        "schema_version": DB_SCHEMA_VERSION,
+        "created_at": int(time.time()),
+        "source_backend": DB_BACKEND,
+        "database": database,
+    }
+    payload = json.dumps(backup, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    if len(payload) > 10 * 1024 * 1024:
+        raise ValueError("Backup exceeds the safe Telegram document size limit.")
+    filename = "TopReach-Backup-" + time.strftime("%Y%m%d-%H%M%S", time.gmtime()) + ".json"
+    response = TG_SESSION.post(
+        API + "/sendDocument",
+        data={"chat_id": str(ADMIN_ID), "caption": caption},
+        files={"document": (filename, io.BytesIO(payload), "application/json")},
+        timeout=(5, 25),
+    )
+    result = response.json() if response is not None else {}
+    if not response or not response.ok or not result.get("ok"):
+        raise RuntimeError("Telegram document delivery failed.")
+    return len(payload), len(database)
+
+def handle_restore_upload(uid, cid, document):
+    if not is_admin(uid):
+        send(cid, "❌ استعادة قاعدة البيانات متاحة للأدمن الرئيسي فقط.")
+        return
+    if not redis or REDIS_DOWN:
+        send(cid, "⚠️ اتصال قاعدة البيانات غير متاح. لم يتم استلام النسخة.")
+        return
+    filename = str(document.get("file_name") or "")
+    mime = str(document.get("mime_type") or "").lower()
+    file_size = int(document.get("file_size") or 0)
+    if not filename.lower().endswith(".json") or (mime and mime not in ("application/json", "text/json", "application/octet-stream")):
+        send(cid, "❌ ابعت ملف النسخة الاحتياطية بصيغة JSON فقط.")
+        return
+    if file_size <= 0 or file_size > RESTORE_MAX_BYTES:
+        send(cid, "❌ حجم الملف غير مقبول. الحد الأقصى للاستيراد 3 MB.")
+        return
+    try:
+        meta_response = TG_SESSION.get(API + "/getFile", params={"file_id": document.get("file_id")}, timeout=(5, 15))
+        meta = meta_response.json() if meta_response is not None else {}
+        if not meta_response.ok or not meta.get("ok"):
+            raise ValueError("تعذر الحصول على ملف Telegram.")
+        file_path = str(meta.get("result", {}).get("file_path") or "")
+        if not file_path or ".." in file_path:
+            raise ValueError("مسار الملف غير صالح.")
+        download_url = API.replace("/bot" + BOT_TOKEN, "/file/bot" + BOT_TOKEN, 1) + "/" + file_path
+        file_response = TG_SESSION.get(download_url, timeout=(5, 25))
+        if not file_response.ok:
+            raise ValueError("تعذر تنزيل الملف.")
+        raw = file_response.content
+        if len(raw) > RESTORE_MAX_BYTES:
+            raise ValueError("حجم الملف أكبر من الحد المسموح.")
+        backup = json.loads(raw.decode("utf-8-sig"))
+        if not isinstance(backup, dict) or backup.get("format") != "topreach-database-json":
+            raise ValueError("صيغة النسخة غير معروفة.")
+        if backup.get("schema_version") != DB_SCHEMA_VERSION:
+            raise ValueError("إصدار بنية النسخة غير متوافق مع إصدار البوت الحالي.")
+        database = backup.get("database")
+        if not isinstance(database, dict) or not database:
+            raise ValueError("قسم database فارغ أو غير صالح.")
+        if len(database) > RESTORE_MAX_KEYS:
+            raise ValueError("عدد مفاتيح البيانات أكبر من الحد المسموح.")
+        for key, value in database.items():
+            if not isinstance(key, str) or not key.startswith("topreach:") or key == "topreach:restore_draft":
+                raise ValueError("الملف يحتوي على مفتاح غير مسموح.")
+            # Ensure every value can be safely serialized back to the database.
+            json.dumps(value, ensure_ascii=False, allow_nan=False)
+        staged = {
+            "database": database,
+            "uploaded_at": int(time.time()),
+            "filename": filename[:120],
+            "created_at": backup.get("created_at"),
+            "source_backend": str(backup.get("source_backend") or "unknown")[:40],
+        }
+        staged_json = json.dumps(staged, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        if len(staged_json.encode("utf-8")) > RESTORE_MAX_BYTES:
+            raise ValueError("البيانات بعد التحقق أكبر من الحد المسموح.")
+        redis.set("topreach:restore_draft", staged_json)
+        verify = redis.get("topreach:restore_draft")
+        if isinstance(verify, bytes):
+            verify = verify.decode("utf-8")
+        if not verify:
+            raise RuntimeError("تعذر حفظ النسخة المؤقتة.")
+        db_set("topreach:restore_draft", staged)
+        send(cid,
+             "🔎 <b>تم فحص ملف النسخة الاحتياطية</b>\n\n"
+             f"📄 الملف: {esc(filename)}\n"
+             f"🗂 عدد مفاتيح البيانات: {len(database)}\n"
+             f"🧩 إصدار البيانات: {DB_SCHEMA_VERSION}\n\n"
+             "⚠️ عند التأكيد سيتم استبدال بيانات قاعدة البيانات الحالية ببيانات الملف. "
+             "سيتم إرسال نسخة أمان من البيانات الحالية إليك أولًا.\n\n"
+             "هل تريد المتابعة؟",
+             [[{"text":"✅ تأكيد الاستعادة","callback_data":"db_restore_confirm"}],
+              [{"text":"❌ إلغاء","callback_data":"db_restore_cancel"}]])
+    except Exception as exc:
+        print("[RESTORE_UPLOAD_ERROR] " + type(exc).__name__, flush=True)
+        try:
+            redis.delete("topreach:restore_draft")
+            MEM.pop("topreach:restore_draft", None)
+            MEM_TS.pop("topreach:restore_draft", None)
+        except Exception:
+            pass
+        send(cid, "❌ لم أتمكن من اعتماد الملف. تأكد أنه ملف نسخة TopReach أصلي وسليم ومتوافق. لم يتم استبدال بيانات قاعدة البيانات.")
+
+def execute_database_restore(uid, cid, mid):
+    global REDIS_DOWN, SERVICES_MEM, SERVICES_MEM_TS
+    if not is_admin(uid):
+        edit(cid, mid, "❌ الاستعادة متاحة للأدمن الرئيسي فقط.")
+        return
+    try:
+        staged = db_get("topreach:restore_draft", {})
+        if not isinstance(staged, dict) or not isinstance(staged.get("database"), dict):
+            edit(cid, mid, "❌ لا توجد نسخة مفحوصة جاهزة للاستعادة. ارفع الملف من جديد.")
+            return
+        incoming = staged["database"]
+        # Revalidate the staged data immediately before any write.
+        if not incoming or len(incoming) > RESTORE_MAX_KEYS:
+            raise ValueError("Invalid staged key count.")
+        for key, value in incoming.items():
+            if not isinstance(key, str) or not key.startswith("topreach:") or key == "topreach:restore_draft":
+                raise ValueError("Invalid staged key.")
+            json.dumps(value, ensure_ascii=False, allow_nan=False)
+        current = db_export_all()
+        # Deliver a full safety copy before modifying the live database.
+        _send_database_backup(current, "🛟 نسخة أمان تلقائية قبل استعادة نسخة أخرى من قاعدة بيانات TopReach. احتفظ بها بسرية.")
+        old_keys = _restore_scan_keys()
+        try:
+            if old_keys:
+                redis.delete(*old_keys)
+            for key, value in incoming.items():
+                _db_backend_set(key, json.dumps(value, ensure_ascii=False, allow_nan=False))
+            # Read-after-write check for representative records and key count.
+            check_keys = list(incoming.keys())[:10]
+            if check_keys:
+                checked = _db_backend_get_many(check_keys)
+                if len(checked) != len(check_keys) or any(v is None for v in checked):
+                    raise RuntimeError("Restore verification failed.")
+            cursor = 0
+            restored_count = 0
+            while True:
+                cursor, keys = _db_backend_scan(cursor=cursor, count=100)
+                restored_count += len(keys or [])
+                if int(cursor) == 0:
+                    break
+            if restored_count != len(incoming):
+                raise RuntimeError("Restored key count does not match.")
+        except Exception:
+            # Best-effort rollback from the in-memory snapshot captured before the write.
+            try:
+                partial_keys = _restore_scan_keys()
+                if partial_keys:
+                    redis.delete(*partial_keys)
+                for key, value in current.items():
+                    _db_backend_set(key, json.dumps(value, ensure_ascii=False, allow_nan=False))
+            except Exception:
+                REDIS_DOWN = True
+                print("[RESTORE_ROLLBACK_ERROR] rollback failed", flush=True)
+            raise
+        MEM.clear()
+        MEM_TS.clear()
+        SERVICES_MEM = None
+        SERVICES_MEM_TS = 0.0
+        REDIS_DOWN = False
+        edit(cid, mid,
+             "✅ <b>اكتملت استعادة قاعدة البيانات</b>\n\n"
+             f"🗂 عدد المفاتيح المستعادة: {len(incoming)}\n"
+             "🛟 تم إرسال نسخة الأمان السابقة إليك قبل الاستعادة.\n\n"
+             "قد تحتاج إلى إعادة فتح لوحة الأدمن لتحديث البيانات المعروضة.",
+             [[{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}]])
+    except Exception as exc:
+        print("[RESTORE_ERROR] " + type(exc).__name__, flush=True)
+        edit(cid, mid, "❌ فشلت الاستعادة. حاول النظام إعادة البيانات السابقة تلقائيًا إن حدث خطأ أثناء الكتابة. راجع سجلات Vercel قبل أي محاولة جديدة.")
 
 @log_slow("db_get")
 def db_get(k, d=None):
@@ -1798,6 +1994,9 @@ def handle(upd):
     if "message" in upd:
         m = upd["message"]; uid = str(m["from"]["id"]); cid = m["chat"]["id"]; text = m.get("text", "") or ""
         if not check_rate(uid): return
+        if m.get("document"):
+            handle_restore_upload(uid, cid, m["document"])
+            return
         if text.startswith("/start"):
             clear_state(uid); send(cid, "👋 أهلاً بيك في <b>TopReach</b>", bottom=True)
         elif text.startswith("/wipe"):
@@ -1949,9 +2148,9 @@ def handle_cb(uid, cid, mid, data):
         # Refresh the persistent reply keyboard in the selected language.
         send(cid, "🌐 اللغة / Language", bottom=True)
         return
-    adm = ("admin_", "ao_filter:", "cat_view:", "cat_toggle:", "cat_del:", "cat_rename:", "cat_emoji:", "cat_add_new", "ao_ok:", "ao_no:", "mplat:", "mserv:", "mdel:", "medit_", "at_ok:", "at_no:", "del:", "sub_toggle:", "svc_toggle:", "svc_input:", "mod_", "admin_mods", "ao_view:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_profit", "admin_api", "api_", "admin_api_users", "api_user_toggle:", "db_backup")
+    adm = ("admin_", "ao_filter:", "cat_view:", "cat_toggle:", "cat_del:", "cat_rename:", "cat_emoji:", "cat_add_new", "ao_ok:", "ao_no:", "mplat:", "mserv:", "mdel:", "medit_", "at_ok:", "at_no:", "del:", "sub_toggle:", "svc_toggle:", "svc_input:", "mod_", "admin_mods", "ao_view:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_profit", "admin_api", "api_", "admin_api_users", "api_user_toggle:", "db_backup", "db_restore_confirm", "db_restore_cancel")
     if data.startswith(adm) and data not in ("api_status", "api_generate"):
-        if data.startswith(("mod_", "admin_mods", "admin_wipe", "admin_cleanup", "admin_profit", "admin_api", "api_user_toggle:", "db_backup")) and not is_admin(uid):
+        if data.startswith(("mod_", "admin_mods", "admin_wipe", "admin_cleanup", "admin_profit", "admin_api", "api_user_toggle:", "db_backup", "db_restore_confirm", "db_restore_cancel")) and not is_admin(uid):
             edit(cid, mid, "❌ انت مش أدمن."); return
         if data.startswith(("ao_ok:", "ao_no:", "ao_view:", "ao_filter:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_orders")) and not has_perm(uid, "orders"):
             edit(cid, mid, "❌ ماعندكش صلاحية الطلبات."); return
@@ -1967,6 +2166,21 @@ def handle_cb(uid, cid, mid, data):
             edit(cid, mid, "❌ ماعندكش صلاحية البحث."); return
         if data == "admin_back" and not can_admin(uid):
             edit(cid, mid, "❌ انت مش أدمن."); return
+    if data == "db_restore_cancel":
+        if not is_admin(uid):
+            edit(cid, mid, "❌ الإلغاء متاح للأدمن الرئيسي فقط.")
+            return
+        try:
+            redis.delete("topreach:restore_draft")
+        except Exception:
+            pass
+        MEM.pop("topreach:restore_draft", None)
+        MEM_TS.pop("topreach:restore_draft", None)
+        edit(cid, mid, "❌ تم إلغاء الاستعادة. قاعدة البيانات الحالية لم تتغير.")
+        return
+    if data == "db_restore_confirm":
+        execute_database_restore(uid, cid, mid)
+        return
     if data == "db_backup":
         if not is_admin(uid):
             edit(cid, mid, "❌ النسخ الاحتياطي متاح للأدمن الرئيسي فقط.")
@@ -1975,27 +2189,8 @@ def handle_cb(uid, cid, mid, data):
             edit(cid, mid, "⚠️ اتصال قاعدة البيانات غير متاح حاليًا. لم يتم إنشاء نسخة احتياطية.")
             return
         try:
-            backup = {
-                "format": "topreach-database-json",
-                "schema_version": DB_SCHEMA_VERSION,
-                "created_at": int(time.time()),
-                "source_backend": DB_BACKEND,
-                "database": db_export_all(),
-            }
-            payload = json.dumps(backup, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-            if len(payload) > 10 * 1024 * 1024:
-                raise ValueError("Backup exceeds the safe Telegram document size limit.")
-            filename = "TopReach-Backup-" + time.strftime("%Y%m%d-%H%M%S", time.gmtime()) + ".json"
-            response = TG_SESSION.post(
-                API + "/sendDocument",
-                data={"chat_id": str(ADMIN_ID), "caption": "💾 نسخة احتياطية من قاعدة بيانات TopReach\nاحتفظ بالملف في مكان آمن ولا تشاركه."},
-                files={"document": (filename, io.BytesIO(payload), "application/json")},
-                timeout=(5, 25),
-            )
-            result = response.json() if response is not None else {}
-            if not response or not response.ok or not result.get("ok"):
-                raise RuntimeError("Telegram document delivery failed.")
-            edit(cid, mid, f"✅ <b>تم إنشاء النسخة الاحتياطية وإرسالها إليك</b>\n\n🔑 عدد مفاتيح البيانات: {len(backup['database'])}\n📦 حجم الملف: {len(payload) / 1024:.1f} KB\n\n⚠️ يحتوي الملف على بيانات تشغيل حساسة، فاحتفظ به في مكان خاص ولا ترسله لأي شخص.")
+            size_bytes, key_count = _send_database_backup(db_export_all(), "💾 نسخة احتياطية من قاعدة بيانات TopReach\nاحتفظ بالملف في مكان آمن ولا تشاركه.")
+            edit(cid, mid, f"✅ <b>تم إنشاء النسخة الاحتياطية وإرسالها إليك</b>\n\n🔑 عدد مفاتيح البيانات: {key_count}\n📦 حجم الملف: {size_bytes / 1024:.1f} KB\n\n⚠️ يحتوي الملف على بيانات تشغيل حساسة، فاحتفظ به في مكان خاص ولا ترسله لأي شخص.")
         except Exception as exc:
             print("[BACKUP_ERROR] " + type(exc).__name__, flush=True)
             edit(cid, mid, "❌ تعذر إنشاء النسخة الاحتياطية أو إرسالها. لم يتم تغيير أي بيانات. راجع سجلات Vercel.")
