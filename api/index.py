@@ -1174,7 +1174,11 @@ def plats_kb(prefix="plat:"):
             if cnt == 0: continue
         else:
             cnt = all_count
-        row.append({"text": f"{plat_emoji(p)} {ar_platform(p)} ({cnt})", "callback_data": f"{prefix}{p}"})
+        # Telegram sizes inline buttons from their text; add balanced
+        # em-space padding so the two-column grid uses more of the message width.
+        button_label = f"{plat_emoji(p)} {ar_platform(p)} ({cnt})"
+        button_label = f"\u2003\u2003{button_label}\u2003\u2003"
+        row.append({"text": button_label, "callback_data": f"{prefix}{p}"})
         if len(row) == 2:
             kb.append(row)
             row = []
