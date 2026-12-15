@@ -552,6 +552,7 @@ def unmatched_service_matches(local_item, limit=3):
     used = {str(z.get("supplier_service_id") or "") for z in get_services() if z.get("supplier") == "jtsmmpanel"}
     ranked = []
     for provider in catalog if isinstance(catalog, list) else []:
+        if not isinstance(provider, dict): continue
         sid = str(provider.get("service") or "").strip()
         if not sid or sid in used: continue
         platform, sub = _provider_platform_guess(provider)
