@@ -193,6 +193,7 @@ def get_services():
     now = time.monotonic()
     pricing_cfg = db_get("topreach:supplier:jtsmmpanel", {})
     pricing_migration_needed = isinstance(pricing_cfg, dict) and not pricing_cfg.get("fixed_profit_pricing_v1")
+    retail_profit_migration_needed = isinstance(pricing_cfg, dict) and not pricing_cfg.get("retail_profit_3_egp_v1")
     if not pricing_migration_needed and SERVICES_MEM is not None and now - SERVICES_MEM_TS < SERVICES_CACHE_TTL:
         return SERVICES_MEM
     p = db_get("topreach:services", None)
@@ -209,10 +210,21 @@ def get_services():
             try:
                 cost_value = float(x.get("cost", 0) or 0)
                 if cost_value > 0:
-                    x["price"] = round(cost_value + 2.0, 2)
+                    x["price"] = round(cost_value + 3.0, 2)
                     x["supplier_price_mode"] = "auto"
                     changed = True
                     migrated_prices += 1
+            except (TypeError, ValueError):
+                pass
+        # One-time update of existing automatically priced supplier services.
+        # Manually overridden prices are intentionally preserved.
+        if retail_profit_migration_needed and x.get("supplier") == "jtsmmpanel" and x.get("supplier_price_mode") != "manual":
+            try:
+                cost_value = float(x.get("cost", 0) or 0)
+                if cost_value > 0:
+                    x["price"] = round(cost_value + 3.0, 2)
+                    x["supplier_price_mode"] = "auto"
+                    changed = True
             except (TypeError, ValueError):
                 pass
         old_platform = x.get("platform", "")
@@ -262,6 +274,10 @@ def get_services():
         pricing_cfg["fixed_profit_pricing_v1"] = True
         pricing_cfg["fixed_profit_migrated_services"] = migrated_prices
         pricing_cfg["fixed_profit_migrated_at"] = int(time.time())
+    if retail_profit_migration_needed:
+        pricing_cfg["retail_profit_3_egp_v1"] = True
+        pricing_cfg["retail_profit_migrated_at"] = int(time.time())
+    if pricing_migration_needed or retail_profit_migration_needed:
         db_set("topreach:supplier:jtsmmpanel", pricing_cfg)
     return SERVICES_MEM
 def save_services(p): db_set("topreach:services", p)
@@ -516,7 +532,7 @@ def refresh_usd_egp(force=False):
                 try:
                     item["cost"] = round(float(item.get("supplier_rate_usd", 0) or 0) * rate, 4)
                     if item.get("supplier_price_mode") != "manual":
-                        item["price"] = supplier_sale_price(item["cost"], minimum_profit=2.0)
+                        item["price"] = supplier_sale_price(item["cost"], minimum_profit=3.0)
                     changed = True
                 except (TypeError, ValueError):
                     pass
@@ -530,9 +546,9 @@ def supplier_rate_egp(rate):
     fx = float(cfg.get("usd_egp", 0) or 0)
     return round(float(rate) * fx, 4) if fx > 0 else 0.0
 def supplier_sale_price(cost, margin=None, minimum_profit=None):
-    """Retail price per 1,000: supplier cost plus a fixed EGP 2."""
+    """Retail price per 1,000: supplier cost plus a fixed EGP 3."""
     cost = max(0.0, float(cost or 0))
-    profit = 2.0 if minimum_profit is None else max(0.0, float(minimum_profit))
+    profit = 3.0 if minimum_profit is None else max(0.0, float(minimum_profit))
     return round(cost + profit, 2)
 
 def api_reseller_unit_price(item):
@@ -542,7 +558,7 @@ def api_reseller_unit_price(item):
     except (TypeError, ValueError):
         cost = 0.0
     if cost > 0:
-        return supplier_sale_price(cost, minimum_profit=1.0)
+        return supplier_sale_price(cost, minimum_profit=2.0)
     # Without a recorded supplier cost, do not discount an unknown-cost service.
     return round(float(item.get("price", 0) or 0), 2)
 def _service_match_key(value):
@@ -748,7 +764,7 @@ def import_all_supplier_services():
     services = get_services()
     cfg = supplier_cfg()
     margin = 0.0
-    minimum_profit = 2.0
+    minimum_profit = 3.0
     fx = float(cfg.get("usd_egp", 0) or 0)
     activated = 0
     price_updated = 0
@@ -881,8 +897,8 @@ def import_all_supplier_services():
         save_custom(custom)
     save_services(services)
     cfg["default_margin_pct"] = 0.0
-    cfg["minimum_profit_per_1000"] = 2.0
-    cfg["api_minimum_profit_per_1000"] = 1.0
+    cfg["minimum_profit_per_1000"] = 3.0
+    cfg["api_minimum_profit_per_1000"] = 2.0
     cfg["bulk_imported_at"] = int(time.time())
     save_supplier_cfg(cfg)
     return added, skipped, margin, activated, len(catalog), price_updated, auto_linked
@@ -902,7 +918,7 @@ def api_settings_text():
             f"🗓 آخر تحديث لسعر الصرف: {fx_time}\n"
             f"🧾 المصدر: <a href='https://www.exchangerate-api.com'>ExchangeRate-API</a>\n"
             f"🧪 حالة الاتصال: {tested}{bal_txt}\n"
-            f"📈 تسعير الخدمات: زيادة 50% أو ربح أدنى 3 ج لكل 1000 (الأعلى)\n"
+            f"📈 تسعير البوت: تكلفة المورد + 3 ج / 1000 | API: تكلفة المورد + 2 ج / 1000\n"
             f"⚙️ وضع التشغيل الحالي: {'🤖 تلقائي' if mode == 'automatic' else '🖐 يدوي'}\n\n"
             "ملحوظة: اختبار الاتصال وجلب الخدمات لا يرسلان أي طلبات شراء.")
 def api_settings_kb():
