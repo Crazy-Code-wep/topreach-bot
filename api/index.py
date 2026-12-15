@@ -863,8 +863,8 @@ def api_services_page(page=0):
     if nav: kb.append(nav)
     kb.append([{"text":"⬅ إعدادات المورد","callback_data":"admin_api"}])
     return kb, f"📥 <b>خدمات JTSMMPANEL</b>\nإجمالي الخدمات المحفوظة: {len(catalog)}\nاختر خدمة لعرض تفاصيلها وربطها بمتجرك.\nالصفحة: {page+1}"
-BOTTOM_KB = {"keyboard": [[{"text": "🏠 القائمة"}, {"text": "🚀 خدمات التزويد"}, {"text": "📋 طلباتي"}], [{"text": "💰 شحن رصيد"}, {"text": "👤 حسابي"}], [{"text": "🆘 الدعم"}]], "resize_keyboard": True, "is_persistent": True}
-BOTTOM_TEXTS = {"🏠 القائمة", "القائمة", "🚀 خدمات التزويد", "خدمات التزويد", "📋 طلباتي", "طلباتي", "💰 شحن رصيد", "شحن رصيد", "👤 حسابي", "حسابي", "🆘 الدعم", "الدعم"}
+BOTTOM_KB = {"keyboard": [[{"text": "🏠 القائمة"}, {"text": "🚀 خدمات التزويد"}, {"text": "📋 طلباتي"}], [{"text": "💰 شحن رصيد"}, {"text": "👤 حسابي"}], [{"text": "🌐 تابعنا"}, {"text": "🆘 الدعم"}]], "resize_keyboard": True, "is_persistent": True}
+BOTTOM_TEXTS = {"🏠 القائمة", "القائمة", "🚀 خدمات التزويد", "خدمات التزويد", "📋 طلباتي", "طلباتي", "💰 شحن رصيد", "شحن رصيد", "👤 حسابي", "حسابي", "🌐 تابعنا", "تابعنا", "🆘 الدعم", "الدعم"}
 def send(cid, text, kb=None, bottom=False):
     d = {"chat_id": cid, "text": text, "parse_mode": "HTML"}
     if kb: d["reply_markup"] = {"inline_keyboard": kb}
@@ -2159,6 +2159,9 @@ def handle_text(uid, cid, text):
         if not u["orders"] and not po: txt = "📦 مفيش طلبات."
         elif u["orders"]: txt += "✅ <b>طلبات مكتملة:</b>\n" + "\n".join([f"- #{esc(o.get('no'))} {esc(o['name'])} - {esc(o['total'])} ج" for o in u["orders"]])
         send(cid, txt); return
+    if text in ("🌐 تابعنا", "تابعنا"):
+        send(cid, "🌐 <b>تابع TopReach على منصاتنا الرسمية:</b>\n\nاختر المنصة لفتح صفحتنا الرسمية.", [[{"text": "✈️ قناة Telegram الرسمية", "url": "https://t.me/TopReachPanel"}], [{"text": "📘 صفحة Facebook الرسمية", "url": "https://www.facebook.com/TopReachPanel"}]])
+        return
     if text in ("🆘 الدعم", "الدعم"): send(cid, f"🆘 للتواصل مع {support_link()}."); return
     st = get_state(uid); step = st.get("step")
     # Re-check authorization on every text step, not only when the admin menu
