@@ -1479,7 +1479,7 @@ def user_api_text(uid, show_key=False):
     return (
         "🔌 <b>TopReach API</b>\n\n"
         f"الحالة: {'🟢 مفعّل' if has_key and user.get('api_enabled', True) else '⚪ غير مفعّل'}\n"
-        f"💰 رصيد API: <b>{float(user.get('topup', 0) or 0):.2f} ج</b>\n"
+        f"💰 رصيد API: <b>{esc(money(user.get('topup', 0), user_currency(uid)))}</b>\n"
         "يتم استخدام نفس رصيد حسابك العادي؛ أي طلب من موقعك يُخصم من محفظتك هنا.\n\n"
         f"🔗 API URL:\n<code>{esc(request.host_url.rstrip('/') + '/api/v2')}</code>\n"
         "🔐 المصادقة: <code>key</code> أو <code>Authorization: Bearer</code>"
@@ -1644,7 +1644,7 @@ def customer_smm_api():
                         row["api_error"] = str(exc)[:300]
                 save_list("topreach:all_orders", all_orders)
         send(ADMIN_ID, f"🌐 <b>طلب API جديد #{no}</b>\nالمستخدم: <code>{esc(uid)}</code>\nالخدمة: {esc(item.get('name'))}\nالكمية: {qty}\nالإجمالي: {total:.2f} ج")
-        return jsonify({"order": no}), 200
+        return jsonify({"order": no, "charge": total_currency, "currency": user_currency(uid)}), 200
 
     if action in ("status", "refill", "cancel"):
         order_no = str(payload.get("order", "")).strip()
@@ -1660,7 +1660,8 @@ def customer_smm_api():
             }
             status = status_map.get(str(order.get("status", "")).lower(), str(order.get("status", "Pending")))
             return jsonify({
-                "charge": str(order.get("total", 0)),
+                "charge": str(order.get("api_total_currency", amount_from_egp(order.get("total", 0), order.get("currency", "EGP")))),
+                "currency": order.get("currency", "EGP"),
                 "start_count": str(order.get("start_count", "")),
                 "status": status,
                 "remains": str(order.get("remains", 0)),
@@ -1793,7 +1794,7 @@ def handle_cb(uid, cid, mid, data):
         account["currency"] = chosen
         account["currency_updated_at"] = int(time.time())
         save_user(account)
-        edit(cid, mid, "✅ تم حفظ عملتك: " + chosen + "\\nيمكنك تغييرها في أي وقت من زرار العملة.", currency_menu_kb(uid))
+        edit(cid, mid, "✅ تم حفظ عملتك: " + chosen + "\nيمكنك تغييرها في أي وقت من زرار العملة.", currency_menu_kb(uid))
         return
     if data == "lang_menu":
         language_menu(cid); return
@@ -1882,11 +1883,11 @@ def handle_cb(uid, cid, mid, data):
         pending = [x for x in get_list("topreach:pending_orders") if str(x.get("uid")) == str(uid)]
         txt = ""
         if pending:
-            txt += "⏳ <b>طلبات معلقة:</b>\n" + "\n".join([f"- #{esc(x.get('no'))} {esc(x.get('name','خدمة'))} - {esc(x.get('total',0))} ج (محجوز)" for x in pending]) + "\n\n"
+            txt += "⏳ <b>طلبات معلقة:</b>\n" + "\n".join([f"- #{esc(x.get('no'))} {esc(x.get('name','خدمة'))} - {esc(money(x.get('total',0), x.get('currency','EGP')))} (محجوز)" for x in pending]) + "\n\n"
         if not account.get("orders") and not pending:
             txt = "📦 مفيش طلبات."
         elif account.get("orders"):
-            txt += "✅ <b>طلبات مكتملة:</b>\n" + "\n".join([f"- #{esc(o.get('no'))} {esc(o.get('name','خدمة'))} - {esc(o.get('total',0))} ج" for o in account.get("orders", [])])
+            txt += "✅ <b>طلبات مكتملة:</b>\n" + "\n".join([f"- #{esc(o.get('no'))} {esc(o.get('name','خدمة'))} - {esc(money(o.get('total',0), o.get('currency','EGP')))}" for o in account.get("orders", [])])
         edit(cid, mid, txt, [[{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
     if data == "account_back":
         account = get_user(uid)
@@ -2519,7 +2520,7 @@ def handle_cb(uid, cid, mid, data):
         save_state(uid, {"step": "order_link", "sid": sid})
         tg("deleteMessage", {"chat_id": cid, "message_id": mid})
         send(cid, f"🛒 <b>{esc(s['name'])}</b>\n\n{service_input_prompt(s)}")
-    elif data == "menu_topup": edit(cid, mid, "💰 <b>شحن رصيد</b>", [[{"text": "🟣 فودافون كاش", "callback_data": "topup_vod"}, {"text": "🟢 اتصالات كاش", "callback_data": "topup_ets"}]])
+    elif data == "menu_topup": edit(cid, mid, "💰 <b>شحن رصيد</b>\nوسائل الشحن الحالية تستقبل الجنيه المصري؛ سيظهر رصيدك بعد الإضافة بعملة حسابك المختارة.", [[{"text": "🟣 فودافون كاش", "callback_data": "topup_vod"}, {"text": "🟢 اتصالات كاش", "callback_data": "topup_ets"}]])
     elif data in ("topup_vod", "topup_ets"):
         method = "فودافون كاش" if data == "topup_vod" else "اتصالات كاش"; save_state(uid, {"step": "topup_amount", "method": method}); edit(cid, mid, f"حول على الرقم ده:\n{VOD if data == 'topup_vod' else ETS}\n\nاكتب المبلغ اللي عايز تشحنه بـ {method}:")
     elif data == "confirm_order":
@@ -2552,7 +2553,7 @@ def handle_cb(uid, cid, mid, data):
                     for z in pend:
                         if int(z.get("no",-1))==int(no): z["status"]="processing"
                     save_list("topreach:pending_orders",pend)
-                    edit(cid,mid,f"🔄 <b>طلبك #{no} قيد التنفيذ الآن.</b>\n\n🛒 {esc(s['name'])}\n💰 المبلغ المحجوز: {esc(total)} ج")
+                    edit(cid,mid,f"🔄 <b>طلبك #{no} قيد التنفيذ الآن.</b>\n\n🛒 {esc(s['name'])}\n💰 المبلغ المحجوز: {esc(money(total, cur))}")
                     send(ADMIN_ID,f"🤖 طلب تلقائي #{no} أُرسل إلى JTSMMPANEL.\nمعرف المورد: {esc(result.get('order'))}\nالخدمة: {esc(s['name'])}\nالكمية: {esc(st['qty'])}")
                 else:
                     raise ValueError(str(result.get("error","استجابة المورد لم تتضمن رقم الطلب.")) if isinstance(result,dict) else "استجابة غير متوقعة من المورد.")
@@ -2587,15 +2588,15 @@ def handle_text(uid, cid, text):
         kb = customer_plats_page(0)
         if not kb: send(cid, "🛒 <b>المتجر فاضي</b>"); return
         send(cid, "🚀 <b>خدمات التزويد - اختر المنصة:</b>", kb); return
-    if text in ("💰 شحن رصيد", "شحن رصيد", "💰 Add Funds", "Add Funds"): send(cid, "💰 <b>شحن رصيد</b>", [[{"text": "🟣 فودافون كاش", "callback_data": "topup_vod"}, {"text": "🟢 اتصالات كاش", "callback_data": "topup_ets"}], [{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
+    if text in ("💰 شحن رصيد", "شحن رصيد", "💰 Add Funds", "Add Funds"): send(cid, "💰 <b>شحن رصيد</b>\nوسائل الشحن الحالية تستقبل الجنيه المصري؛ سيظهر رصيدك بعد الإضافة بعملة حسابك المختارة.", [[{"text": "🟣 فودافون كاش", "callback_data": "topup_vod"}, {"text": "🟢 اتصالات كاش", "callback_data": "topup_ets"}], [{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
     if text in ("👤 حسابي", "حسابي", "👤 My Account", "My Account"):
         u = get_user(uid); cur = user_currency(uid); send(cid, f"👤 <b>حسابك</b>\n🆔 <code>{esc(uid)}</code>\n💱 العملة: {cur}\n💰 <b>رصيدك:</b> {esc(money(u.get('topup', 0), cur))}\n\nتقدر تشتري بيه أي خدمة من خدمات التزويد", [[{"text":"🔌 قسم API","callback_data":"menu_api"}], [{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]]); return
     if text in ("📋 طلباتي", "طلباتي", "📋 My Orders", "My Orders"):
         u = get_user(uid); po = [x for x in get_list("topreach:pending_orders") if str(x.get("uid")) == str(uid)]
         txt = ""
-        if po: txt += "⏳ <b>طلبات معلقة:</b>\n" + "\n".join([f"- #{esc(x.get('no'))} {esc(x.get('name','خدمة'))} - {esc(x.get('total',0))} ج (محجوز)" for x in po]) + "\n\n"
+        if po: txt += "⏳ <b>طلبات معلقة:</b>\n" + "\n".join([f"- #{esc(x.get('no'))} {esc(x.get('name','خدمة'))} - {esc(money(x.get('total',0), x.get('currency','EGP')))} (محجوز)" for x in po]) + "\n\n"
         if not u.get("orders") and not po: txt = "📦 مفيش طلبات."
-        elif u.get("orders"): txt += "✅ <b>طلبات مكتملة:</b>\n" + "\n".join([f"- #{esc(o.get('no'))} {esc(o.get('name','خدمة'))} - {esc(o.get('total',0))} ج" for o in u.get("orders", [])])
+        elif u.get("orders"): txt += "✅ <b>طلبات مكتملة:</b>\n" + "\n".join([f"- #{esc(o.get('no'))} {esc(o.get('name','خدمة'))} - {esc(money(o.get('total',0), o.get('currency','EGP')))}" for o in u.get("orders", [])])
         send(cid, txt, [[{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
     if text in ("🌐 تابعنا", "تابعنا", "🌐 Follow us", "Follow us"):
         send(cid, "🌐 <b>تابع TopReach على منصاتنا الرسمية:</b>\n\nاختر المنصة لفتح صفحتنا الرسمية.", [[{"text": "✈️ قناة Telegram الرسمية", "url": "https://t.me/TopReachPanel"}], [{"text": "📘 صفحة Facebook الرسمية", "url": "https://www.facebook.com/TopReachPanel"}]])
