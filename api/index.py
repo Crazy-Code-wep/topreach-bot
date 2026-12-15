@@ -317,8 +317,9 @@ def find_plat(raw, inc_hidden=False):
     return None
 def get_subs(pl):
     subs = []
-    for s in get_services():
-        if s["platform"] == pl and s.get("sub") and s["sub"] not in subs: subs.append(s["sub"])
+    for service in get_services():
+        if str(service.get("platform", "")) == str(pl) and service.get("sub") and service["sub"] not in subs:
+            subs.append(service["sub"])
     return subs
 def get_user(uid):
     u = db_get(f"topreach:user:{uid}", None)
@@ -1458,7 +1459,7 @@ def handle_cb(uid, cid, mid, data):
         pl = rest[0]
         try: page = max(0, int(rest[1])) if len(rest) > 1 else 0
         except: page = 0
-        servs = [x for x in get_services() if x["platform"] == pl]
+        servs = [x for x in get_services() if str(x.get("platform", "")) == str(pl)]
         subs = get_subs(pl)
         kb = []
         for sub in subs[:20]:
