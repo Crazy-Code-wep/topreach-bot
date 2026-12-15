@@ -140,7 +140,7 @@ def db_export_all():
     return exported
 
 
-RESTORE_MAX_BYTES = 3 * 1024 * 1024
+RESTORE_MAX_BYTES = 8 * 1024 * 1024
 RESTORE_MAX_KEYS = 5000
 
 def _restore_scan_keys():
@@ -195,7 +195,7 @@ def handle_restore_upload(uid, cid, document):
         send(cid, "❌ ابعت ملف النسخة الاحتياطية بصيغة JSON فقط.")
         return
     if file_size <= 0 or file_size > RESTORE_MAX_BYTES:
-        send(cid, "❌ حجم الملف غير مقبول. الحد الأقصى للاستيراد 3 MB.")
+        send(cid, "❌ حجم الملف غير مقبول. الحد الأقصى للاستيراد 8 MB.")
         return
     try:
         meta_response = TG_SESSION.get(API + "/getFile", params={"file_id": document.get("file_id")}, timeout=(5, 15))
