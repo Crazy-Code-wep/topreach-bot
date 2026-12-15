@@ -815,7 +815,7 @@ def customer_smm_api():
     if action == "services":
         result = []
         for item in services:
-            if item.get("hidden") or not item.get("api_enabled", False):
+            if item.get("hidden"):
                 continue
             try:
                 rate = round(float(item.get("price", 0) or 0), 4)
@@ -847,9 +847,9 @@ def customer_smm_api():
             return api_json_error("Invalid quantity")
         if not sid or not link or qty <= 0 or qty_num != qty:
             return api_json_error("service, link and a whole-number quantity are required")
-        item = next((x for x in services if str(x.get("id")) == sid and not x.get("hidden") and x.get("api_enabled", False)), None)
+        item = next((x for x in services if str(x.get("id")) == sid and not x.get("hidden")), None)
         if not item:
-            return api_json_error("Service not found or API ordering is disabled", 404)
+            return api_json_error("Service not found or not available", 404)
         try:
             minimum, maximum = int(item.get("min", 1)), int(item.get("max", 100000))
             unit_price = float(item.get("price", 0) or 0)
