@@ -123,9 +123,9 @@ def wipe_all():
     db_set("topreach:all_orders", [])
     db_set("topreach:all_topups", [])
     db_set("topreach:counter", 0)
-PLAT_EMOJI = {"Instagram":"📸","TikTok":"🎶","Facebook":"👥","YouTube":"▶","Telegram":"✈","WhatsApp":"💬","Twitter":"𝕏","Kwai":"🧡","Threads":"🧵","Spotify":"🎧","SoundCloud":"☁️","Snapchat":"👻","Twitch":"🟣","Discord":"🎮","Pinterest":"📌","LinkedIn":"💼","Reddit":"👽","Kick":"🎥","Shopee":"🛍️","Roblox":"🎮","VK":"💙","GitHub":"🐙","Audiomack":"🎵","Google Maps":"📍","Google":"🔎","Canva":"🎨","Microsoft":"🪟","Apple":"🍎","Amazon":"📦","Netflix":"🎬","Website Traffic":"🌐"}
-PLAT_AR = {"Instagram":"إنستجرام","TikTok":"تيك توك","Facebook":"فيسبوك","YouTube":"يوتيوب","Telegram":"تليجرام","WhatsApp":"واتساب","Twitter":"إكس","Kwai":"كواي","Threads":"ثريدز","Spotify":"سبوتيفاي","SoundCloud":"ساوند كلاود","Snapchat":"سناب شات","Twitch":"تويتش","Discord":"ديسكورد","Pinterest":"بينتريست","LinkedIn":"لينكد إن","Reddit":"ريديت","Kick":"Kick","Shopee":"Shopee","Roblox":"Roblox","VK":"VK","GitHub":"GitHub","Audiomack":"Audiomack","Google Maps":"خرائط جوجل","Google":"جوجل","Canva":"Canva","Microsoft":"Microsoft","Apple":"Apple","Amazon":"Amazon","Netflix":"Netflix","Website Traffic":"زيارات المواقع"}
-PLAT_ALIASES = {"instagram":"Instagram","tik tok":"TikTok","tiktok":"TikTok","facebook":"Facebook","youtube":"YouTube","telegram":"Telegram","whatsapp":"WhatsApp","whats app":"WhatsApp","whats-app":"WhatsApp","واتساب":"WhatsApp","واتس اب":"WhatsApp","twitter":"Twitter","x":"Twitter","x (twitter)":"Twitter","kwai":"Kwai","threads":"Threads","spotify":"Spotify","soundcloud":"SoundCloud","snapchat":"Snapchat","twitch":"Twitch","discord":"Discord","pinterest":"Pinterest","linkedin":"LinkedIn","reddit":"Reddit","kick.com":"Kick","kick":"Kick","shopee":"Shopee","roblox":"Roblox","vk":"VK","vkontakte":"VK","vk.com":"VK","github":"GitHub","audiomack":"Audiomack","audio mack":"Audiomack","google maps":"Google Maps","google map":"Google Maps","canva":"Canva","google":"Google","microsoft":"Microsoft","office 365":"Microsoft","microsoft 365":"Microsoft","apple":"Apple","app store":"Apple","itunes":"Apple","amazon":"Amazon","amazon music":"Amazon","netflix":"Netflix","website traffic":"Website Traffic","website":"Website Traffic"}
+PLAT_EMOJI = {"Instagram":"📸","TikTok":"🎶","Facebook":"👥","YouTube":"▶","Telegram":"✈","WhatsApp":"💬","Twitter":"𝕏","Kwai":"🧡","Threads":"🧵","Spotify":"🎧","SoundCloud":"☁️","Snapchat":"👻","Twitch":"🟣","Discord":"🎮","Pinterest":"📌","LinkedIn":"💼","Reddit":"👽","Kick":"🎥","Shopee":"🛍️","Roblox":"🎮","VK":"💙","GitHub":"🐙","Audiomack":"🎵","Google Maps":"📍","Google":"🔎","Canva":"🎨","Microsoft":"🪟","Apple":"🍎","Amazon":"📦","Netflix":"🎬","Android App":"📱","Website Traffic":"🌐"}
+PLAT_AR = {"Instagram":"إنستجرام","TikTok":"تيك توك","Facebook":"فيسبوك","YouTube":"يوتيوب","Telegram":"تليجرام","WhatsApp":"واتساب","Twitter":"إكس","Kwai":"كواي","Threads":"ثريدز","Spotify":"سبوتيفاي","SoundCloud":"ساوند كلاود","Snapchat":"سناب شات","Twitch":"تويتش","Discord":"ديسكورد","Pinterest":"بينتريست","LinkedIn":"لينكد إن","Reddit":"ريديت","Kick":"Kick","Shopee":"Shopee","Roblox":"Roblox","VK":"VK","GitHub":"GitHub","Audiomack":"Audiomack","Google Maps":"خرائط جوجل","Google":"جوجل","Canva":"Canva","Microsoft":"Microsoft","Apple":"Apple","Amazon":"Amazon","Netflix":"Netflix","Android App":"تطبيقات أندرويد","Website Traffic":"زيارات المواقع"}
+PLAT_ALIASES = {"instagram":"Instagram","tik tok":"TikTok","tiktok":"TikTok","facebook":"Facebook","youtube":"YouTube","telegram":"Telegram","whatsapp":"WhatsApp","whats app":"WhatsApp","whats-app":"WhatsApp","واتساب":"WhatsApp","واتس اب":"WhatsApp","twitter":"Twitter","x":"Twitter","x (twitter)":"Twitter","kwai":"Kwai","threads":"Threads","spotify":"Spotify","soundcloud":"SoundCloud","snapchat":"Snapchat","twitch":"Twitch","discord":"Discord","pinterest":"Pinterest","linkedin":"LinkedIn","reddit":"Reddit","kick.com":"Kick","kick":"Kick","shopee":"Shopee","roblox":"Roblox","vk":"VK","vkontakte":"VK","vk.com":"VK","github":"GitHub","audiomack":"Audiomack","audio mack":"Audiomack","google maps":"Google Maps","google map":"Google Maps","canva":"Canva","google":"Google","microsoft":"Microsoft","office 365":"Microsoft","microsoft 365":"Microsoft","apple":"Apple","app store":"Apple","itunes":"Apple","amazon":"Amazon","amazon music":"Amazon","netflix":"Netflix","android app":"Android App","android":"Android App","google play":"Android App","play store":"Android App","website traffic":"Website Traffic","website":"Website Traffic"}
 # Precompute alias order once; avoid sorting it for every imported service.
 PLAT_ALIASES_SORTED = tuple(sorted(PLAT_ALIASES, key=len, reverse=True))
 def canonical_platform(value):
@@ -607,6 +607,16 @@ def _provider_service_section(item, fallback=""):
         (("saves", "save", "حفظ"), "حفظ"),
         (("votes", "vote", "تصويت"), "تصويت"),
         (("traffic", "زيارات", "زيارة"), "زيارات الموقع"),
+        (("prime video", "amazon video"), "Prime Video"),
+        (("amazon music", "music unlimited"), "Amazon Music"),
+        (("kindle", "ebooks", "e-books"), "Kindle"),
+        (("audible", "audiobooks", "audio books"), "Audible"),
+        (("gift card", "gift cards", "بطاقات هدايا"), "بطاقات هدايا"),
+        (("product review", "product reviews", "تقييمات المنتجات"), "تقييمات المنتجات"),
+        (("wishlist", "wish list", "قائمة الأمنيات"), "قوائم الأمنيات"),
+        (("app install", "app installs", "install app", "تثبيت التطبيقات"), "تثبيت التطبيقات"),
+        (("app rating", "app ratings", "تقييم التطبيق"), "تقييمات التطبيقات"),
+        (("app review", "app reviews", "مراجعات التطبيق"), "مراجعات التطبيقات"),
     )
     for words, section in rules:
         for word in words:
