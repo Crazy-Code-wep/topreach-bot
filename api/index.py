@@ -2034,6 +2034,7 @@ def admin_panel(cid):
     if is_admin(uid):
         kb.append([{"text": "📢 رسالة جماعية", "callback_data": "broadcast_start"}])
         kb.append([{"text": "💾 نسخة احتياطية لقاعدة البيانات", "callback_data": "db_backup"}])
+        kb.append([{"text": "♻️ استعادة نسخة احتياطية", "callback_data": "db_restore_start"}])
         kb.append([{"text": "👥 المشرفين", "callback_data": "admin_mods"}])
         kb.append([{"text": "🧹 تنظيف", "callback_data": "admin_cleanup"}])
         kb.append([{"text": "🗑 مسح كل حاجة", "callback_data": "admin_wipe"}])
@@ -2152,9 +2153,9 @@ def handle_cb(uid, cid, mid, data):
         # Refresh the persistent reply keyboard in the selected language.
         send(cid, "🌐 اللغة / Language", bottom=True)
         return
-    adm = ("admin_", "ao_filter:", "cat_view:", "cat_toggle:", "cat_del:", "cat_rename:", "cat_emoji:", "cat_add_new", "ao_ok:", "ao_no:", "mplat:", "mserv:", "mdel:", "medit_", "at_ok:", "at_no:", "del:", "sub_toggle:", "svc_toggle:", "svc_input:", "mod_", "admin_mods", "ao_view:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_profit", "admin_api", "api_", "admin_api_users", "api_user_toggle:", "db_backup", "db_restore_confirm", "db_restore_cancel")
+    adm = ("admin_", "ao_filter:", "cat_view:", "cat_toggle:", "cat_del:", "cat_rename:", "cat_emoji:", "cat_add_new", "ao_ok:", "ao_no:", "mplat:", "mserv:", "mdel:", "medit_", "at_ok:", "at_no:", "del:", "sub_toggle:", "svc_toggle:", "svc_input:", "mod_", "admin_mods", "ao_view:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_profit", "admin_api", "api_", "admin_api_users", "api_user_toggle:", "db_backup", "db_restore_start", "db_restore_confirm", "db_restore_cancel")
     if data.startswith(adm) and data not in ("api_status", "api_generate"):
-        if data.startswith(("mod_", "admin_mods", "admin_wipe", "admin_cleanup", "admin_profit", "admin_api", "api_user_toggle:", "db_backup", "db_restore_confirm", "db_restore_cancel")) and not is_admin(uid):
+        if data.startswith(("mod_", "admin_mods", "admin_wipe", "admin_cleanup", "admin_profit", "admin_api", "api_user_toggle:", "db_backup", "db_restore_start", "db_restore_confirm", "db_restore_cancel")) and not is_admin(uid):
             edit(cid, mid, "❌ انت مش أدمن."); return
         if data.startswith(("ao_ok:", "ao_no:", "ao_view:", "ao_filter:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_orders")) and not has_perm(uid, "orders"):
             edit(cid, mid, "❌ ماعندكش صلاحية الطلبات."); return
@@ -2170,6 +2171,12 @@ def handle_cb(uid, cid, mid, data):
             edit(cid, mid, "❌ ماعندكش صلاحية البحث."); return
         if data == "admin_back" and not can_admin(uid):
             edit(cid, mid, "❌ انت مش أدمن."); return
+    if data == "db_restore_start":
+        if not is_admin(uid):
+            edit(cid, mid, "❌ الاستعادة متاحة للأدمن الرئيسي فقط.")
+            return
+        edit(cid, mid, "♻️ <b>استعادة نسخة قاعدة البيانات</b>\n\nابعت ملف النسخة الاحتياطية الأصلي بصيغة JSON هنا في المحادثة.\n\n🔒 سيتم فحص الملف أولًا، ولن تتغير أي بيانات قبل تأكيدك.")
+        return
     if data == "db_restore_cancel":
         if not is_admin(uid):
             edit(cid, mid, "❌ الإلغاء متاح للأدمن الرئيسي فقط.")
