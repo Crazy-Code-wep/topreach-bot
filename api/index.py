@@ -298,14 +298,18 @@ def execute_database_restore(uid, cid, mid):
                 if len(checked) != len(check_keys) or any(v is None for v in checked):
                     raise RuntimeError("Restore verification failed.")
             cursor = 0
-            restored_count = 0
+            restored_keys = set()
             while True:
                 cursor, keys = _db_backend_scan(cursor=cursor, count=100)
-                restored_count += len(keys or [])
+                for key in keys or []:
+                    key = key.decode("utf-8") if isinstance(key, bytes) else str(key)
+                    if key != "topreach:restore_draft":
+                        restored_keys.add(key)
                 if int(cursor) == 0:
                     break
-            if restored_count != len(incoming):
-                raise RuntimeError("Restored key count does not match.")
+            if restored_keys != set(incoming.keys()):
+                raise RuntimeError("Restored key set does not match.")
+            redis.delete("topreach:restore_draft")
         except Exception:
             # Best-effort rollback from the in-memory snapshot captured before the write.
             try:
