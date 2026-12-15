@@ -1597,7 +1597,7 @@ def handle_cb(uid, cid, mid, data):
         if start+size<len(locals_unlinked): nav.append({"text":"التالي ➡","callback_data":f"match_report:{page+1}"})
         if nav: kb.append(nav)
         kb.append([{"text":"⬅ إعدادات المورد","callback_data":"admin_api"}])
-        edit(cid,mid,f"🧭 <b>تقرير مطابقة الخدمات</b>\\n\\nالخدمات المحلية غير المربوطة: {len(locals_unlinked)}\\nاختر خدمة لعرض أفضل 3 مرشحين من المورد. لا يتم أي ربط تلقائي من هذه الشاشة.",kb)
+        edit(cid,mid,f"🧭 <b>تقرير مطابقة الخدمات</b>\n\nالخدمات المحلية غير المربوطة: {len(locals_unlinked)}\nاختر خدمة لعرض أفضل 3 مرشحين من المورد. لا يتم أي ربط تلقائي من هذه الشاشة.",kb)
     elif data.startswith("match_local:"):
         if not is_admin(uid): edit(cid,mid,"❌ غير مسموح."); return
         parts=data.split(":"); local_id=parts[1] if len(parts)>1 else ""
@@ -1612,10 +1612,10 @@ def handle_cb(uid, cid, mid, data):
             sid=str(p.get("service"))
             kb.append([{"text":f"🔗 #{sid} | {rate:g}$ | {cost:.3f}ج","callback_data":f"match_pick:{local_id}:{sid}"}])
         kb.append([{"text":"⬅ خدمات غير مربوطة","callback_data":"match_report:0"}])
-        details=f"🛍 <b>الخدمة المحلية #{esc(local_id)}</b>\\n{esc(local.get('name'))}\\nالمنصة: {esc(ar_platform(local.get('platform')))} | القسم: {esc(local.get('sub',''))}\\nسعر العميل الحالي: {float(local.get('price',0) or 0):.2f} ج / 1000\\n"
-        if not matches: details+="\\n⚠️ لم أجد مرشحًا مطابقًا على نفس المنصة وبنفس نوع الخدمة."
+        details=f"🛍 <b>الخدمة المحلية #{esc(local_id)}</b>\n{esc(local.get('name'))}\nالمنصة: {esc(ar_platform(local.get('platform')))} | القسم: {esc(local.get('sub',''))}\nسعر العميل الحالي: {float(local.get('price',0) or 0):.2f} ج / 1000\n"
+        if not matches: details+="\n⚠️ لم أجد مرشحًا مطابقًا على نفس المنصة وبنفس نوع الخدمة."
         for i,(score,p,platform,sub,rate,cost,minimum,maximum) in enumerate(matches,1):
-            details+=f"\\n\\n<b>المرشح {i}</b> — تطابق {score*100:.0f}%\\n{esc(ar_service_text(p.get('name')))}\\nID المورد: <code>{esc(p.get('service'))}</code> | {esc(ar_platform(platform))} / {esc(ar_service_text(sub))}\\nسعر المورد: {rate:g} USD | التكلفة: {cost:.4f} ج / 1000\\nالحدود: {minimum} - {maximum}"
+            details+=f"\n\n<b>المرشح {i}</b> — نفس نوع الخدمة\n{esc(ar_service_text(p.get('name')))}\nID المورد: <code>{esc(p.get('service'))}</code> | {esc(ar_platform(platform))} / {esc(ar_service_text(sub))}\nسعر المورد: {rate:g} USD | التكلفة: {cost:.4f} ج / 1000\nالحدود: {minimum} - {maximum}"
         edit(cid,mid,details,kb)
     elif data.startswith("match_pick:"):
         if not is_admin(uid): edit(cid,mid,"❌ غير مسموح."); return
@@ -1632,7 +1632,7 @@ def handle_cb(uid, cid, mid, data):
         score,p,platform,sub,rate,cost,minimum,maximum=chosen
         if cost<=0:
             edit(cid,mid,"⚠️ حدد سعر الدولار من إعدادات المورد أولًا.",[[{"text":"إعدادات المورد","callback_data":"admin_api"}]]); return
-        edit(cid,mid,f"⚠️ <b>تأكيد ربط الخدمة</b>\\n\\nالمحلية: {esc(local.get('name'))} (#{esc(local_id)})\\nالمورد: {esc(ar_service_text(provider.get('name')))}\\nمعرف المورد: <code>{esc(sid)}</code>\\nالتكلفة: {cost:.4f} ج / 1000\\nسعر العميل الذي سيظل كما هو: {float(local.get('price',0) or 0):.2f} ج / 1000\\n\\nهل تؤكد الربط؟",[[{"text":"✅ تأكيد الربط","callback_data":f"match_confirm:{local_id}:{sid}"},{"text":"❌ إلغاء","callback_data":f"match_local:{local_id}:0"}]])
+        edit(cid,mid,f"⚠️ <b>تأكيد ربط الخدمة</b>\n\nالمحلية: {esc(local.get('name'))} (#{esc(local_id)})\nالمورد: {esc(ar_service_text(provider.get('name')))}\nمعرف المورد: <code>{esc(sid)}</code>\nالتكلفة: {cost:.4f} ج / 1000\nسعر العميل الذي سيظل كما هو: {float(local.get('price',0) or 0):.2f} ج / 1000\n\nهل تؤكد الربط؟",[[{"text":"✅ تأكيد الربط","callback_data":f"match_confirm:{local_id}:{sid}"},{"text":"❌ إلغاء","callback_data":f"match_local:{local_id}:0"}]])
     elif data.startswith("match_confirm:"):
         if not is_admin(uid): edit(cid,mid,"❌ غير مسموح."); return
         parts=data.split(":"); local_id=parts[1] if len(parts)>1 else ""; sid=parts[2] if len(parts)>2 else ""
@@ -1651,9 +1651,9 @@ def handle_cb(uid, cid, mid, data):
         except (TypeError,ValueError):
             edit(cid,mid,"⚠️ لا يمكن الربط قبل تحديد سعر الدولار والتأكد من بيانات المورد."); return
         local.update({"supplier":"jtsmmpanel","supplier_service_id":sid,"supplier_rate_usd":rate,"cost":cost,"min":minimum,"max":maximum,"api_enabled":True,"supplier_price_mode":"manual","supplier_linked_at":int(time.time())})
-        local["desc"]=(str(local.get("desc") or "")[:350]+f"\\nربط JTSMMPANEL من تقرير المطابقة: {sid}").strip()
+        local["desc"]=(str(local.get("desc") or "")[:350]+f"\nربط JTSMMPANEL من تقرير المطابقة: {sid}").strip()
         save_services(services)
-        edit(cid,mid,f"✅ <b>تم الربط بنجاح</b>\\nالخدمة: {esc(local.get('name'))} (#{esc(local_id)})\\nكود المورد: <code>{esc(sid)}</code>\\nتكلفة المورد: {cost:.4f} ج / 1000\\nسعر العميل محفوظ دون تغيير: {float(local.get('price',0) or 0):.2f} ج / 1000",[[{"text":"⬅ تقرير المطابقة","callback_data":"match_report:0"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
+        edit(cid,mid,f"✅ <b>تم الربط بنجاح</b>\nالخدمة: {esc(local.get('name'))} (#{esc(local_id)})\nكود المورد: <code>{esc(sid)}</code>\nتكلفة المورد: {cost:.4f} ج / 1000\nسعر العميل محفوظ دون تغيير: {float(local.get('price',0) or 0):.2f} ج / 1000",[[{"text":"⬅ تقرير المطابقة","callback_data":"match_report:0"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
     elif data.startswith("api_page:"):
         try: page=max(0,int(data.split(":",1)[1]))
         except: page=0
