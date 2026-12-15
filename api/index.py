@@ -871,8 +871,8 @@ def main_menu_kb():
         [{"text": "✈️ قناة Telegram الرسمية", "url": "https://t.me/TopReachPanel"}, {"text": "📘 صفحة Facebook الرسمية", "url": "https://www.facebook.com/TopReachPanel"}],
         [{"text": "🆘 الدعم", "url": SUPPORT_URL}],
     ]
-BOTTOM_KB = {"keyboard": [[{"text": "🏠 القائمة"}, {"text": "🚀 خدمات التزويد"}, {"text": "📋 طلباتي"}], [{"text": "💰 شحن رصيد"}, {"text": "👤 حسابي"}], [{"text": "🌐 تابعنا"}, {"text": "🆘 الدعم"}]], "resize_keyboard": True, "is_persistent": True}
-BOTTOM_TEXTS = {"🏠 القائمة", "القائمة", "🚀 خدمات التزويد", "خدمات التزويد", "📋 طلباتي", "طلباتي", "💰 شحن رصيد", "شحن رصيد", "👤 حسابي", "حسابي", "🌐 تابعنا", "تابعنا", "🆘 الدعم", "الدعم"}
+BOTTOM_KB = {"keyboard": [[{"text": "🏠 القائمة"}, {"text": "💰 شحن رصيد"}, {"text": "📋 طلباتي"}], [{"text": "👤 حسابي"}, {"text": "🌐 تابعنا"}], [{"text": "🔌 قسم API"}, {"text": "🆘 الدعم"}]], "resize_keyboard": True, "is_persistent": True}
+BOTTOM_TEXTS = {"🏠 القائمة", "القائمة", "🚀 خدمات التزويد", "خدمات التزويد", "📋 طلباتي", "طلباتي", "💰 شحن رصيد", "شحن رصيد", "👤 حسابي", "حسابي", "🌐 تابعنا", "تابعنا", "🔌 قسم API", "قسم API", "API", "🆘 الدعم", "الدعم"}
 def send(cid, text, kb=None, bottom=False):
     d = {"chat_id": cid, "text": text, "parse_mode": "HTML"}
     if kb: d["reply_markup"] = {"inline_keyboard": kb}
@@ -1466,7 +1466,9 @@ def handle_cb(uid, cid, mid, data):
             edit(cid,mid,user_api_text(uid, False),user_api_kb(uid, False)); return
         edit(cid,mid,user_api_text(uid),user_api_kb(uid)); return
     if data == "menu_home":
-        edit(cid, mid, "🏠 <b>القائمة الرئيسية - TopReach</b>\n\nاختار القسم اللي محتاجه:", main_menu_kb()); return
+        kb = customer_plats_page(0)
+        if not kb: edit(cid, mid, "🛒 <b>المتجر فاضي</b>"); return
+        edit(cid, mid, "🏠 <b>القائمة - اختر المنصة:</b>", kb); return
     if data == "menu_topup":
         edit(cid, mid, "💰 <b>شحن رصيد</b>\nاختار وسيلة الشحن:", [[{"text": "🟣 فودافون كاش", "callback_data": "topup_vod"}, {"text": "🟢 اتصالات كاش", "callback_data": "topup_ets"}], [{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
     if data == "menu_orders":
@@ -2169,7 +2171,9 @@ def handle_text(uid, cid, text):
             else: send(cid, "❌ انت مش أدمن.")
             return
     if text in ("🏠 القائمة", "القائمة"):
-        send(cid, "🏠 <b>القائمة الرئيسية - TopReach</b>\n\nاختار القسم اللي محتاجه:", main_menu_kb()); return
+        kb = customer_plats_page(0)
+        if not kb: send(cid, "🛒 <b>المتجر فاضي</b>"); return
+        send(cid, "🏠 <b>القائمة - اختر المنصة:</b>", kb); return
     if text in ("🚀 خدمات التزويد", "خدمات التزويد"):
         kb = customer_plats_page(0)
         if not kb: send(cid, "🛒 <b>المتجر فاضي</b>"); return
@@ -2187,6 +2191,8 @@ def handle_text(uid, cid, text):
     if text in ("🌐 تابعنا", "تابعنا"):
         send(cid, "🌐 <b>تابع TopReach على منصاتنا الرسمية:</b>\n\nاختر المنصة لفتح صفحتنا الرسمية.", [[{"text": "✈️ قناة Telegram الرسمية", "url": "https://t.me/TopReachPanel"}], [{"text": "📘 صفحة Facebook الرسمية", "url": "https://www.facebook.com/TopReachPanel"}]])
         return
+    if text in ("🔌 قسم API", "قسم API", "API"):
+        send(cid, user_api_text(uid), user_api_kb(uid)); return
     if text in ("🆘 الدعم", "الدعم"): send(cid, f"🆘 للتواصل مع {support_link()}."); return
     st = get_state(uid); step = st.get("step")
     # Re-check authorization on every text step, not only when the admin menu
