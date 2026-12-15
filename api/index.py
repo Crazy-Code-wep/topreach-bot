@@ -1167,8 +1167,8 @@ def tr_text(value, lang):
         out = out.replace(old, new)
     out = re.sub(r"من\s+(\d+)\s+لـ\s+(\d+)", r"\1 to \2", out)
     out = out.replace(" و", " and ")
-    out = re.sub(r"(?<!\\d)1 minute\\b", "1 minute", out)
-    out = re.sub(r"(?<!\\d)([2-9]\\d*|0) minute\\b", r"\\1 minutes", out)
+    out = re.sub(r"(?<!\d)1 minute\b", "1 minute", out)
+    out = re.sub(r"(?<!\d)([2-9]\d*|0) minute\b", r"\1 minutes", out)
     for old, new in replacements:
         out = out.replace(old, new)
     # Translate known platform names without changing supplier IDs or catalog data.
