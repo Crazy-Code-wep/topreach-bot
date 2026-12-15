@@ -598,6 +598,35 @@ def unmatched_service_matches(local_item, limit=10):
             provider["_broad_match"] = True
         result.append((score, provider, platform, sub, rate, cost, minimum, maximum))
     return result
+def unmatched_service_match_diagnostics(local_item):
+    catalog = db_get("topreach:supplier:jtsmmpanel:services", [])
+    services = get_services()
+    used = {str(z.get("supplier_service_id") or "") for z in services if z.get("supplier") == "jtsmmpanel"}
+    local_platform = canonical_platform(local_item.get("platform", "")).lower()
+    counts = {"total": len(catalog) if isinstance(catalog, list) else 0, "unused": 0, "same_or_unknown_platform": 0, "follower_candidates": 0, "positive_rate": 0}
+    samples = []
+    for provider in catalog if isinstance(catalog, list) else []:
+        if not isinstance(provider, dict):
+            continue
+        sid = str(provider.get("service") or "").strip()
+        if not sid or sid in used:
+            continue
+        counts["unused"] += 1
+        platform, _ = _provider_platform_guess(provider)
+        provider_platform = canonical_platform(platform).lower() if platform else ""
+        if not provider_platform or not local_platform or provider_platform == local_platform:
+            counts["same_or_unknown_platform"] += 1
+        if _provider_follower_candidate(provider):
+            counts["follower_candidates"] += 1
+            if len(samples) < 8:
+                samples.append("- {} | {} | ID {}".format(str(provider.get("name") or "")[:90], str(provider.get("category") or "")[:60], sid))
+        try:
+            if float(provider.get("rate", 0) or 0) > 0:
+                counts["positive_rate"] += 1
+        except (TypeError, ValueError):
+            pass
+    return counts, samples
+
 def unmatched_local_services():
     return [z for z in get_services() if z.get("supplier") != "jtsmmpanel" and not str(z.get("supplier_service_id") or "").strip()]
 
@@ -1639,7 +1668,20 @@ def handle_cb(uid, cid, mid, data):
             kb.append([{"text":f"🔗 #{sid} | {rate:g}$ | {cost:.3f}ج","callback_data":f"match_pick:{local_id}:{sid}"}])
         kb.append([{"text":"⬅ خدمات غير مربوطة","callback_data":"match_report:0"}])
         details=f"🛍 <b>الخدمة المحلية #{esc(local_id)}</b>\n{esc(local.get('name'))}\nالمنصة: {esc(ar_platform(local.get('platform')))} | القسم: {esc(local.get('sub',''))}\nسعر العميل الحالي: {float(local.get('price',0) or 0):.2f} ج / 1000\n"
-        if not matches: details+="\n⚠️ لم أجد خدمات لدى المورد تحمل نوع الخدمة نفسه. قد يكون اسم الخدمة أو تصنيفها مختلفًا."
+        if not matches:
+            diag, samples = unmatched_service_match_diagnostics(local)
+            details += (
+                "\n⚠️ لم تظهر مرشحات مطابقة في كتالوج المورد."
+                f"\n\n📊 فحص الكتالوج:"
+                f"\n• إجمالي خدمات المورد: {diag['total']}"
+                f"\n• خدمات غير مرتبطة: {diag['unused']}"
+                f"\n• خدمات على فيسبوك أو منصتها غير محددة: {diag['same_or_unknown_platform']}"
+                f"\n• مرشحات تبدو خاصة بالمتابعين: {diag['follower_candidates']}"
+                f"\n• خدمات لها سعر صالح: {diag['positive_rate']}"
+            )
+            if samples:
+                details += "\n\n🔎 أمثلة من كتالوج المورد:\n" + "\n".join(esc(x) for x in samples)
+            details += "\n\nحدّث قائمة خدمات المورد من إعداداته، ثم أعد فتح التقرير."
         for i,(score,p,platform,sub,rate,cost,minimum,maximum) in enumerate(matches,1):
             shown_platform = ar_platform(platform) if platform else "غير محددة"
             details+=(
