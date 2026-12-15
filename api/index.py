@@ -954,7 +954,7 @@ def _full_width_inline_keyboard(kb):
             item = dict(button)
             if "text" in item and isinstance(item["text"], str):
                 label = item["text"].strip()
-                item["text"] = f"\\u2003\\u2003\\u2003\\u2003{label}\\u2003\\u2003\\u2003\\u2003"
+                item["text"] = f"\u2003\u2003\u2003\u2003{label}\u2003\u2003\u2003\u2003"
             new_row.append(item)
         result.append(new_row)
     return result
