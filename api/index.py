@@ -586,7 +586,7 @@ def _provider_platform_guess(item):
     if platform and platform in PLAT_EMOJI:
         # Website traffic categories often include country/target labels.
         if platform == "Website Traffic":
-            detail = re.sub(r"(?i)^website\\s*traffic\\s*", "", category).strip(" -:|")
+            detail = re.sub(r"(?i)^website\s*traffic\s*", "", category).strip(" -:|")
             return platform, ("زيارات الموقع" + (f" • {ar_service_text(detail)}" if detail else ""))
         return platform, sub
     hay = " ".join((category, service_name, service_type)).lower()
