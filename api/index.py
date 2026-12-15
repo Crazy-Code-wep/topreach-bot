@@ -954,7 +954,10 @@ def _full_width_inline_keyboard(kb):
             item = dict(button)
             if "text" in item and isinstance(item["text"], str):
                 label = item["text"].strip()
-                item["text"] = f"\u2003\u2003\u2003\u2003{label}\u2003\u2003\u2003\u2003"
+                # Isolate RTL/LTR text so Arabic labels stay visually centered
+                # inside Telegram buttons; use only light symmetric padding to
+                # avoid pushing long section/product names outside the button.
+                item["text"] = f"\u2002\u2068{label}\u2069\u2002"
             new_row.append(item)
         result.append(new_row)
     return result
