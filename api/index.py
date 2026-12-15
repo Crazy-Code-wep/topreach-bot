@@ -872,7 +872,7 @@ def main_menu_kb():
         [{"text": "🆘 الدعم", "url": SUPPORT_URL}],
     ]
 BOTTOM_KB = {"keyboard": [[{"text": "🏠 القائمة"}, {"text": "💰 شحن رصيد"}, {"text": "📋 طلباتي"}], [{"text": "👤 حسابي"}, {"text": "🌐 تابعنا"}], [{"text": "🔌 قسم API"}, {"text": "🆘 الدعم"}]], "resize_keyboard": True, "is_persistent": True}
-BOTTOM_TEXTS = {"🏠 القائمة", "القائمة", "🚀 خدمات التزويد", "خدمات التزويد", "📋 طلباتي", "طلباتي", "💰 شحن رصيد", "شحن رصيد", "👤 حسابي", "حسابي", "🌐 تابعنا", "تابعنا", "🔌 قسم API", "قسم API", "API", "🆘 الدعم", "الدعم"}
+BOTTOM_TEXTS = {"🏠 القائمة", "القائمة", "🚀 خدمات التزويد", "خدمات التزويد", "📋 طلباتي", "طلباتي", "💰 شحن رصيد", "شحن رصيد", "👤 حسابي", "حسابي", "🌐 تابعنا", "تابعنا", "🔌 قسم API", "قسم API", "API", "🆘 الدعم", "الدعم", "🏠 Menu", "Menu", "💰 Add Funds", "Add Funds", "📋 My Orders", "My Orders", "👤 My Account", "My Account", "🌐 Follow us", "Follow us", "🔌 API", "🆘 Support", "Support", "🌐 Language", "🌐 اللغة / Language"}
 def send(cid, text, kb=None, bottom=False):
     lang = user_lang(str(cid))
     text = tr_text(text, lang)
