@@ -1071,11 +1071,14 @@ def handle_cb(uid, cid, mid, data):
         if not account.get("api_key_hash"):
             edit(cid,mid,"المستخدم لم ينشئ مفتاح API بعد.",[[{"text":"⬅ المستخدمون","callback_data":"admin_api_users"}]]); return
         account["api_enabled"] = not account.get("api_enabled", True)
+        account["api_admin_disabled"] = not account["api_enabled"]
         save_user(account)
         edit(cid,mid,f"تم {'تفعيل' if account['api_enabled'] else 'إيقاف'} API للمستخدم <code>{esc(target)}</code>.",[[{"text":"⬅ مستخدمو API","callback_data":"admin_api_users"}]]); return
     if data in ("menu_api", "api_status", "api_generate"):
         if data == "api_generate":
             account = get_user(uid)
+            if account.get("api_admin_disabled"):
+                edit(cid,mid,"⛔ تم إيقاف API لحسابك من الإدارة. تواصل مع الدعم لإعادة تفعيله.",user_api_kb(uid)); return
             raw = API_KEY_PREFIX + secrets.token_urlsafe(32)
             account["api_key_hash"] = api_key_hash(raw)
             account["api_enabled"] = True
