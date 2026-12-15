@@ -1642,8 +1642,16 @@ def handle_cb(uid, cid, mid, data):
         if not matches: details+="\n⚠️ لم أجد خدمات لدى المورد تحمل نوع الخدمة نفسه. قد يكون اسم الخدمة أو تصنيفها مختلفًا."
         for i,(score,p,platform,sub,rate,cost,minimum,maximum) in enumerate(matches,1):
             shown_platform = ar_platform(platform) if platform else "غير محددة"
-            details+=f"\n\n<b>المرشح {i}</b>\n{esc(ar_service_text(p.get('name')))}\nID المورد: <code>{esc(p.get('service'))}</code>\nالمنصة: {esc(shown_platform)} | القسم: {esc(ar_service_text(sub))}\nتصنيف المورد الأصلي: {esc(p.get('category') or 'غير محدد')}\nالنوع الأصلي: {esc(p.get('type') or 'غير محدد')}\nسعر المورد: {rate:g} USD | التكلفة: {cost:.4f} ج / 1000\nالحدود: {minimum} - {maximum}
-        edit(cid,mid,details,kb)
+            details+=(
+                f"\n\n<b>المرشح {i}</b>\n"
+                f"{esc(ar_service_text(p.get('name')))}\n"
+                f"ID المورد: <code>{esc(p.get('service'))}</code>\n"
+                f"المنصة: {esc(shown_platform)} | القسم: {esc(ar_service_text(sub))}\n"
+                f"تصنيف المورد الأصلي: {esc(p.get('category') or 'غير محدد')}\n"
+                f"النوع الأصلي: {esc(p.get('type') or 'غير محدد')}\n"
+                f"سعر المورد: {rate:g} USD | التكلفة: {cost:.4f} ج / 1000\n"
+                f"الحدود: {minimum} - {maximum}"
+            )        edit(cid,mid,details,kb)
     elif data.startswith("match_pick:"):
         if not is_admin(uid): edit(cid,mid,"❌ غير مسموح."); return
         parts=data.split(":"); local_id=parts[1] if len(parts)>1 else ""; sid=parts[2] if len(parts)>2 else ""
