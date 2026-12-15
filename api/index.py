@@ -2353,7 +2353,7 @@ def handle_text(uid, cid, text):
     elif step == "topup_proof":
         no = next_no()
         tobj = {"no": no, "uid": uid, "amount": st["amount"], "method": st["method"], "proof": text[:100], "status": "pending"}
-        lst = get_list("topreach:pending_topup"); lst.append(tobj); save_list("topreach:pending_topup", lst); save_all_topup(dict(tobj)); clear_state(uid); send(cid, f"⏳ اتبعت للأدمن وفي انتظار التأكيد - شحن #{no}\n\nلأي استفسار، تواصل مع {support_link()}."); send(ADMIN_ID, f"💰 شحن جديد #{no}\nمن: {esc(uid)}\nالمبلغ: {esc(st['amount'])} ج\nالطريقة: {esc(st['method'])}\nإثبات: {esc(text[:100])}")
+        lst = get_list("topreach:pending_topup"); lst.append(tobj); save_list("topreach:pending_topup", lst); save_all_topup(dict(tobj)); clear_state(uid); send(cid, f"⏳ تم استلام بيانات عملية الدفع بنجاح!\n\nجاري مراجعة التحويل والتأكد من استلام المبلغ.\n\nسيتم تنفيذ طلبك بعد تأكيد الدفع من فريق TopReach.\n\nشكراً لثقتك بنا 💜\nلأي استفسار، تواصل مع {support_link()}."); send(ADMIN_ID, f"💰 شحن جديد #{no}\nمن: {esc(uid)}\nالمبلغ: {esc(st['amount'])} ج\nالطريقة: {esc(st['method'])}\nإثبات: {esc(text[:100])}")
     elif step == "order_link":
         s = next((x for x in get_services() if x["id"] == st.get("sid")), None)
         if not s or s.get("hidden"): send(cid, "الخدمة مش موجودة."); clear_state(uid); return
