@@ -868,7 +868,7 @@ def main_menu_kb():
         [{"text": "🚀 خدمات التزويد", "callback_data": "menu_services"}],
         [{"text": "💰 شحن رصيد", "callback_data": "menu_topup"}, {"text": "👤 حسابي", "callback_data": "account_back"}],
         [{"text": "📋 طلباتي", "callback_data": "menu_orders"}, {"text": "🔌 قسم API", "callback_data": "menu_api"}],
-        [{"text": "🌐 تابعنا", "url": "https://t.me/TopReachPanel"}, {"text": "📘 Facebook", "url": "https://www.facebook.com/TopReachPanel"}],
+        [{"text": "✈️ قناة Telegram الرسمية", "url": "https://t.me/TopReachPanel"}, {"text": "📘 صفحة Facebook الرسمية", "url": "https://www.facebook.com/TopReachPanel"}],
         [{"text": "🆘 الدعم", "url": SUPPORT_URL}],
     ]
 BOTTOM_KB = {"keyboard": [[{"text": "🏠 القائمة"}, {"text": "🚀 خدمات التزويد"}, {"text": "📋 طلباتي"}], [{"text": "💰 شحن رصيد"}, {"text": "👤 حسابي"}], [{"text": "🌐 تابعنا"}, {"text": "🆘 الدعم"}]], "resize_keyboard": True, "is_persistent": True}
