@@ -97,6 +97,13 @@ def _db_backend_set(key, value):
         return
     raise RuntimeError("Unsupported database backend: " + DB_BACKEND)
 
+def _db_backend_get_many(keys):
+    if DB_BACKEND == "upstash-redis":
+        if not redis:
+            raise RuntimeError("Upstash Redis is not configured.")
+        return redis.mget(*keys)
+    raise RuntimeError("Bulk read is not implemented for database backend: " + DB_BACKEND)
+
 def _db_backend_scan(cursor=0, count=100):
     if DB_BACKEND == "upstash-redis":
         if not redis:
@@ -114,7 +121,7 @@ def db_export_all():
         cursor, keys = _db_backend_scan(cursor=cursor, count=100)
         if keys:
             normalized = [k.decode("utf-8") if isinstance(k, bytes) else str(k) for k in keys]
-            values = redis.mget(*normalized)
+            values = _db_backend_get_many(normalized)
             for key, value in zip(normalized, values):
                 if isinstance(value, bytes):
                     value = value.decode("utf-8")
