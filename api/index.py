@@ -478,6 +478,17 @@ def supplier_sale_price(cost, margin=None, minimum_profit=None):
     margin_price = cost * (1 + max(0.0, float(margin)) / 100)
     minimum_price = cost + max(0.0, float(minimum_profit))
     return round(max(margin_price, minimum_price), 2)
+
+def api_reseller_unit_price(item):
+    """API wholesale rate per 1,000; never changes the retail price."""
+    try:
+        cost = float(item.get("cost", 0) or 0)
+    except (TypeError, ValueError):
+        cost = 0.0
+    if cost > 0:
+        return supplier_sale_price(cost, margin=25.0, minimum_profit=1.5)
+    # Without a recorded supplier cost, do not discount an unknown-cost service.
+    return round(float(item.get("price", 0) or 0), 2)
 def import_all_supplier_services():
     catalog = db_get("topreach:supplier:jtsmmpanel:services", [])
     if not isinstance(catalog, list) or not catalog:
@@ -830,7 +841,7 @@ def customer_smm_api():
             if item.get("hidden"):
                 continue
             try:
-                rate = round(float(item.get("price", 0) or 0), 4)
+                rate = round(api_reseller_unit_price(item), 4)
                 minimum, maximum = int(item.get("min", 1)), int(item.get("max", 100000))
             except (TypeError, ValueError):
                 continue
@@ -864,7 +875,7 @@ def customer_smm_api():
             return api_json_error("Service not found or not available", 404)
         try:
             minimum, maximum = int(item.get("min", 1)), int(item.get("max", 100000))
-            unit_price = float(item.get("price", 0) or 0)
+            unit_price = api_reseller_unit_price(item)
         except (TypeError, ValueError):
             return api_json_error("Service configuration is invalid", 409)
         if qty < minimum or qty > maximum:
@@ -899,7 +910,7 @@ def customer_smm_api():
             "actual_cost": None, "profit": None, "supplier": item.get("supplier", "manual"),
             "supplier_service_id": item.get("supplier_service_id", ""),
             "api_enabled": False, "supplier_order_id": "", "status": "pending",
-            "api_source": True, "api_client_order_id": client_ref
+            "api_source": True, "api_client_order_id": client_ref,\n            "api_unit_price_per_1000": unit_price, "pricing_tier": "reseller_25pct_min_1_5"
         }
         pending = get_list("topreach:pending_orders")
         pending.append(order)
