@@ -905,8 +905,8 @@ def edit(cid, mid, text, kb=None):
 
 # --- Customer language support (Arabic / English) ---
 def user_lang(uid):
-    if is_admin(uid) or is_mod(uid):
-        return "ar"
+    # Respect the saved language for every account, including admins/moderators.
+    # Accounts without a preference continue to use Arabic by default.
     return "en" if get_user(str(uid)).get("language") == "en" else "ar"
 
 def tr_text(value, lang):
