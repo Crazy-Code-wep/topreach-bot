@@ -751,7 +751,12 @@ def import_all_supplier_services():
             skipped += 1
             continue
 
+        average_time = str(x.get("average_time") or "").strip()
         if already_linked:
+            if average_time:
+                already_linked["average_time"] = average_time
+            else:
+                already_linked.pop("average_time", None)
             already_linked["supplier_rate_usd"] = rate_usd
             already_linked["cost"] = cost_egp
             already_linked["min"] = minimum
@@ -782,6 +787,10 @@ def import_all_supplier_services():
                 target = ranked[0][1]
                 target["supplier"] = "jtsmmpanel"
                 target["supplier_service_id"] = sid
+                if average_time:
+                    target["average_time"] = average_time
+                else:
+                    target.pop("average_time", None)
                 target["supplier_rate_usd"] = rate_usd
                 target["cost"] = cost_egp
                 target["min"] = minimum
@@ -795,7 +804,10 @@ def import_all_supplier_services():
                 continue
 
         sale_price = supplier_sale_price(cost_egp, minimum_profit=minimum_profit)
-        services.append({"id":str(next_id),"name":name,"platform":platform,"sub":sub,"price":sale_price,"cost":cost_egp,"supplier_rate_usd":rate_usd,"min":minimum,"max":maximum,"desc":f"خدمة مستوردة | ربح ثابت {minimum_profit:g} ج/1000 | معرف المورد: {sid}","hidden":False,"supplier":"jtsmmpanel","supplier_service_id":sid,"supplier_price_mode":"auto","api_enabled":True,"needs_review":False})
+        new_service = {"id":str(next_id),"name":name,"platform":platform,"sub":sub,"price":sale_price,"cost":cost_egp,"supplier_rate_usd":rate_usd,"min":minimum,"max":maximum,"desc":f"خدمة مستوردة | ربح ثابت {minimum_profit:g} ج/1000 | معرف المورد: {sid}","hidden":False,"supplier":"jtsmmpanel","supplier_service_id":sid,"supplier_price_mode":"auto","api_enabled":True,"needs_review":False}
+        if average_time:
+            new_service["average_time"] = average_time
+        services.append(new_service)
         next_id += 1
         added += 1
 
@@ -910,7 +922,9 @@ def service_card(s):
         desc = "خدمة تزويد متاحة عبر TopReach."
     service_code = str(s.get("supplier_service_id") or "").strip()
     code_line = f"🆔 <b>كود الخدمة:</b> <code>{esc(service_code)}</code>\n" if service_code else ""
-    return f"━━━━━━━━━━━━━━\n{plat_emoji(s['platform'])} <b>{esc(s['name'])}</b>\n━━━━━━━━━━━━━━\n\n{code_line}📱 <b>المنصة:</b> {esc(ar_platform(s['platform']))}\n📂 <b>القسم:</b> {esc(s.get('sub', ''))}\n💰 <b>السعر لكل 1000:</b> {esc(s['price'])} ج\n📊 <b>الحد:</b> من {esc(s.get('min', 1))} لـ {esc(s.get('max', 100000))}\n\n📝 <b>الوصف:</b>\n{esc(desc)}\n\n⚠ تأكد من صحة الرابط قبل الطلب.\n\n📌 <b>ملاحظات هامة:</b>\n• لا تقم بتقديم طلب آخر على نفس الرابط حتى يتم إكمال الطلب الحالي بالكامل.\n• إذا واجهت أي مشاكل، يرجى الاتصال بفريق الدعم لدينا للحصول على المساعدة.\n• لا تطلب محتوىً لحسابات خاصة أو روابط خاصة. لن تتم معالجة طلبات المحتوى الخاص، وقد لا تكون مؤهلة للاسترداد.\n\nلأي استفسار، يُرجى التواصل مع {support_link()}."
+    average_time = str(s.get("average_time") or "").strip()
+    average_time_line = f"⏱ <b>متوسط وقت التنفيذ:</b> {esc(average_time)}\n" if average_time else ""
+    return f"━━━━━━━━━━━━━━\n{plat_emoji(s['platform'])} <b>{esc(s['name'])}</b>\n━━━━━━━━━━━━━━\n\n{code_line}📱 <b>المنصة:</b> {esc(ar_platform(s['platform']))}\n📂 <b>القسم:</b> {esc(s.get('sub', ''))}\n💰 <b>السعر لكل 1000:</b> {esc(s['price'])} ج\n📊 <b>الحد:</b> من {esc(s.get('min', 1))} لـ {esc(s.get('max', 100000))}\n{average_time_line}\n📝 <b>الوصف:</b>\n{esc(desc)}\n\n⚠ تأكد من صحة الرابط قبل الطلب.\n\n📌 <b>ملاحظات هامة:</b>\n• لا تقم بتقديم طلب آخر على نفس الرابط حتى يتم إكمال الطلب الحالي بالكامل.\n• إذا واجهت أي مشاكل، يرجى الاتصال بفريق الدعم لدينا للحصول على المساعدة.\n• لا تطلب محتوىً لحسابات خاصة أو روابط خاصة. لن تتم معالجة طلبات المحتوى الخاص، وقد لا تكون مؤهلة للاسترداد.\n\nلأي استفسار، يُرجى التواصل مع {support_link()}."
 @log_slow("platform_menu_build")
 def plats_kb(prefix="plat:"):
     kb = []; row = []
@@ -1117,6 +1131,7 @@ def customer_smm_api():
                 "type": str(item.get("api_type", "Default")),
                 "category": f"{item.get('platform','')} - {item.get('sub','')}",
                 "rate": rate, "min": minimum, "max": maximum,
+                **({"average_time": str(item.get("average_time")).strip()} if str(item.get("average_time") or "").strip() else {}),
                 "refill": bool(item.get("refill", False)),
                 "cancel": bool(item.get("cancel", False))
             })
@@ -1718,7 +1733,11 @@ def handle_cb(uid, cid, mid, data):
             clean=[]
             for x in result:
                 if not isinstance(x,dict) or not x.get("service"): continue
-                clean.append({"service":str(x.get("service")),"name":str(x.get("name","")),"type":str(x.get("type","")),"category":str(x.get("category","")),"rate":str(x.get("rate","0")),"min":int(float(x.get("min",1) or 1)),"max":int(float(x.get("max",100000)) or 100000)})
+                entry = {"service":str(x.get("service")),"name":str(x.get("name","")),"type":str(x.get("type","")),"category":str(x.get("category","")),"rate":str(x.get("rate","0")),"min":int(float(x.get("min",1) or 1)),"max":int(float(x.get("max",100000)) or 100000)}
+                average_time = str(x.get("average_time") or "").strip()
+                if average_time:
+                    entry["average_time"] = average_time
+                clean.append(entry)
             db_set("topreach:supplier:jtsmmpanel:services",clean)
             cfg=supplier_cfg(); cfg["services_fetched_at"]=int(time.time()); save_supplier_cfg(cfg)
             kb,msg=api_services_page(0); edit(cid,mid,f"✅ تم جلب {len(clean)} خدمة من المورد.\n\n"+msg,kb)
@@ -2240,7 +2259,11 @@ def handle_text(uid, cid, text):
         try: provider_rate=float(x.get("rate",0) or 0)
         except: provider_rate=0
         nid=str(max([int(z.get("id",999)) for z in servs if str(z.get("id"," ")).isdigit()]+[999])+1)
-        servs.append({"id":nid,"name":name,"platform":platform,"sub":imported_sub,"price":v,"cost":supplier_rate_egp(provider_rate),"supplier_rate_usd":provider_rate,"min":int(x.get("min",1)),"max":int(x.get("max",100000)),"desc":f"خدمة مستوردة من JTSMMPANEL | النوع: {ar_service_text(x.get('type', ''))} | ID: {sid}","hidden":True,"supplier":"jtsmmpanel","supplier_service_id":sid,"api_enabled":True,"needs_review":True})
+        imported_service = {"id":nid,"name":name,"platform":platform,"sub":imported_sub,"price":v,"cost":supplier_rate_egp(provider_rate),"supplier_rate_usd":provider_rate,"min":int(x.get("min",1)),"max":int(x.get("max",100000)),"desc":f"خدمة مستوردة من JTSMMPANEL | النوع: {ar_service_text(x.get('type', ''))} | ID: {sid}","hidden":True,"supplier":"jtsmmpanel","supplier_service_id":sid,"api_enabled":True,"needs_review":True}
+        average_time = str(x.get("average_time") or "").strip()
+        if average_time:
+            imported_service["average_time"] = average_time
+        servs.append(imported_service)
         save_services(servs); clear_state(uid)
         send(cid,f"✅ تم استيراد وربط الخدمة (مخفية لحين المراجعة): {esc(name)}\nمعرف المورد: {esc(sid)}\nسعر البيع: {v:.2f} ج / 1000\nتكلفة المورد التقديرية: {supplier_rate_egp(provider_rate):.4f} ج / 1000",[[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
         return
