@@ -917,6 +917,24 @@ def plats_kb(prefix="plat:"):
     if row: kb.append(row)
     return kb
 
+def admin_products_page(page=0):
+    # Paginate platform buttons in the admin product manager, two platforms per row.
+    all_rows = plats_kb("mplat:")
+    per_page = 8
+    total_pages = max(1, (len(all_rows) + per_page - 1) // per_page)
+    page = max(0, min(int(page), total_pages - 1))
+    kb = all_rows[page * per_page:(page + 1) * per_page]
+    if total_pages > 1:
+        nav = []
+        if page > 0:
+            nav.append({"text": "⬅ السابق", "callback_data": f"admin_products_page:{page - 1}"})
+        nav.append({"text": f"{page + 1}/{total_pages}", "callback_data": "admin_products_page:0"})
+        if page < total_pages - 1:
+            nav.append({"text": "التالي ➡", "callback_data": f"admin_products_page:{page + 1}"})
+        kb.append(nav)
+    kb.append([{"text": "⬅ لوحة الأدمن", "callback_data": "admin_back"}])
+    return kb
+
 def customer_plats_page(page=0):
     # Keep the customer platform menu short enough to fit on a phone screen.
     all_rows = plats_kb()
@@ -1298,7 +1316,7 @@ def handle_cb(uid, cid, mid, data):
             edit(cid, mid, "❌ ماعندكش صلاحية الطلبات."); return
         if data.startswith(("at_ok:", "at_no:", "admin_topup")) and not has_perm(uid, "topup"):
             edit(cid, mid, "❌ ماعندكش صلاحية الشحن."); return
-        if data.startswith(("admin_products", "mplat:", "mserv:", "mdel:", "medit_", "sub_toggle:", "svc_toggle:", "svc_input:", "admin_add")) and not has_perm(uid, "products"):
+        if data.startswith(("admin_products", "admin_products_page:", "mplat:", "mserv:", "mdel:", "medit_", "sub_toggle:", "svc_toggle:", "svc_input:", "admin_add")) and not has_perm(uid, "products"):
             edit(cid, mid, "❌ ماعندكش صلاحية المنتجات."); return
         if data.startswith(("cat_view:", "cat_toggle:", "cat_del:", "cat_rename:", "cat_emoji:", "cat_add_new", "admin_cats")) and not has_perm(uid, "cats"):
             edit(cid, mid, "❌ ماعندكش صلاحية المنصات."); return
@@ -1423,10 +1441,18 @@ def handle_cb(uid, cid, mid, data):
     elif data.startswith("cat_rename:"): save_state(uid, {"step": "cat_rename", "old": data[11:]}); edit(cid, mid, "✏ ابعت الاسم الجديد للمنصة:")
     elif data.startswith("cat_emoji:"): save_state(uid, {"step": "cat_emoji_edit", "plat": data[10:]}); edit(cid, mid, "🎨 ابعت الايموجي الجديد:")
     elif data == "cat_add_new": save_state(uid, {"step": "cat_add_name"}); edit(cid, mid, "➕ ابعت اسم المنصة الجديدة بالانجليزي؟ مثال: " + "Tik" + "Tok")
-    elif data == "admin_products":
-        kb = plats_kb("mplat:"); kb.append([{"text": "⬅ لوحة الأدمن", "callback_data": "admin_back"}])
-        if not get_services(): edit(cid, mid, "🛠 <b>مفيش خدمات خالص</b>", kb); return
-        edit(cid, mid, "🛠 <b>إدارة المنتجات - اختر المنصة:</b>", kb)
+    elif data == "admin_products" or data.startswith("admin_products_page:"):
+        try:
+            page = max(0, int(data.split(":", 1)[1])) if ":" in data else 0
+        except:
+            page = 0
+        kb = admin_products_page(page)
+        if not get_services():
+            edit(cid, mid, "🛠 <b>مفيش خدمات خالص</b>", kb); return
+        total_platform_rows = len(plats_kb("mplat:"))
+        total_pages = max(1, (total_platform_rows + 7) // 8)
+        page = min(page, total_pages - 1)
+        edit(cid, mid, f"🛠 <b>إدارة المنتجات - اختر المنصة:</b>\\nالصفحة: {page + 1}/{total_pages}", kb)
     elif data.startswith("mplat:"):
         rest = data[6:].rsplit("|", 1)
         pl = rest[0]
