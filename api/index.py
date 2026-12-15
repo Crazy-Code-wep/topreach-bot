@@ -1,4 +1,4 @@
-import os, json, requests, html, time, hmac, re, unicodedata, functools, traceback
+import os, json, requests, html, time, hmac, re, unicodedata, functools, traceback, io
 from flask import Flask, request, jsonify
 app = Flask(__name__)
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
@@ -1771,6 +1771,7 @@ def admin_panel(cid):
         kb.append([{"text": "📊 الأرباح والتقارير", "callback_data": "admin_profit"}])
     if is_admin(uid):
         kb.append([{"text": "📢 رسالة جماعية", "callback_data": "broadcast_start"}])
+        kb.append([{"text": "💾 نسخة احتياطية لقاعدة البيانات", "callback_data": "db_backup"}])
         kb.append([{"text": "👥 المشرفين", "callback_data": "admin_mods"}])
         kb.append([{"text": "🧹 تنظيف", "callback_data": "admin_cleanup"}])
         kb.append([{"text": "🗑 مسح كل حاجة", "callback_data": "admin_wipe"}])
@@ -1889,9 +1890,9 @@ def handle_cb(uid, cid, mid, data):
         # Refresh the persistent reply keyboard in the selected language.
         send(cid, "🌐 اللغة / Language", bottom=True)
         return
-    adm = ("admin_", "ao_filter:", "cat_view:", "cat_toggle:", "cat_del:", "cat_rename:", "cat_emoji:", "cat_add_new", "ao_ok:", "ao_no:", "mplat:", "mserv:", "mdel:", "medit_", "at_ok:", "at_no:", "del:", "sub_toggle:", "svc_toggle:", "svc_input:", "mod_", "admin_mods", "ao_view:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_profit", "admin_api", "api_", "admin_api_users", "api_user_toggle:")
+    adm = ("admin_", "ao_filter:", "cat_view:", "cat_toggle:", "cat_del:", "cat_rename:", "cat_emoji:", "cat_add_new", "ao_ok:", "ao_no:", "mplat:", "mserv:", "mdel:", "medit_", "at_ok:", "at_no:", "del:", "sub_toggle:", "svc_toggle:", "svc_input:", "mod_", "admin_mods", "ao_view:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_profit", "admin_api", "api_", "admin_api_users", "api_user_toggle:", "db_backup")
     if data.startswith(adm) and data not in ("api_status", "api_generate"):
-        if data.startswith(("mod_", "admin_mods", "admin_wipe", "admin_cleanup", "admin_profit", "admin_api", "api_user_toggle:")) and not is_admin(uid):
+        if data.startswith(("mod_", "admin_mods", "admin_wipe", "admin_cleanup", "admin_profit", "admin_api", "api_user_toggle:", "db_backup")) and not is_admin(uid):
             edit(cid, mid, "❌ انت مش أدمن."); return
         if data.startswith(("ao_ok:", "ao_no:", "ao_view:", "ao_filter:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_orders")) and not has_perm(uid, "orders"):
             edit(cid, mid, "❌ ماعندكش صلاحية الطلبات."); return
@@ -1907,6 +1908,47 @@ def handle_cb(uid, cid, mid, data):
             edit(cid, mid, "❌ ماعندكش صلاحية البحث."); return
         if data == "admin_back" and not can_admin(uid):
             edit(cid, mid, "❌ انت مش أدمن."); return
+    if data == "db_backup":
+        if not is_admin(uid):
+            edit(cid, mid, "❌ النسخ الاحتياطي متاح للأدمن الرئيسي فقط.")
+            return
+        if not redis or REDIS_DOWN:
+            edit(cid, mid, "⚠️ اتصال قاعدة البيانات غير متاح حاليًا. لم يتم إنشاء نسخة احتياطية.")
+            return
+        try:
+            backup = {"format": "topreach-upstash-json-v1", "created_at": int(time.time()), "database": {}}
+            cursor = 0
+            while True:
+                cursor, keys = redis.scan(cursor=cursor, match="*", count=100)
+                if keys:
+                    normalized = [k.decode("utf-8") if isinstance(k, bytes) else str(k) for k in keys]
+                    values = redis.mget(*normalized)
+                    for key, value in zip(normalized, values):
+                        if isinstance(value, bytes):
+                            value = value.decode("utf-8")
+                        backup["database"][key] = value
+                if int(cursor) == 0:
+                    break
+                if len(backup["database"]) > 20000:
+                    raise ValueError("Too many database keys for safe export.")
+            payload = json.dumps(backup, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            if len(payload) > 10 * 1024 * 1024:
+                raise ValueError("Backup exceeds the safe Telegram document size limit.")
+            filename = "TopReach-Backup-" + time.strftime("%Y%m%d-%H%M%S", time.gmtime()) + ".json"
+            response = TG_SESSION.post(
+                API + "/sendDocument",
+                data={"chat_id": str(ADMIN_ID), "caption": "💾 نسخة احتياطية من قاعدة بيانات TopReach\nاحتفظ بالملف في مكان آمن ولا تشاركه."},
+                files={"document": (filename, io.BytesIO(payload), "application/json")},
+                timeout=(5, 25),
+            )
+            result = response.json() if response is not None else {}
+            if not response or not response.ok or not result.get("ok"):
+                raise RuntimeError("Telegram document delivery failed.")
+            edit(cid, mid, f"✅ <b>تم إنشاء النسخة الاحتياطية وإرسالها إليك</b>\n\n🔑 عدد مفاتيح البيانات: {len(backup['database'])}\n📦 حجم الملف: {len(payload) / 1024:.1f} KB\n\n⚠️ يحتوي الملف على بيانات تشغيل حساسة، فاحتفظ به في مكان خاص ولا ترسله لأي شخص.")
+        except Exception as exc:
+            print("[BACKUP_ERROR] " + type(exc).__name__, flush=True)
+            edit(cid, mid, "❌ تعذر إنشاء النسخة الاحتياطية أو إرسالها. لم يتم تغيير أي بيانات. راجع سجلات Vercel.")
+        return
     if data == "admin_api_users":
         users = db_get("topreach:users", [])
         rows = []
