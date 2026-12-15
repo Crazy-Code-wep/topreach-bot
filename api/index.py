@@ -771,7 +771,7 @@ def user_api_text(uid, show_key=False):
     elif saved_key and show_key:
         key_line = "\n\n🔑 <b>مفتاح API الخاص بك:</b>\n<code>" + esc(saved_key) + "</code>"
     elif saved_key:
-        key_line = "\n\n🔐 مفتاحك محفوظ بأمان داخل حسابك. اضغط «إظهار المفتاح» لعرضه أو «نسخ المفتاح» لنسخه."
+        key_line = "\n\n🔐 مفتاحك محفوظ داخل حسابك. اضغط «إظهار المفتاح» لعرضه أو «نسخ المفتاح» لنسخه."
     return (
         "🔌 <b>TopReach API</b>\n\n"
         f"الحالة: {'🟢 مفعّل' if has_key and user.get('api_enabled', True) else '⚪ غير مفعّل'}\n"
