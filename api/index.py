@@ -491,7 +491,7 @@ def api_reseller_unit_price(item):
     return round(float(item.get("price", 0) or 0), 2)
 def _service_match_key(value):
     value = ar_service_text(value).lower()
-    value = re.sub(r"[^\\w\\u0600-\\u06ff]+", "", value)
+    value = re.sub(r"[^\w\u0600-\u06ff]+", "", value)
     return value
 
 def import_all_supplier_services():
