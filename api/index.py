@@ -78,6 +78,58 @@ def clean_text(s):
             s = a.strip()
         except: pass
     return s.replace("[", "").replace("]", "").replace("【", "").replace("】", "").replace("¦", "").replace("entity-", "").strip()
+# Database access is kept behind this small adapter boundary.
+# To move away from Upstash later, implement the same get/set/scan methods
+# for the new provider; bot features continue using db_get/db_set unchanged.
+DB_BACKEND = "upstash-redis"
+DB_SCHEMA_VERSION = 1
+
+def _db_backend_get(key):
+    if DB_BACKEND == "upstash-redis":
+        return redis.get(key) if redis else None
+    raise RuntimeError("Unsupported database backend: " + DB_BACKEND)
+
+def _db_backend_set(key, value):
+    if DB_BACKEND == "upstash-redis":
+        if not redis:
+            raise RuntimeError("Upstash Redis is not configured.")
+        redis.set(key, value)
+        return
+    raise RuntimeError("Unsupported database backend: " + DB_BACKEND)
+
+def _db_backend_scan(cursor=0, count=100):
+    if DB_BACKEND == "upstash-redis":
+        if not redis:
+            raise RuntimeError("Upstash Redis is not configured.")
+        return redis.scan(cursor=cursor, match="topreach:*", count=count)
+    raise RuntimeError("Bulk scan is not implemented for database backend: " + DB_BACKEND)
+
+def db_export_all():
+    """Return portable JSON-compatible application data, not a provider-specific dump."""
+    if not redis or REDIS_DOWN:
+        raise RuntimeError("Database connection is unavailable.")
+    exported = {}
+    cursor = 0
+    while True:
+        cursor, keys = _db_backend_scan(cursor=cursor, count=100)
+        if keys:
+            normalized = [k.decode("utf-8") if isinstance(k, bytes) else str(k) for k in keys]
+            values = redis.mget(*normalized)
+            for key, value in zip(normalized, values):
+                if isinstance(value, bytes):
+                    value = value.decode("utf-8")
+                if isinstance(value, str):
+                    try:
+                        value = json.loads(value)
+                    except (TypeError, ValueError):
+                        pass
+                exported[key] = value
+                if len(exported) > 20000:
+                    raise ValueError("Too many database keys for safe export.")
+        if int(cursor) == 0:
+            break
+    return exported
+
 @log_slow("db_get")
 def db_get(k, d=None):
     global REDIS_DOWN
@@ -86,7 +138,7 @@ def db_get(k, d=None):
         return MEM[k]
     if REDIS_DOWN or not redis: return MEM.get(k, d)
     try:
-        v = redis.get(k)
+        v = _db_backend_get(k)
         if v is None:
             MEM[k] = d
             MEM_TS[k] = now
@@ -110,7 +162,7 @@ def db_set(k, v):
         SERVICES_MEM = v if isinstance(v, list) else []
         SERVICES_MEM_TS = now
     if REDIS_DOWN or not redis: return
-    try: redis.set(k, json.dumps(v, ensure_ascii=False))
+    try: _db_backend_set(k, json.dumps(v, ensure_ascii=False))
     except: REDIS_DOWN = True
 def wipe_all():
     db_set("topreach:services", [])
@@ -1916,21 +1968,13 @@ def handle_cb(uid, cid, mid, data):
             edit(cid, mid, "⚠️ اتصال قاعدة البيانات غير متاح حاليًا. لم يتم إنشاء نسخة احتياطية.")
             return
         try:
-            backup = {"format": "topreach-upstash-json-v1", "created_at": int(time.time()), "database": {}}
-            cursor = 0
-            while True:
-                cursor, keys = redis.scan(cursor=cursor, match="*", count=100)
-                if keys:
-                    normalized = [k.decode("utf-8") if isinstance(k, bytes) else str(k) for k in keys]
-                    values = redis.mget(*normalized)
-                    for key, value in zip(normalized, values):
-                        if isinstance(value, bytes):
-                            value = value.decode("utf-8")
-                        backup["database"][key] = value
-                if int(cursor) == 0:
-                    break
-                if len(backup["database"]) > 20000:
-                    raise ValueError("Too many database keys for safe export.")
+            backup = {
+                "format": "topreach-database-json",
+                "schema_version": DB_SCHEMA_VERSION,
+                "created_at": int(time.time()),
+                "source_backend": DB_BACKEND,
+                "database": db_export_all(),
+            }
             payload = json.dumps(backup, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
             if len(payload) > 10 * 1024 * 1024:
                 raise ValueError("Backup exceeds the safe Telegram document size limit.")
