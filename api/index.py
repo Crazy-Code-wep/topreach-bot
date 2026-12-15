@@ -342,6 +342,16 @@ def find_sub_by_toggle_key(key):
         if platform and sub and sub_toggle_key(platform, sub) == str(key):
             return str(platform), str(sub)
     return None, None
+
+def admin_service_key(service_id):
+    return __import__("hashlib").sha1(str(service_id).encode("utf-8")).hexdigest()[:16]
+
+def find_admin_service(key):
+    for service in get_services():
+        if isinstance(service, dict) and service.get("id") is not None:
+            if admin_service_key(service.get("id")) == str(key):
+                return service
+    return None
 def get_user(uid):
     u = db_get(f"topreach:user:{uid}", None)
     if not isinstance(u, dict):
@@ -1495,25 +1505,25 @@ def handle_cb(uid, cid, mid, data):
             and str(x.get("platform", "")) == str(pl)
             and x.get("id") is not None
         ]
-        subs = get_subs(pl)
-        kb = []
-        for sub in subs[:20]:
-            hid = is_sub_hidden(pl, sub)
-            kb.append([{"text": f"📂 {esc(sub)} {'🙈 مخفي' if hid else '👁 ظاهر'} - اضغط للإخفاء/إظهار", "callback_data": f"sub_toggle:{sub_toggle_key(pl, sub)}"}])
+        # Keep this screen focused on individual services. Category visibility
+        # is managed separately; long category labels must not break Telegram markup.
         size = 12
         start = page * size
         for service in servs[start:start + size]:
-            service_name = service.get("name") or "خدمة بدون اسم"
+            service_name = str(service.get("name") or "خدمة بدون اسم").strip()
+            if len(service_name) > 52:
+                service_name = service_name[:49] + "..."
             service_price = service.get("price", 0)
             service_id = str(service.get("id"))
-            hidden_label = "🙈 مخفي" if service.get("hidden") else ""
-            kb.append([{"text": f"{plat_emoji(pl)} {esc(service_name)} - {esc(service_price)} ج {hidden_label}", "callback_data": f"mserv:{service_id}"}])
+            hidden_label = " 🙈" if service.get("hidden") else ""
+            button_text = f"{plat_emoji(pl)} {service_name} - {service_price} ج{hidden_label}"
+            kb.append([{"text": button_text, "callback_data": f"mserv:{admin_service_key(service_id)}"}])
         nav = []
         if page > 0: nav.append({"text": "⬅ السابق", "callback_data": f"mplat:{pl}|{page-1}"})
         if start + size < len(servs): nav.append({"text": "التالي ➡", "callback_data": f"mplat:{pl}|{page+1}"})
         if nav: kb.append(nav)
         kb.append([{"text": "⬅ المنصات", "callback_data": "admin_products"}])
-        edit(cid, mid, f"📂 <b>{esc(ar_platform(pl))}</b> - {len(servs)} خدمة\nالصفحة: {page+1}\n\nالأقسام فوق: دوس على القسم عشان تخفيه أو تظهره", kb)
+        edit(cid, mid, f"📂 <b>{esc(ar_platform(pl))}</b> - {len(servs)} خدمة\nالصفحة: {page+1} من {max(1, (len(servs)+size-1)//size)}\n\nاختر الخدمة لعرض تفاصيلها وإعداداتها", kb)
         return
     elif data.startswith("sub_toggle:"):
         pl, sub = find_sub_by_toggle_key(data[11:])
@@ -1523,8 +1533,9 @@ def handle_cb(uid, cid, mid, data):
         now_hidden = toggle_sub_hidden(pl, sub)
         edit(cid, mid, f"✅ تم {'إخفاء' if now_hidden else 'إظهار'} قسم {esc(sub)} في {esc(pl)}", [[{"text": "⬅ رجوع للمنصة", "callback_data": f"mplat:{pl}"}]])
     elif data.startswith("mserv:"):
-        sid = data[6:]; s = next((x for x in get_services() if x["id"] == sid), None)
+        s = find_admin_service(data[6:])
         if not s: edit(cid, mid, "الخدمة مش موجودة."); return
+        sid = str(s.get("id"))
         hid_txt = "🙈 مخفي" if s.get("hidden") else "👁 ظاهر"
         input_label = "معرف / اسم مستخدم" if service_input_type(s) == "username" else "رابط"
         edit(cid, mid, service_card(s) + f"\n💸 <b>تكلفة المورد لكل 1000:</b> {esc(s.get('cost', 0))} ج\n🧾 <b>بيانات الطلب:</b> {input_label}\n\n📌 الحالة: {hid_txt}", [[{"text": "👁 إظهار" if s.get("hidden") else "🙈 إخفاء", "callback_data": f"svc_toggle:{sid}"}], [{"text": "🗑 حذف", "callback_data": f"mdel:{sid}"}], [{"text": "💰 سعر البيع", "callback_data": f"medit_price:{sid}"}, {"text": "💸 تكلفة المورد", "callback_data": f"medit_cost:{sid}"}, {"text": "📝 الوصف", "callback_data": f"medit_desc:{sid}"}], [{"text": "🔄 نوع بيانات الطلب: " + input_label, "callback_data": f"svc_input:{sid}"}], [{"text": "⬅ رجوع", "callback_data": f"mplat:{s['platform']}"}]])
