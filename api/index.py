@@ -380,7 +380,10 @@ def user_currency(uid):
     return "USD" if user.get("currency") == "USD" else "EGP"
 def currency_fx_rate():
     cfg = supplier_cfg()
-    try: rate = float(cfg.get("usd_egp", 0) or 0)
+    # Customer currency conversion uses the unmarked market rate.
+    # Supplier USD costs continue using usd_egp (market rate + EGP 2).
+    key = "usd_egp_market_rate" if cfg.get("usd_egp_auto") else "usd_egp"
+    try: rate = float(cfg.get(key, 0) or 0)
     except (TypeError, ValueError): rate = 0.0
     return rate if rate > 0 else 0.0
 def amount_from_egp(amount, currency):
