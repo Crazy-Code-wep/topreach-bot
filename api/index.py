@@ -550,26 +550,29 @@ def unmatched_service_matches(local_item, limit=3):
     try: fx = float(cfg.get("usd_egp", 0) or 0)
     except (TypeError, ValueError): fx = 0
     used = {str(z.get("supplier_service_id") or "") for z in get_services() if z.get("supplier") == "jtsmmpanel"}
+    local_platform = canonical_platform(local_item.get("platform", "")).lower()
     ranked = []
     for provider in catalog if isinstance(catalog, list) else []:
         if not isinstance(provider, dict): continue
         sid = str(provider.get("service") or "").strip()
         if not sid or sid in used: continue
         platform, sub = _provider_platform_guess(provider)
-        if not platform or canonical_platform(local_item.get("platform", "")).lower() != canonical_platform(platform).lower():
-            continue
         try:
             rate = float(provider.get("rate", 0) or 0)
             if rate <= 0: continue
             cost = round(rate * fx, 4) if fx > 0 else 0
-            minimum = int(float(provider.get("min", 1) or 1))
-            maximum = int(float(provider.get("max", 100000) or 100000))
+            minimum = max(1, int(float(provider.get("min", 1) or 1)))
+            maximum = max(minimum, int(float(provider.get("max", 100000) or 100000)))
         except (TypeError, ValueError):
             continue
         name = ar_service_text(provider.get("name") or "")
-        score = _service_match_score(local_item, name, sub, provider.get("type", ""))
+        raw_category = str(provider.get("category") or "")
+        raw_type = str(provider.get("type") or "")
+        score = _service_match_score(local_item, name, raw_category, raw_type or sub)
         if score <= 0: continue
-        ranked.append((score, provider, platform, sub, rate, cost, minimum, maximum))
+        platform_match = bool(platform and canonical_platform(platform).lower() == local_platform)
+        adjusted = score + (0.12 if platform_match else 0.0)
+        ranked.append((adjusted, provider, platform, sub, rate, cost, minimum, maximum))
     ranked.sort(key=lambda z: z[0], reverse=True)
     return ranked[:limit]
 
