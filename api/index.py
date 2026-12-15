@@ -191,7 +191,9 @@ def ar_service_text(value):
 def get_services():
     global SERVICES_MEM, SERVICES_MEM_TS
     now = time.monotonic()
-    if SERVICES_MEM is not None and now - SERVICES_MEM_TS < SERVICES_CACHE_TTL:
+    pricing_cfg = db_get("topreach:supplier:jtsmmpanel", {})
+    pricing_migration_needed = isinstance(pricing_cfg, dict) and not pricing_cfg.get("fixed_profit_pricing_v1")
+    if not pricing_migration_needed and SERVICES_MEM is not None and now - SERVICES_MEM_TS < SERVICES_CACHE_TTL:
         return SERVICES_MEM
     p = db_get("topreach:services", None)
     if not isinstance(p, list) or not p:
@@ -200,8 +202,19 @@ def get_services():
         return SERVICES_MEM
     out = []
     changed = False
+    migrated_prices = 0
     for x in p:
         if not isinstance(x, dict): continue
+        if pricing_migration_needed and x.get("supplier") == "jtsmmpanel":
+            try:
+                cost_value = float(x.get("cost", 0) or 0)
+                if cost_value > 0:
+                    x["price"] = round(cost_value + 2.0, 2)
+                    x["supplier_price_mode"] = "auto"
+                    changed = True
+                    migrated_prices += 1
+            except (TypeError, ValueError):
+                pass
         old_platform = x.get("platform", "")
         old_sub = x.get("sub", "")
         old_name = x.get("name", "")
@@ -236,6 +249,11 @@ def get_services():
     else:
         SERVICES_MEM = out
         SERVICES_MEM_TS = time.monotonic()
+    if pricing_migration_needed:
+        pricing_cfg["fixed_profit_pricing_v1"] = True
+        pricing_cfg["fixed_profit_migrated_services"] = migrated_prices
+        pricing_cfg["fixed_profit_migrated_at"] = int(time.time())
+        db_set("topreach:supplier:jtsmmpanel", pricing_cfg)
     return SERVICES_MEM
 def save_services(p): db_set("topreach:services", p)
 def get_hidden():
@@ -469,15 +487,10 @@ def supplier_rate_egp(rate):
     fx = float(cfg.get("usd_egp", 0) or 0)
     return round(float(rate) * fx, 4) if fx > 0 else 0.0
 def supplier_sale_price(cost, margin=None, minimum_profit=None):
-    cfg = supplier_cfg()
-    if margin is None:
-        margin = float(cfg.get("default_margin_pct", 50) or 50)
-    if minimum_profit is None:
-        minimum_profit = float(cfg.get("minimum_profit_per_1000", 3) or 3)
+    """Retail price per 1,000: supplier cost plus a fixed EGP 2."""
     cost = max(0.0, float(cost or 0))
-    margin_price = cost * (1 + max(0.0, float(margin)) / 100)
-    minimum_price = cost + max(0.0, float(minimum_profit))
-    return round(max(margin_price, minimum_price), 2)
+    profit = 2.0 if minimum_profit is None else max(0.0, float(minimum_profit))
+    return round(cost + profit, 2)
 
 def api_reseller_unit_price(item):
     """API wholesale rate per 1,000; never changes the retail price."""
@@ -486,7 +499,7 @@ def api_reseller_unit_price(item):
     except (TypeError, ValueError):
         cost = 0.0
     if cost > 0:
-        return supplier_sale_price(cost, margin=25.0, minimum_profit=1.5)
+        return supplier_sale_price(cost, minimum_profit=1.0)
     # Without a recorded supplier cost, do not discount an unknown-cost service.
     return round(float(item.get("price", 0) or 0), 2)
 def _service_match_key(value):
@@ -636,8 +649,8 @@ def import_all_supplier_services():
         return 0, 0, 0, 0, 0, 0, 0
     services = get_services()
     cfg = supplier_cfg()
-    margin = 50.0
-    minimum_profit = 3.0
+    margin = 0.0
+    minimum_profit = 2.0
     fx = float(cfg.get("usd_egp", 0) or 0)
     activated = 0
     price_updated = 0
@@ -655,7 +668,7 @@ def import_all_supplier_services():
             if rate_usd > 0 and fx > 0:
                 item["cost"] = round(rate_usd * fx, 4)
                 if item.get("supplier_price_mode") != "manual":
-                    item["price"] = supplier_sale_price(item["cost"], margin, minimum_profit)
+                    item["price"] = supplier_sale_price(item["cost"], minimum_profit=minimum_profit)
                     item["supplier_price_mode"] = "auto"
                     price_updated += 1
         except (TypeError, ValueError):
@@ -709,7 +722,7 @@ def import_all_supplier_services():
             already_linked["max"] = maximum
             already_linked["api_enabled"] = True
             if already_linked.get("supplier_price_mode") != "manual":
-                already_linked["price"] = supplier_sale_price(cost_egp, margin, minimum_profit)
+                already_linked["price"] = supplier_sale_price(cost_egp, minimum_profit=minimum_profit)
                 already_linked["supplier_price_mode"] = "auto"
             continue
 
@@ -738,23 +751,24 @@ def import_all_supplier_services():
                 target["min"] = minimum
                 target["max"] = maximum
                 target["api_enabled"] = True
-                # Preserve the existing local sale price during automatic matching.
-                target["supplier_price_mode"] = "manual"
+                target["price"] = supplier_sale_price(cost_egp, minimum_profit=minimum_profit)
+                target["supplier_price_mode"] = "auto"
                 target["supplier_linked_at"] = int(time.time())
                 target["desc"] = (str(target.get("desc") or "")[:350] + f"\nربط تلقائي ذكي من JTSMMPANEL: {sid}").strip()
                 auto_linked += 1
                 continue
 
-        sale_price = supplier_sale_price(cost_egp, margin, minimum_profit)
-        services.append({"id":str(next_id),"name":name,"platform":platform,"sub":sub,"price":sale_price,"cost":cost_egp,"supplier_rate_usd":rate_usd,"min":minimum,"max":maximum,"desc":f"خدمة مستوردة | زيادة {margin:g}% أو حد أدنى ربح {minimum_profit:g} ج/1000 أيهما أعلى | معرف المورد: {sid}","hidden":False,"supplier":"jtsmmpanel","supplier_service_id":sid,"supplier_price_mode":"auto","api_enabled":True,"needs_review":False})
+        sale_price = supplier_sale_price(cost_egp, minimum_profit=minimum_profit)
+        services.append({"id":str(next_id),"name":name,"platform":platform,"sub":sub,"price":sale_price,"cost":cost_egp,"supplier_rate_usd":rate_usd,"min":minimum,"max":maximum,"desc":f"خدمة مستوردة | ربح ثابت {minimum_profit:g} ج/1000 | معرف المورد: {sid}","hidden":False,"supplier":"jtsmmpanel","supplier_service_id":sid,"supplier_price_mode":"auto","api_enabled":True,"needs_review":False})
         next_id += 1
         added += 1
 
     if custom_changed:
         save_custom(custom)
     save_services(services)
-    cfg["default_margin_pct"] = margin
-    cfg["minimum_profit_per_1000"] = minimum_profit
+    cfg["default_margin_pct"] = 0.0
+    cfg["minimum_profit_per_1000"] = 2.0
+    cfg["api_minimum_profit_per_1000"] = 1.0
     cfg["bulk_imported_at"] = int(time.time())
     save_supplier_cfg(cfg)
     return added, skipped, margin, activated, len(catalog), price_updated, auto_linked
@@ -1730,10 +1744,10 @@ def handle_cb(uid, cid, mid, data):
             maximum=max(minimum,int(float(provider.get("max",100000) or 100000)))
         except (TypeError,ValueError):
             edit(cid,mid,"⚠️ لا يمكن الربط قبل تحديد سعر الدولار والتأكد من بيانات المورد."); return
-        local.update({"supplier":"jtsmmpanel","supplier_service_id":sid,"supplier_rate_usd":rate,"cost":cost,"min":minimum,"max":maximum,"api_enabled":True,"supplier_price_mode":"manual","supplier_linked_at":int(time.time())})
+        local.update({"supplier":"jtsmmpanel","supplier_service_id":sid,"supplier_rate_usd":rate,"cost":cost,"price":supplier_sale_price(cost, minimum_profit=2.0),"min":minimum,"max":maximum,"api_enabled":True,"supplier_price_mode":"auto","supplier_linked_at":int(time.time())})
         local["desc"]=(str(local.get("desc") or "")[:350]+f"\nربط JTSMMPANEL من تقرير المطابقة: {sid}").strip()
         save_services(services)
-        edit(cid,mid,f"✅ <b>تم الربط بنجاح</b>\nالخدمة: {esc(local.get('name'))} (#{esc(local_id)})\nكود المورد: <code>{esc(sid)}</code>\nتكلفة المورد: {cost:.4f} ج / 1000\nسعر العميل محفوظ دون تغيير: {float(local.get('price',0) or 0):.2f} ج / 1000",[[{"text":"⬅ تقرير المطابقة","callback_data":"match_report:0"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
+        edit(cid,mid,f"✅ <b>تم الربط بنجاح</b>\nالخدمة: {esc(local.get('name'))} (#{esc(local_id)})\nكود المورد: <code>{esc(sid)}</code>\nتكلفة المورد: {cost:.4f} ج / 1000\nسعر العميل الجديد: {float(local.get('price',0) or 0):.2f} ج / 1000",[[{"text":"⬅ تقرير المطابقة","callback_data":"match_report:0"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
     elif data.startswith("api_page:"):
         try: page=max(0,int(data.split(":",1)[1]))
         except: page=0
@@ -1794,12 +1808,13 @@ def handle_cb(uid, cid, mid, data):
         target["supplier_service_id"]=sid
         target["supplier_rate_usd"]=rate_usd
         target["cost"]=cost
+        target["price"]=supplier_sale_price(cost, minimum_profit=2.0)
         target["api_enabled"]=True
-        target["supplier_price_mode"]="manual"
+        target["supplier_price_mode"]="auto"
         target["supplier_linked_at"]=int(time.time())
         target["desc"]=(str(target.get("desc") or "")[:350]+f"\nربط JTSMMPANEL: {sid}").strip()
         save_services(services)
-        edit(cid,mid,f"✅ <b>تم ربط الخدمة بنجاح</b>\n\n🛍 خدمة متجرك: {esc(target.get('name'))} (#{esc(local_id)})\n🔗 معرف المورد: <code>{esc(sid)}</code>\n💸 تكلفة المورد: {cost:.4f} ج / 1000\n💰 سعر البيع الحالي محفوظ كما هو: {float(target.get('price',0) or 0):.2f} ج / 1000\n\nأصبح بإمكان API حساب سعر الموزع من تكلفة المورد، ويمكن إرسال الطلب للمورد عند تفعيل الوضع التلقائي.",[[{"text":"⬅ إعدادات المورد","callback_data":"admin_api"}],[{"text":"🛍 إدارة الخدمات","callback_data":"admin_products"}]])
+        edit(cid,mid,f"✅ <b>تم ربط الخدمة بنجاح</b>\n\n🛍 خدمة متجرك: {esc(target.get('name'))} (#{esc(local_id)})\n🔗 معرف المورد: <code>{esc(sid)}</code>\n💸 تكلفة المورد: {cost:.4f} ج / 1000\n💰 سعر البيع الجديد: {float(target.get('price',0) or 0):.2f} ج / 1000\n\nأصبح بإمكان API حساب سعر الموزع من تكلفة المورد، ويمكن إرسال الطلب للمورد عند تفعيل الوضع التلقائي.",[[{"text":"⬅ إعدادات المورد","callback_data":"admin_api"}],[{"text":"🛍 إدارة الخدمات","callback_data":"admin_products"}]])
     elif data.startswith("api_import:"):
         sid=data.split(":",1)[1]; catalog=db_get("topreach:supplier:jtsmmpanel:services",[]); x=next((z for z in catalog if str(z.get("service"))==sid),None)
         if not x: edit(cid,mid,"الخدمة غير موجودة."); return
