@@ -1143,9 +1143,7 @@ def service_card(s):
     return f"━━━━━━━━━━━━━━\n{plat_emoji(s['platform'])} <b>{esc(s['name'])}</b>\n━━━━━━━━━━━━━━\n\n{code_line}📱 <b>المنصة:</b> {esc(ar_platform(s['platform']))}\n📂 <b>القسم:</b> {esc(s.get('sub', ''))}\n💰 <b>السعر لكل 1000:</b> {esc(s['price'])} ج\n📊 <b>الحد:</b> من {esc(s.get('min', 1))} لـ {esc(s.get('max', 100000))}\n{average_time_line}\n📝 <b>الوصف:</b>\n{esc(desc)}\n\n⚠ تأكد من صحة الرابط قبل الطلب.\n\n📌 <b>ملاحظات هامة:</b>\n• لا تقم بتقديم طلب آخر على نفس الرابط حتى يتم إكمال الطلب الحالي بالكامل.\n• إذا واجهت أي مشاكل، يرجى الاتصال بفريق الدعم لدينا للحصول على المساعدة.\n• لا تطلب محتوىً لحسابات خاصة أو روابط خاصة. لن تتم معالجة طلبات المحتوى الخاص، وقد لا تكون مؤهلة للاسترداد.\n\nلأي استفسار، يُرجى التواصل مع {support_link()}."
 @log_slow("platform_menu_build")
 def plats_kb(prefix="plat:"):
-    # Use one inline button per row so Telegram expands every menu item
-    # across the available message width on mobile and desktop.
-    kb = []
+    kb = []; row = []
     services = get_services()
     counts = {}
     visible_counts = {}
@@ -1176,7 +1174,12 @@ def plats_kb(prefix="plat:"):
             if cnt == 0: continue
         else:
             cnt = all_count
-        kb.append([{"text": f"{plat_emoji(p)} {ar_platform(p)} ({cnt})", "callback_data": f"{prefix}{p}"}])
+        row.append({"text": f"{plat_emoji(p)} {ar_platform(p)} ({cnt})", "callback_data": f"{prefix}{p}"})
+        if len(row) == 2:
+            kb.append(row)
+            row = []
+    if row:
+        kb.append(row)
     return kb
 
 def admin_products_page(page=0):
