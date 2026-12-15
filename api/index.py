@@ -762,6 +762,10 @@ def import_all_supplier_services():
 
         average_time = format_average_time(x.get("average_time"))
         if already_linked:
+            # Reclassify existing linked services too, so a supplier refresh
+            # fixes old category/platform mistakes without creating duplicates.
+            already_linked["platform"] = platform
+            already_linked["sub"] = sub
             if average_time:
                 already_linked["average_time"] = average_time
             else:
