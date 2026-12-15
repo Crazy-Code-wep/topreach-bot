@@ -326,6 +326,22 @@ def get_subs(pl):
         if str(service.get("platform", "")) == str(pl) and sub and sub not in subs:
             subs.append(sub)
     return subs
+
+def sub_toggle_key(platform, sub):
+    # Telegram callback_data is limited to 64 bytes. Use a compact stable key
+    # instead of embedding potentially long supplier category names.
+    raw = str(platform) + "\\0" + str(sub)
+    return __import__("hashlib").sha1(raw.encode("utf-8")).hexdigest()[:16]
+
+def find_sub_by_toggle_key(key):
+    for service in get_services():
+        if not isinstance(service, dict):
+            continue
+        platform = service.get("platform", "")
+        sub = service.get("sub", "")
+        if platform and sub and sub_toggle_key(platform, sub) == str(key):
+            return str(platform), str(sub)
+    return None, None
 def get_user(uid):
     u = db_get(f"topreach:user:{uid}", None)
     if not isinstance(u, dict):
@@ -1483,7 +1499,7 @@ def handle_cb(uid, cid, mid, data):
         kb = []
         for sub in subs[:20]:
             hid = is_sub_hidden(pl, sub)
-            kb.append([{"text": f"📂 {esc(sub)} {'🙈 مخفي' if hid else '👁 ظاهر'} - اضغط للإخفاء/إظهار", "callback_data": f"sub_toggle:{pl}|{sub}"}])
+            kb.append([{"text": f"📂 {esc(sub)} {'🙈 مخفي' if hid else '👁 ظاهر'} - اضغط للإخفاء/إظهار", "callback_data": f"sub_toggle:{sub_toggle_key(pl, sub)}"}])
         size = 12
         start = page * size
         for service in servs[start:start + size]:
@@ -1500,7 +1516,11 @@ def handle_cb(uid, cid, mid, data):
         edit(cid, mid, f"📂 <b>{esc(ar_platform(pl))}</b> - {len(servs)} خدمة\nالصفحة: {page+1}\n\nالأقسام فوق: دوس على القسم عشان تخفيه أو تظهره", kb)
         return
     elif data.startswith("sub_toggle:"):
-        rest = data[11:]; pl, sub = rest.split("|", 1); now_hidden = toggle_sub_hidden(pl, sub)
+        pl, sub = find_sub_by_toggle_key(data[11:])
+        if not pl or not sub:
+            edit(cid, mid, "❌ القسم لم يعد موجودًا. افتح المنصة من جديد.", [[{"text": "⬅ المنصات", "callback_data": "admin_products"}]])
+            return
+        now_hidden = toggle_sub_hidden(pl, sub)
         edit(cid, mid, f"✅ تم {'إخفاء' if now_hidden else 'إظهار'} قسم {esc(sub)} في {esc(pl)}", [[{"text": "⬅ رجوع للمنصة", "callback_data": f"mplat:{pl}"}]])
     elif data.startswith("mserv:"):
         sid = data[6:]; s = next((x for x in get_services() if x["id"] == sid), None)
