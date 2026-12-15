@@ -1164,7 +1164,7 @@ def tr_text(value, lang):
     ]
     for old, new in card_phrases:
         out = out.replace(old, new)
-    out = re.sub(r"من\\s+(\\d+)\\s+لـ\\s+(\\d+)", r"\\1 to \\2", out)
+    out = re.sub(r"من\s+(\d+)\s+لـ\s+(\d+)", r"\1 to \2", out)
     out = out.replace(" و", " and ")
     for old, new in replacements:
         out = out.replace(old, new)
