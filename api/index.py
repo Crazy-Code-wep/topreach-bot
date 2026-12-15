@@ -1039,7 +1039,7 @@ def mods_kb():
     return kb
 def handle_cb(uid, cid, mid, data):
     adm = ("admin_", "ao_filter:", "cat_view:", "cat_toggle:", "cat_del:", "cat_rename:", "cat_emoji:", "cat_add_new", "ao_ok:", "ao_no:", "mplat:", "mserv:", "mdel:", "medit_", "at_ok:", "at_no:", "del:", "sub_toggle:", "svc_toggle:", "svc_input:", "mod_", "admin_mods", "ao_view:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_profit", "admin_api", "api_", "admin_api_users", "api_user_toggle:")
-    if data.startswith(adm):
+    if data.startswith(adm) and data not in ("api_status", "api_generate"):
         if data.startswith(("mod_", "admin_mods", "admin_wipe", "admin_cleanup", "admin_profit", "admin_api", "api_", "admin_api_users", "api_user_toggle:")) and not is_admin(uid):
             edit(cid, mid, "❌ انت مش أدمن."); return
         if data.startswith(("ao_ok:", "ao_no:", "ao_view:", "ao_filter:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_orders")) and not has_perm(uid, "orders"):
