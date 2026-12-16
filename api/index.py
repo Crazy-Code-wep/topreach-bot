@@ -450,7 +450,7 @@ def ar_service_text(value):
 def get_services():
     global SERVICES_MEM, SERVICES_MEM_TS
     now = time.monotonic()
-    pricing_cfg = db_get("topreach:supplier:jtsmmpanel", {})
+    pricing_cfg = db_get("topreach:supplier:pdsmmpanel", {})
     pricing_migration_needed = isinstance(pricing_cfg, dict) and not pricing_cfg.get("fixed_profit_pricing_v1")
     retail_profit_migration_needed = isinstance(pricing_cfg, dict) and not pricing_cfg.get("retail_profit_3_egp_v1")
     if not pricing_migration_needed and not retail_profit_migration_needed and SERVICES_MEM is not None and now - SERVICES_MEM_TS < SERVICES_CACHE_TTL:
@@ -465,7 +465,7 @@ def get_services():
     migrated_prices = 0
     for x in p:
         if not isinstance(x, dict): continue
-        if pricing_migration_needed and x.get("supplier") == "jtsmmpanel":
+        if pricing_migration_needed and x.get("supplier") == "pdsmmpanel":
             try:
                 cost_value = float(x.get("cost", 0) or 0)
                 if cost_value > 0:
@@ -477,7 +477,7 @@ def get_services():
                 pass
         # One-time update of existing automatically priced supplier services.
         # Manually overridden prices are intentionally preserved.
-        if retail_profit_migration_needed and x.get("supplier") == "jtsmmpanel" and x.get("supplier_price_mode") != "manual":
+        if retail_profit_migration_needed and x.get("supplier") == "pdsmmpanel" and x.get("supplier_price_mode") != "manual":
             try:
                 cost_value = float(x.get("cost", 0) or 0)
                 if cost_value > 0:
@@ -493,7 +493,7 @@ def get_services():
         sub = clean_text(old_sub)
         name = clean_text(old_name)
         hidden_was_missing = "hidden" not in x
-        if x.get("supplier") == "jtsmmpanel":
+        if x.get("supplier") == "pdsmmpanel":
             name = ar_service_text(name)
             sub = ar_service_text(sub)
             # Rebuild the customer-facing platform/section from the saved
@@ -537,7 +537,7 @@ def get_services():
         pricing_cfg["retail_profit_3_egp_v1"] = True
         pricing_cfg["retail_profit_migrated_at"] = int(time.time())
     if pricing_migration_needed or retail_profit_migration_needed:
-        db_set("topreach:supplier:jtsmmpanel", pricing_cfg)
+        db_set("topreach:supplier:pdsmmpanel", pricing_cfg)
     return SERVICES_MEM
 def save_services(p): db_set("topreach:services", p)
 def get_hidden():
@@ -747,12 +747,12 @@ def tg(m, d):
     except requests.exceptions.RequestException:
         return None
 
-# --- JTSMMPANEL API integration (manual by default) ---
-JTSMMPANEL_URL = "https://jtsmmpanel.com/api/v2"
+# --- PDSMMPANEL API integration (manual by default) ---
+PDSMMPANEL_URL = "https://pdsmmpanel.com/api/v2"
 def supplier_cfg():
-    v = db_get("topreach:supplier:jtsmmpanel", {})
+    v = db_get("topreach:supplier:pdsmmpanel", {})
     return v if isinstance(v, dict) else {}
-def save_supplier_cfg(v): db_set("topreach:supplier:jtsmmpanel", v)
+def save_supplier_cfg(v): db_set("topreach:supplier:pdsmmpanel", v)
 def supplier_request(action, **params):
     cfg = supplier_cfg()
     key = str(cfg.get("api_key", "")).strip()
@@ -764,12 +764,12 @@ def supplier_request(action, **params):
             "User-Agent": "curl/8",
             "Accept": "application/json, */*",
         }
-        r = requests.post(JTSMMPANEL_URL, data=payload, headers=headers, timeout=25)
+        r = requests.post(PDSMMPANEL_URL, data=payload, headers=headers, timeout=25)
     except requests.exceptions.Timeout:
-        raise ValueError("انتهت مهلة الاتصال بمورد JTSMMPANEL قبل وصول رد. لم نعد إرسال الطلب تلقائيًا لتجنب التكرار.")
+        raise ValueError("انتهت مهلة الاتصال بمورد PDSMMPANEL قبل وصول رد. لم نعد إرسال الطلب تلقائيًا لتجنب التكرار.")
     except requests.exceptions.RequestException as e:
         # Do not include request payload or API key in diagnostic messages.
-        raise ValueError(f"تعذر الاتصال بمورد JTSMMPANEL: {type(e).__name__}")
+        raise ValueError(f"تعذر الاتصال بمورد PDSMMPANEL: {type(e).__name__}")
     if not r.ok:
         # Preserve a short, sanitized response preview to distinguish API rejection
         # from a CDN/WAF/hosting block. Never expose the configured API key.
@@ -778,7 +778,7 @@ def supplier_request(action, **params):
         if not preview:
             preview = "لا يوجد نص في رد السيرفر"
         raise ValueError(
-            f"JTSMMPANEL رفض الطلب: HTTP {r.status_code}. "
+            f"PDSMMPANEL رفض الطلب: HTTP {r.status_code}. "
             f"Content-Type: {content_type}. تفاصيل الرد: {preview}"
         )
     try: data = r.json()
@@ -804,10 +804,10 @@ def refresh_usd_egp(force=False):
         market_rate = float((data.get("rates") or {}).get("EGP", 0) or 0)
         if market_rate <= 0 or market_rate > 1000:
             raise ValueError("قيمة USD/EGP غير صالحة.")
-        # Apply a fixed EGP 2 markup to automatic rates only.
-        rate = market_rate + 2.0
+        # Use the market USD/EGP conversion rate; retail/API profit is added separately.
+        rate = market_rate
         cfg["usd_egp_market_rate"] = market_rate
-        cfg["usd_egp_markup"] = 2.0
+        cfg["usd_egp_markup"] = 0.0
         cfg["usd_egp"] = rate
         cfg["usd_egp_auto"] = True
         cfg["usd_egp_updated_at"] = int(data.get("time_last_update_unix") or now)
@@ -818,7 +818,7 @@ def refresh_usd_egp(force=False):
         services = get_services()
         changed = False
         for item in services:
-            if item.get("supplier") == "jtsmmpanel":
+            if item.get("supplier") == "pdsmmpanel":
                 try:
                     item["cost"] = round(float(item.get("supplier_rate_usd", 0) or 0) * rate, 4)
                     if item.get("supplier_price_mode") != "manual":
@@ -848,7 +848,7 @@ def api_reseller_unit_price(item):
     except (TypeError, ValueError):
         cost = 0.0
     if cost > 0:
-        return supplier_sale_price(cost, minimum_profit=2.0)
+        return supplier_sale_price(cost, minimum_profit=3.0)
     # Without a recorded supplier cost, do not discount an unknown-cost service.
     return round(float(item.get("price", 0) or 0), 2)
 def _service_match_key(value):
@@ -972,11 +972,11 @@ def _provider_follower_candidate(provider):
     return any(word in hay for word in generic) and any(word in hay for word in facebook)
 
 def unmatched_service_matches(local_item, limit=10):
-    catalog = db_get("topreach:supplier:jtsmmpanel:services", [])
+    catalog = db_get("topreach:supplier:pdsmmpanel:services", [])
     cfg = supplier_cfg()
     try: fx = float(cfg.get("usd_egp", 0) or 0)
     except (TypeError, ValueError): fx = 0
-    used = {str(z.get("supplier_service_id") or "") for z in get_services() if z.get("supplier") == "jtsmmpanel"}
+    used = {str(z.get("supplier_service_id") or "") for z in get_services() if z.get("supplier") == "pdsmmpanel"}
     local_platform = canonical_platform(local_item.get("platform", "")).lower()
     local_text = " ".join(str(local_item.get(k, "") or "") for k in ("name", "sub", "desc"))
     local_intent = _service_intent(local_text)
@@ -1016,9 +1016,9 @@ def unmatched_service_matches(local_item, limit=10):
         result.append((score, provider, platform, sub, rate, cost, minimum, maximum))
     return result
 def unmatched_service_match_diagnostics(local_item):
-    catalog = db_get("topreach:supplier:jtsmmpanel:services", [])
+    catalog = db_get("topreach:supplier:pdsmmpanel:services", [])
     services = get_services()
-    used = {str(z.get("supplier_service_id") or "") for z in services if z.get("supplier") == "jtsmmpanel"}
+    used = {str(z.get("supplier_service_id") or "") for z in services if z.get("supplier") == "pdsmmpanel"}
     local_platform = canonical_platform(local_item.get("platform", "")).lower()
     counts = {"total": len(catalog) if isinstance(catalog, list) else 0, "unused": 0, "same_or_unknown_platform": 0, "follower_candidates": 0, "positive_rate": 0}
     samples = []
@@ -1045,10 +1045,10 @@ def unmatched_service_match_diagnostics(local_item):
     return counts, samples
 
 def unmatched_local_services():
-    return [z for z in get_services() if z.get("supplier") != "jtsmmpanel" and not str(z.get("supplier_service_id") or "").strip()]
+    return [z for z in get_services() if z.get("supplier") != "pdsmmpanel" and not str(z.get("supplier_service_id") or "").strip()]
 
 def import_all_supplier_services():
-    catalog = db_get("topreach:supplier:jtsmmpanel:services", [])
+    catalog = db_get("topreach:supplier:pdsmmpanel:services", [])
     if not isinstance(catalog, list) or not catalog:
         return 0, 0, 0, 0, 0, 0, 0
     services = get_services()
@@ -1061,7 +1061,7 @@ def import_all_supplier_services():
     auto_linked = 0
     # Refresh data for services already linked to this supplier.
     for item in services:
-        if item.get("supplier") != "jtsmmpanel":
+        if item.get("supplier") != "pdsmmpanel":
             continue
         if item.get("hidden") or item.get("needs_review"):
             activated += 1
@@ -1094,7 +1094,7 @@ def import_all_supplier_services():
             continue
 
         # Never bind one supplier service to two local services.
-        already_linked = next((z for z in services if z.get("supplier") == "jtsmmpanel" and str(z.get("supplier_service_id") or "") == sid), None)
+        already_linked = next((z for z in services if z.get("supplier") == "pdsmmpanel" and str(z.get("supplier_service_id") or "") == sid), None)
         category = str(x.get("category") or "خدمات أخرى")
         platform, raw_sub = _provider_platform_guess(x)
         if not platform:
@@ -1133,7 +1133,10 @@ def import_all_supplier_services():
             already_linked["cost"] = cost_egp
             already_linked["min"] = minimum
             already_linked["max"] = maximum
-            already_linked["api_enabled"] = True
+            already_linked["refill"] = bool(x.get("refill", False))
+            already_linked["cancel"] = bool(x.get("cancel", False))
+            already_linked["provider_type"] = str(x.get("type") or "Default")
+            already_linked["api_enabled"] = str(x.get("type") or "Default").strip().lower() == "default"
             if already_linked.get("supplier_price_mode") != "manual":
                 already_linked["price"] = supplier_sale_price(cost_egp, minimum_profit=minimum_profit)
                 already_linked["supplier_price_mode"] = "auto"
@@ -1143,7 +1146,7 @@ def import_all_supplier_services():
         # Auto-link only when one local service is clearly the best candidate.
         ranked = []
         for local_item in services:
-            if local_item.get("supplier") == "jtsmmpanel" or str(local_item.get("supplier_service_id") or "").strip():
+            if local_item.get("supplier") == "pdsmmpanel" or str(local_item.get("supplier_service_id") or "").strip():
                 continue
             if canonical_platform(local_item.get("platform", "")).lower() != canonical_platform(platform).lower():
                 continue
@@ -1157,7 +1160,7 @@ def import_all_supplier_services():
             # Require a clear lead; ties and near-ties are not safe to auto-link.
             if best_score >= 0.78 and (len(ranked) == 1 or best_score - second_score >= 0.12):
                 target = ranked[0][1]
-                target["supplier"] = "jtsmmpanel"
+                target["supplier"] = "pdsmmpanel"
                 target["supplier_service_id"] = sid
                 if average_time:
                     target["average_time"] = average_time
@@ -1167,16 +1170,19 @@ def import_all_supplier_services():
                 target["cost"] = cost_egp
                 target["min"] = minimum
                 target["max"] = maximum
-                target["api_enabled"] = True
+                target["refill"] = bool(x.get("refill", False))
+                target["cancel"] = bool(x.get("cancel", False))
+                target["provider_type"] = str(x.get("type") or "Default")
+                target["api_enabled"] = str(x.get("type") or "Default").strip().lower() == "default"
                 target["price"] = supplier_sale_price(cost_egp, minimum_profit=minimum_profit)
                 target["supplier_price_mode"] = "auto"
                 target["supplier_linked_at"] = int(time.time())
-                target["desc"] = (str(target.get("desc") or "")[:350] + f"\nربط تلقائي ذكي من JTSMMPANEL: {sid}").strip()
+                target["desc"] = (str(target.get("desc") or "")[:350] + f"\nربط تلقائي ذكي من PDSMMPANEL: {sid}").strip()
                 auto_linked += 1
                 continue
 
         sale_price = supplier_sale_price(cost_egp, minimum_profit=minimum_profit)
-        new_service = {"id":str(next_id),"name":name,"platform":platform,"sub":sub,"price":sale_price,"cost":cost_egp,"supplier_rate_usd":rate_usd,"min":minimum,"max":maximum,"desc":f"خدمة مستوردة | ربح ثابت {minimum_profit:g} ج/1000 | معرف المورد: {sid}","hidden":False,"supplier":"jtsmmpanel","supplier_service_id":sid,"supplier_price_mode":"auto","api_enabled":True,"needs_review":False}
+        new_service = {"id":str(next_id),"name":name,"platform":platform,"sub":sub,"price":sale_price,"cost":cost_egp,"supplier_rate_usd":rate_usd,"min":minimum,"max":maximum,"desc":f"خدمة مستوردة من PDSMMPANEL | ربح ثابت {minimum_profit:g} ج/1000 | معرف المورد: {sid}","hidden":False,"supplier":"pdsmmpanel","supplier_service_id":sid,"supplier_price_mode":"auto","provider_type":str(x.get("type") or "Default"),"refill":bool(x.get("refill",False)),"cancel":bool(x.get("cancel",False)),"api_enabled":str(x.get("type") or "Default").strip().lower() == "default","needs_review":False}
         if average_time:
             new_service["average_time"] = average_time
         services.append(new_service)
@@ -1199,11 +1205,11 @@ def api_settings_text():
     bal = cfg.get("balance")
     bal_txt = f"\n💳 رصيد المورد: {esc(bal)} {esc(cfg.get('currency','USD'))}" if bal is not None else ""
     fx = cfg.get("usd_egp", 0)
-    fx_mode = "تلقائي يومي (+2 جنيه)" if cfg.get("usd_egp_auto") else "يدوي"
+    fx_mode = "تلقائي يومي (سعر السوق)" if cfg.get("usd_egp_auto") else "يدوي"
     fx_updated = int(cfg.get("usd_egp_updated_at", 0) or 0)
     fx_time = time.strftime("%Y-%m-%d", time.gmtime(fx_updated)) if fx_updated else "غير متاح"
-    return ("🔌 <b>إدارة المورد - JTSMMPANEL</b>\n\n"
-            f"🔑 API Key: {key_state}\n🌐 API URL: <code>{JTSMMPANEL_URL}</code>\n"
+    return ("🔌 <b>إدارة المورد - PDSMMPANEL</b>\n\n"
+            f"🔑 API Key: {key_state}\n🌐 API URL: <code>{PDSMMPANEL_URL}</code>\n"
             f"💱 سعر الدولار بالجنيه: {esc(fx) if fx else 'غير محدد'} ({fx_mode})\n"
             f"🗓 آخر تحديث لسعر الصرف: {fx_time}\n"
             f"🧾 المصدر: <a href='https://www.exchangerate-api.com'>ExchangeRate-API</a>\n"
@@ -1222,7 +1228,7 @@ def api_settings_kb():
             [{"text":"🖐 تشغيل يدوي" + (" ✅" if mode=="manual" else ""),"callback_data":"api_mode:manual"},{"text":"🤖 تشغيل تلقائي" + (" ✅" if mode=="automatic" else ""),"callback_data":"api_mode:automatic"}],
             [{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}]]
 def api_services_page(page=0):
-    catalog=db_get("topreach:supplier:jtsmmpanel:services", [])
+    catalog=db_get("topreach:supplier:pdsmmpanel:services", [])
     if not isinstance(catalog,list): catalog=[]
     size=12; start=page*size; chunk=catalog[start:start+size]
     kb=[]
@@ -1234,7 +1240,7 @@ def api_services_page(page=0):
     if start+size<len(catalog): nav.append({"text":"التالي ➡","callback_data":f"api_page:{page+1}"})
     if nav: kb.append(nav)
     kb.append([{"text":"⬅ إعدادات المورد","callback_data":"admin_api"}])
-    return kb, f"📥 <b>خدمات JTSMMPANEL</b>\nإجمالي الخدمات المحفوظة: {len(catalog)}\nاختر خدمة لعرض تفاصيلها وربطها بمتجرك.\nالصفحة: {page+1}"
+    return kb, f"📥 <b>خدمات PDSMMPANEL</b>\nإجمالي الخدمات المحفوظة: {len(catalog)}\nاختر خدمة لعرض تفاصيلها وربطها بمتجرك.\nالصفحة: {page+1}"
 def main_menu_kb():
     return [
         [{"text": "🚀 خدمات التزويد", "callback_data": "menu_services"}],
@@ -1587,7 +1593,7 @@ def service_card(s, uid=None):
     shown_price = money(s.get("price", 0), currency)
     desc = str(s.get("desc", "") or "").strip()
     # Hide internal supplier identifiers and wholesale markup from customers.
-    internal_markers = ("خدمة مستوردة", "jtsmmpanel", "زيادة سعر افتراضية", "معرف المورد")
+    internal_markers = ("خدمة مستوردة", "pdsmmpanel", "jtsmmpanel", "زيادة سعر افتراضية", "معرف المورد")
     if any(marker.lower() in desc.lower() for marker in internal_markers):
         desc = "خدمة تزويد متاحة عبر TopReach."
     service_code = str(s.get("supplier_service_id") or "").strip()
@@ -1877,9 +1883,9 @@ def customer_smm_api():
         save_all_order(dict(order))
 
         cfg = supplier_cfg()
-        if cfg.get("mode") == "automatic" and item.get("supplier") == "jtsmmpanel" and item.get("api_enabled") and item.get("supplier_service_id"):
+        if cfg.get("mode") == "automatic" and item.get("supplier") == "pdsmmpanel" and item.get("api_enabled") and item.get("supplier_service_id") and str(item.get("provider_type") or "Default").strip().lower() == "default":
             try:
-                result = supplier_request("add", service=str(item.get("supplier_service_id")), url=link, quantity=qty)
+                result = supplier_request("add", service=str(item.get("supplier_service_id")), link=link, quantity=qty)
                 if not isinstance(result, dict) or not result.get("order"):
                     raise ValueError(str(result.get("error", "Supplier did not return an order ID")) if isinstance(result, dict) else "Unexpected supplier response")
                 all_orders = get_list("topreach:all_orders")
@@ -1930,7 +1936,7 @@ def customer_smm_api():
                 "currency": "EGP"
             })
         supplier_id = str(order.get("supplier_order_id", "")).strip()
-        if not supplier_id or order.get("supplier") != "jtsmmpanel":
+        if not supplier_id or order.get("supplier") != "pdsmmpanel":
             return api_json_error("This order does not support this action", 409)
         service = next((x for x in services if str(x.get("id")) == str(order.get("sid"))), {})
         if action == "refill" and not service.get("refill", False):
@@ -1938,7 +1944,10 @@ def customer_smm_api():
         if action == "cancel" and not service.get("cancel", False):
             return api_json_error("Cancel is not available for this service", 409)
         try:
-            result = supplier_request(action, order=supplier_id)
+            if action == "cancel":
+                result = supplier_request("cancel", orders=supplier_id)
+            else:
+                result = supplier_request(action, order=supplier_id)
             return jsonify(result if isinstance(result, (dict, list)) else {"result": result})
         except Exception as exc:
             return api_json_error(str(exc)[:300], 502)
@@ -2469,9 +2478,12 @@ def handle_cb(uid, cid, mid, data):
             kb.append([{"text":"📨 تم إرسال الطلب للمورد / قيد التنفيذ", "callback_data":f"ao_proc:{no}"}])
             kb.append([{"text":"❌ إلغاء + رد الرصيد", "callback_data":f"ao_refund:{no}"}])
         elif x.get("status") == "processing":
-            is_api_order=x.get("supplier")=="jtsmmpanel" and x.get("supplier_order_id")
-            if is_api_order:
-                kb.append([{"text":"🔄 استعلام حالة الطلب من المورد","callback_data":f"ao_api_status:{no}"}])
+            is_supplier_order=x.get("supplier") in ("pdsmmpanel", "jtsmmpanel") and x.get("supplier_order_id")
+            if is_supplier_order:
+                if x.get("supplier") == "pdsmmpanel":
+                    kb.append([{"text":"🔄 استعلام حالة الطلب من المورد","callback_data":f"ao_api_status:{no}"}])
+                else:
+                    kb.append([{"text":"⚠️ طلب مورد قديم — راجع حالته لدى المورد السابق","callback_data":f"ao_view:{no}"}])
                 if str(x.get("supplier_status","")).strip().lower() in ("canceled","cancelled","refunded","failed"):
                     kb.append([{"text":"↩️ رد رصيد العميل بعد إلغاء المورد","callback_data":f"ao_refund:{no}"}])
             else:
@@ -2495,9 +2507,11 @@ def handle_cb(uid, cid, mid, data):
         no=data.split(":",1)[1]; orders=get_list("topreach:all_orders"); x=next((z for z in orders if str(z.get("no"))==no),None)
         if not x or x.get("status")!="processing" or not x.get("supplier_order_id"):
             edit(cid,mid,"لا يوجد طلب API قيد التنفيذ برقم مورد صالح."); return
+        if x.get("supplier") != "pdsmmpanel":
+            edit(cid,mid,"⚠️ هذا الطلب تابع للمورد السابق. لن نرسل رقمه إلى PDSMMPANEL؛ راجع الطلب من لوحة المورد القديم."); return
         try:
             result=supplier_request("status",order=str(x.get("supplier_order_id")))
-            info=result.get(str(x.get("supplier_order_id")),{}) if isinstance(result,dict) else {}
+            info = result if isinstance(result, dict) and "status" in result else (result.get(str(x.get("supplier_order_id")), {}) if isinstance(result, dict) else {})
             if not isinstance(info,dict) or info.get("error"): raise ValueError(info.get("error","استجابة حالة غير مفهومة") if isinstance(info,dict) else "استجابة غير مفهومة")
             supplier_status=str(info.get("status","Unknown")); x["supplier_status"]=supplier_status
             try:
@@ -2531,7 +2545,7 @@ def handle_cb(uid, cid, mid, data):
         no=data[10:]; orders=get_list("topreach:all_orders"); x=next((z for z in orders if str(z.get('no'))==no),None)
         if not x or x.get("status") in ("completed", "refunded"):
             edit(cid,mid,"الطلب غير قابل للاسترداد أو تمت معالجته."); return
-        if x.get("supplier")=="jtsmmpanel" and x.get("supplier_order_id") and str(x.get("supplier_status","")).strip().lower() not in ("canceled","cancelled","refunded","failed"):
+        if x.get("supplier") in ("pdsmmpanel", "jtsmmpanel") and x.get("supplier_order_id") and str(x.get("supplier_status","")).strip().lower() not in ("canceled","cancelled","refunded","failed"):
             edit(cid,mid,"⚠️ لا يمكن رد رصيد العميل الآن: طلب المورد ما زال قائمًا، والتوثيق الذي أرسلته لا يحتوي على عملية إلغاء للطلب. استعلم عن الحالة أولًا أو راجع المورد يدويًا."); return
         u=get_user(str(x["uid"])); amount=float(x.get("total",0)); held=float(u.get("held",0))
         u["held"]=max(0,held-amount); u["topup"]=float(u.get("topup",0))+amount; save_user(u)
@@ -2547,7 +2561,7 @@ def handle_cb(uid, cid, mid, data):
             if not ok: fx_note = f"\n\n⚠️ تعذر تحديث سعر الصرف الآن، وسيظل آخر سعر محفوظ مستخدمًا: {esc(err)}"
         edit(cid,mid,api_settings_text()+fx_note,api_settings_kb())
     elif data == "api_set_key":
-        save_state(uid,{"step":"api_key"}); edit(cid,mid,"🔑 ابعت API Key الخاص بـ JTSMMPANEL هنا.\n\nالمفتاح هيتخزن في قاعدة بيانات البوت، ومش هيظهر في الرسائل بعد الحفظ.")
+        save_state(uid,{"step":"api_key"}); edit(cid,mid,"🔑 ابعت API Key الخاص بـ PDSMMPANEL هنا.\n\nالمفتاح هيتخزن في قاعدة بيانات البوت، ومش هيظهر في الرسائل بعد الحفظ.")
     elif data == "api_set_fx":
         save_state(uid,{"step":"api_fx"}); edit(cid,mid,"💱 ابعت سعر تحويل 1 دولار أمريكي إلى الجنيه المصري.\nمثال: 50.00\n\nسيتم إيقاف التحديث التلقائي والاعتماد على السعر الذي تدخله.")
     elif data == "api_auto_fx":
@@ -2575,12 +2589,12 @@ def handle_cb(uid, cid, mid, data):
             clean=[]
             for x in result:
                 if not isinstance(x,dict) or not x.get("service"): continue
-                entry = {"service":str(x.get("service")),"name":str(x.get("name","")),"type":str(x.get("type","")),"category":str(x.get("category","")),"rate":str(x.get("rate","0")),"min":int(float(x.get("min",1) or 1)),"max":int(float(x.get("max",100000)) or 100000)}
+                entry = {"service":str(x.get("service")),"name":str(x.get("name","")),"type":str(x.get("type","")),"category":str(x.get("category","")),"rate":str(x.get("rate","0")),"min":int(float(x.get("min",1) or 1)),"max":int(float(x.get("max",100000)) or 100000),"refill":bool(x.get("refill",False)),"cancel":bool(x.get("cancel",False))}
                 average_time = str(x.get("average_time") or "").strip()
                 if average_time:
                     entry["average_time"] = average_time
                 clean.append(entry)
-            db_set("topreach:supplier:jtsmmpanel:services",clean)
+            db_set("topreach:supplier:pdsmmpanel:services",clean)
             cfg=supplier_cfg(); cfg["services_fetched_at"]=int(time.time()); save_supplier_cfg(cfg)
             kb,msg=api_services_page(0); edit(cid,mid,f"✅ تم جلب {len(clean)} خدمة من المورد.\n\n"+msg,kb)
         except Exception as e:
@@ -2589,15 +2603,15 @@ def handle_cb(uid, cid, mid, data):
         if not supplier_cfg().get("usd_egp"):
             edit(cid,mid,"⚠️ حدّث سعر الدولار أولًا حتى تُحسب تكلفة وسعر بيع الخدمات بالجنيه بشكل صحيح.",[[{"text":"🔄 تحديث سعر الدولار","callback_data":"api_auto_fx"}],[{"text":"⬅ إعدادات المورد","callback_data":"admin_api"}]])
             return
-        catalog = db_get("topreach:supplier:jtsmmpanel:services", [])
+        catalog = db_get("topreach:supplier:pdsmmpanel:services", [])
         if not isinstance(catalog, list) or not catalog:
             edit(cid,mid,"⚠️ قائمة خدمات المورد فارغة. اضغط «جلب خدمات المورد» أولًا، وبعد اكتمال الجلب أعد الاستيراد.",[[{"text":"📥 جلب خدمات المورد","callback_data":"api_fetch"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
             return
         edit(cid,mid,f"⏳ جاري استيراد ومزامنة {len(catalog)} خدمة من المورد...\nمن فضلك انتظر حتى تظهر نتيجة العملية.")
         try:
             added, skipped, margin, activated, catalog_total, price_updated, auto_linked = import_all_supplier_services()
-            current_total = len([x for x in get_services() if x.get("supplier") == "jtsmmpanel"])
-            edit(cid,mid,f"✅ <b>اكتمل استيراد ومزامنة الخدمات</b>\n\n📥 خدمات المورد في القائمة: {catalog_total}\n🆕 خدمات جديدة تمت إضافتها: {added}\n🔗 خدمات موجودة تم ربطها تلقائيًا: {auto_linked}\n♻️ خدمات قديمة تم تفعيلها: {activated}\n💰 أسعار خدمات تم تحديثها: {price_updated}\n⏭ خدمات تم تخطيها (مكررة أو بياناتها غير صالحة): {skipped}\n📦 إجمالي خدمات المورد المحفوظة: {current_total}\n\n💰 طريقة التسعير: العميل العادي = تكلفة المورد + 2 ج / 1000، وموزع API = تكلفة المورد + 1 ج / 1000.\n👁 الخدمات الصالحة مفعّلة للظهور للعملاء.",[[{"text":"🛍 إدارة الخدمات","callback_data":"admin_products"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
+            current_total = len([x for x in get_services() if x.get("supplier") == "pdsmmpanel"])
+            edit(cid,mid,f"✅ <b>اكتمل استيراد ومزامنة الخدمات</b>\n\n📥 خدمات المورد في القائمة: {catalog_total}\n🆕 خدمات جديدة تمت إضافتها: {added}\n🔗 خدمات موجودة تم ربطها تلقائيًا: {auto_linked}\n♻️ خدمات قديمة تم تفعيلها: {activated}\n💰 أسعار خدمات تم تحديثها: {price_updated}\n⏭ خدمات تم تخطيها (مكررة أو بياناتها غير صالحة): {skipped}\n📦 إجمالي خدمات المورد المحفوظة: {current_total}\n\n💰 طريقة التسعير: العميل العادي = تكلفة المورد + 3 ج / 1000، وموزع API = تكلفة المورد + 2 ج / 1000.\n👁 الخدمات الصالحة مفعّلة للظهور للعملاء.",[[{"text":"🛍 إدارة الخدمات","callback_data":"admin_products"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
         except Exception as e:
             edit(cid,mid,"❌ فشل استيراد الخدمات: "+esc(str(e)[:350])+"\n\nلم يتم تأكيد اكتمال العملية. راجع إعدادات المورد ثم أعد المحاولة.",[[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}],[{"text":"📥 جلب خدمات المورد","callback_data":"api_fetch"}]])
     elif data.startswith("match_report:"):
@@ -2623,7 +2637,7 @@ def handle_cb(uid, cid, mid, data):
         try: page=max(0,int(parts[2])) if len(parts)>2 else 0
         except: page=0
         local=next((z for z in get_services() if str(z.get("id"))==local_id),None)
-        if not local or local.get("supplier")=="jtsmmpanel":
+        if not local or local.get("supplier")=="pdsmmpanel":
             edit(cid,mid,"الخدمة المحلية غير موجودة أو مرتبطة بالفعل.",[[{"text":"⬅ التقرير","callback_data":"match_report:0"}]]); return
         matches=unmatched_service_matches(local,10)
         kb=[]
@@ -2663,9 +2677,9 @@ def handle_cb(uid, cid, mid, data):
         if not is_admin(uid): edit(cid,mid,"❌ غير مسموح."); return
         parts=data.split(":"); local_id=parts[1] if len(parts)>1 else ""; sid=parts[2] if len(parts)>2 else ""
         local=next((z for z in get_services() if str(z.get("id"))==local_id),None)
-        catalog=db_get("topreach:supplier:jtsmmpanel:services",[])
+        catalog=db_get("topreach:supplier:pdsmmpanel:services",[])
         provider=next((z for z in catalog if str(z.get("service"))==sid),None)
-        if not local or not provider or local.get("supplier")=="jtsmmpanel":
+        if not local or not provider or local.get("supplier")=="pdsmmpanel":
             edit(cid,mid,"تعذر العثور على الخدمة أو أنها مرتبطة بالفعل."); return
         matches=unmatched_service_matches(local,100)
         chosen=next((z for z in matches if str(z[1].get("service"))==sid),None)
@@ -2674,14 +2688,14 @@ def handle_cb(uid, cid, mid, data):
         score,p,platform,sub,rate,cost,minimum,maximum=chosen
         if cost<=0:
             edit(cid,mid,"⚠️ حدد سعر الدولار من إعدادات المورد أولًا.",[[{"text":"إعدادات المورد","callback_data":"admin_api"}]]); return
-        edit(cid,mid,f"⚠️ <b>تأكيد ربط الخدمة</b>\n\nالمحلية: {esc(local.get('name'))} (#{esc(local_id)})\nالمورد: {esc(ar_service_text(provider.get('name')))}\nمعرف المورد: <code>{esc(sid)}</code>\nالتكلفة: {cost:.4f} ج / 1000\nسعر العميل بعد الربط: {supplier_sale_price(cost, minimum_profit=2.0):.2f} ج / 1000\n\nهل تؤكد الربط؟",[[{"text":"✅ تأكيد الربط","callback_data":f"match_confirm:{local_id}:{sid}"},{"text":"❌ إلغاء","callback_data":f"match_local:{local_id}:0"}]])
+        edit(cid,mid,f"⚠️ <b>تأكيد ربط الخدمة</b>\n\nالمحلية: {esc(local.get('name'))} (#{esc(local_id)})\nالمورد: {esc(ar_service_text(provider.get('name')))}\nمعرف المورد: <code>{esc(sid)}</code>\nالتكلفة: {cost:.4f} ج / 1000\nسعر العميل بعد الربط: {supplier_sale_price(cost, minimum_profit=3.0):.2f} ج / 1000\n\nهل تؤكد الربط؟",[[{"text":"✅ تأكيد الربط","callback_data":f"match_confirm:{local_id}:{sid}"},{"text":"❌ إلغاء","callback_data":f"match_local:{local_id}:0"}]])
     elif data.startswith("match_confirm:"):
         if not is_admin(uid): edit(cid,mid,"❌ غير مسموح."); return
         parts=data.split(":"); local_id=parts[1] if len(parts)>1 else ""; sid=parts[2] if len(parts)>2 else ""
         services=get_services(); local=next((z for z in services if str(z.get("id"))==local_id),None)
-        catalog=db_get("topreach:supplier:jtsmmpanel:services",[])
+        catalog=db_get("topreach:supplier:pdsmmpanel:services",[])
         provider=next((z for z in catalog if str(z.get("service"))==sid),None)
-        if not local or not provider or local.get("supplier")=="jtsmmpanel" or any(z is not local and z.get("supplier")=="jtsmmpanel" and str(z.get("supplier_service_id"))==sid for z in services):
+        if not local or not provider or local.get("supplier")=="pdsmmpanel" or any(z is not local and z.get("supplier")=="pdsmmpanel" and str(z.get("supplier_service_id"))==sid for z in services):
             edit(cid,mid,"⚠️ تعذر الربط: الخدمة غير متاحة أو مرتبطة بالفعل."); return
         cfg=supplier_cfg()
         try:
@@ -2692,8 +2706,8 @@ def handle_cb(uid, cid, mid, data):
             maximum=max(minimum,int(float(provider.get("max",100000) or 100000)))
         except (TypeError,ValueError):
             edit(cid,mid,"⚠️ لا يمكن الربط قبل تحديد سعر الدولار والتأكد من بيانات المورد."); return
-        local.update({"supplier":"jtsmmpanel","supplier_service_id":sid,"supplier_rate_usd":rate,"cost":cost,"price":supplier_sale_price(cost, minimum_profit=2.0),"min":minimum,"max":maximum,"api_enabled":True,"supplier_price_mode":"auto","supplier_linked_at":int(time.time())})
-        local["desc"]=(str(local.get("desc") or "")[:350]+f"\nربط JTSMMPANEL من تقرير المطابقة: {sid}").strip()
+        local.update({"supplier":"pdsmmpanel","supplier_service_id":sid,"supplier_rate_usd":rate,"cost":cost,"price":supplier_sale_price(cost, minimum_profit=3.0),"min":minimum,"max":maximum,"api_enabled":True,"supplier_price_mode":"auto","supplier_linked_at":int(time.time())})
+        local["desc"]=(str(local.get("desc") or "")[:350]+f"\nربط PDSMMPANEL من تقرير المطابقة: {sid}").strip()
         save_services(services)
         edit(cid,mid,f"✅ <b>تم الربط بنجاح</b>\nالخدمة: {esc(local.get('name'))} (#{esc(local_id)})\nكود المورد: <code>{esc(sid)}</code>\nتكلفة المورد: {cost:.4f} ج / 1000\nسعر العميل الجديد: {float(local.get('price',0) or 0):.2f} ج / 1000",[[{"text":"⬅ تقرير المطابقة","callback_data":"match_report:0"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
     elif data.startswith("api_page:"):
@@ -2701,7 +2715,7 @@ def handle_cb(uid, cid, mid, data):
         except: page=0
         kb,msg=api_services_page(page); edit(cid,mid,msg,kb)
     elif data.startswith("api_svc:"):
-        sid=data.split(":",1)[1]; catalog=db_get("topreach:supplier:jtsmmpanel:services",[])
+        sid=data.split(":",1)[1]; catalog=db_get("topreach:supplier:pdsmmpanel:services",[])
         x=next((z for z in catalog if str(z.get("service"))==sid),None)
         if not x: edit(cid,mid,"الخدمة غير موجودة في القائمة المحفوظة."); return
         cfg=supplier_cfg(); fx=float(cfg.get("usd_egp",0) or 0); cost=supplier_rate_egp(x.get("rate",0))
@@ -2716,12 +2730,12 @@ def handle_cb(uid, cid, mid, data):
         sid=parts[1] if len(parts)>1 else ""
         try: page=max(0,int(parts[2])) if len(parts)>2 else 0
         except: page=0
-        catalog=db_get("topreach:supplier:jtsmmpanel:services",[])
+        catalog=db_get("topreach:supplier:pdsmmpanel:services",[])
         provider=next((z for z in catalog if str(z.get("service"))==sid),None)
         if not provider: edit(cid,mid,"خدمة المورد غير موجودة.",[[{"text":"⬅ قائمة المورد","callback_data":"api_page:0"}]]); return
         services=get_services()
-        linked_ids={str(z.get("supplier_service_id")) for z in services if z.get("supplier")=="jtsmmpanel"}
-        choices=[z for z in services if str(z.get("supplier_service_id") or "")=="" and z.get("supplier")!="jtsmmpanel"]
+        linked_ids={str(z.get("supplier_service_id")) for z in services if z.get("supplier")=="pdsmmpanel"}
+        choices=[z for z in services if str(z.get("supplier_service_id") or "")=="" and z.get("supplier")!="pdsmmpanel"]
         size=10; start=page*size; chunk=choices[start:start+size]
         kb=[]
         for item in chunk:
@@ -2737,15 +2751,15 @@ def handle_cb(uid, cid, mid, data):
         parts=data.split(":")
         if len(parts)<3: edit(cid,mid,"بيانات الربط غير مكتملة."); return
         sid, local_id=parts[1],parts[2]
-        catalog=db_get("topreach:supplier:jtsmmpanel:services",[])
+        catalog=db_get("topreach:supplier:pdsmmpanel:services",[])
         provider=next((z for z in catalog if str(z.get("service"))==sid),None)
         services=get_services()
         target=next((z for z in services if str(z.get("id"))==local_id),None)
         if not provider or not target:
             edit(cid,mid,"تعذر العثور على خدمة المورد أو الخدمة المحلية."); return
-        if target.get("supplier")=="jtsmmpanel" and str(target.get("supplier_service_id") or ""):
+        if target.get("supplier")=="pdsmmpanel" and str(target.get("supplier_service_id") or ""):
             edit(cid,mid,"⚠️ الخدمة المحلية مرتبطة بالفعل بمورد. لن يتم استبدال الربط الحالي."); return
-        if any(z is not target and z.get("supplier")=="jtsmmpanel" and str(z.get("supplier_service_id"))==sid for z in services):
+        if any(z is not target and z.get("supplier")=="pdsmmpanel" and str(z.get("supplier_service_id"))==sid for z in services):
             edit(cid,mid,"⚠️ خدمة المورد دي مربوطة بالفعل بخدمة أخرى في متجرك."); return
         cfg=supplier_cfg()
         try:
@@ -2755,19 +2769,19 @@ def handle_cb(uid, cid, mid, data):
             cost=round(rate_usd*fx,4)
         except (TypeError,ValueError):
             edit(cid,mid,"⚠️ لا يمكن الربط قبل تحديد سعر الدولار والتأكد من سعر المورد."); return
-        target["supplier"]="jtsmmpanel"
+        target["supplier"]="pdsmmpanel"
         target["supplier_service_id"]=sid
         target["supplier_rate_usd"]=rate_usd
         target["cost"]=cost
-        target["price"]=supplier_sale_price(cost, minimum_profit=2.0)
+        target["price"]=supplier_sale_price(cost, minimum_profit=3.0)
         target["api_enabled"]=True
         target["supplier_price_mode"]="auto"
         target["supplier_linked_at"]=int(time.time())
-        target["desc"]=(str(target.get("desc") or "")[:350]+f"\nربط JTSMMPANEL: {sid}").strip()
+        target["desc"]=(str(target.get("desc") or "")[:350]+f"\nربط PDSMMPANEL: {sid}").strip()
         save_services(services)
         edit(cid,mid,f"✅ <b>تم ربط الخدمة بنجاح</b>\n\n🛍 خدمة متجرك: {esc(target.get('name'))} (#{esc(local_id)})\n🔗 معرف المورد: <code>{esc(sid)}</code>\n💸 تكلفة المورد: {cost:.4f} ج / 1000\n💰 سعر البيع الجديد: {float(target.get('price',0) or 0):.2f} ج / 1000\n\nأصبح بإمكان API حساب سعر الموزع من تكلفة المورد، ويمكن إرسال الطلب للمورد عند تفعيل الوضع التلقائي.",[[{"text":"⬅ إعدادات المورد","callback_data":"admin_api"}],[{"text":"🛍 إدارة الخدمات","callback_data":"admin_products"}]])
     elif data.startswith("api_import:"):
-        sid=data.split(":",1)[1]; catalog=db_get("topreach:supplier:jtsmmpanel:services",[]); x=next((z for z in catalog if str(z.get("service"))==sid),None)
+        sid=data.split(":",1)[1]; catalog=db_get("topreach:supplier:pdsmmpanel:services",[]); x=next((z for z in catalog if str(z.get("service"))==sid),None)
         if not x: edit(cid,mid,"الخدمة غير موجودة."); return
         save_state(uid,{"step":"api_import_price","provider_service":x}); edit(cid,mid,f"➕ استيراد الخدمة: {esc(x.get('name'))}\n\nابعت سعر البيع الذي سيظهر للعميل لكل 1000 بالجنيه المصري.")
     elif data.startswith("api_mode:"):
@@ -2915,9 +2929,9 @@ def handle_cb(uid, cid, mid, data):
         save_all_order(dict(ord_obj))
         clear_state(uid); edit(cid, mid, f"⏳ <b>تم استلام طلبك #{no} بنجاح، وجارٍ تجهيز طلبك.</b>\n\n🛒 {esc(s['name'])}\n🔗 {esc(st['link'])}\n📊 الكمية: {esc(st['qty'])}\n💰 المبلغ المحجوز: {esc(money(total, cur))}")
         cfg=supplier_cfg()
-        if cfg.get("mode")=="automatic" and s.get("supplier")=="jtsmmpanel" and s.get("api_enabled") and s.get("supplier_service_id"):
+        if cfg.get("mode")=="automatic" and s.get("supplier")=="pdsmmpanel" and s.get("api_enabled") and s.get("supplier_service_id") and str(s.get("provider_type") or "Default").strip().lower() == "default":
             try:
-                result=supplier_request("add",service=str(s.get("supplier_service_id")),url=st["link"],quantity=int(st["qty"]))
+                result=supplier_request("add",service=str(s.get("supplier_service_id")),link=st["link"],quantity=int(st["qty"]))
                 if isinstance(result,dict) and result.get("order"):
                     orders=get_list("topreach:all_orders")
                     for z in orders:
@@ -2931,7 +2945,7 @@ def handle_cb(uid, cid, mid, data):
                         if int(z.get("no",-1))==int(no): z["status"]="processing"
                     save_list("topreach:pending_orders",pend)
                     edit(cid,mid,f"🔄 <b>طلبك #{no} قيد التنفيذ الآن.</b>\n\n🛒 {esc(s['name'])}\n💰 المبلغ المحجوز: {esc(money(total, cur))}")
-                    send(ADMIN_ID,f"🤖 طلب تلقائي #{no} أُرسل إلى JTSMMPANEL.\nمعرف المورد: {esc(result.get('order'))}\nالخدمة: {esc(s['name'])}\nالكمية: {esc(st['qty'])}")
+                    send(ADMIN_ID,f"🤖 طلب تلقائي #{no} أُرسل إلى PDSMMPANEL.\nمعرف المورد: {esc(result.get('order'))}\nالخدمة: {esc(s['name'])}\nالكمية: {esc(st['qty'])}")
                 else:
                     raise ValueError(str(result.get("error","استجابة المورد لم تتضمن رقم الطلب.")) if isinstance(result,dict) else "استجابة غير متوقعة من المورد.")
             except Exception as e:
@@ -2943,6 +2957,8 @@ def handle_cb(uid, cid, mid, data):
                 send(cid,f"⏳ تم استلام طلبك #{no}، لكن تعذر تأكيد بدء التنفيذ حاليًا. طلبك قيد المراجعة، ورصيدك ما زال محجوزًا لحين تحديث الحالة.")
                 send(ADMIN_ID,f"⚠️ تعذر تأكيد إرسال الطلب #{no} عبر API.\nالسبب: {esc(str(e)[:300])}\nراجع الطلب في لوحة الأدمن وحالة المورد قبل إعادة الإرسال.")
         else:
+            if s.get("supplier") == "pdsmmpanel" and str(s.get("provider_type") or "Default").strip().lower() != "default":
+                send(ADMIN_ID, f"⚠️ الخدمة #{esc(s.get('supplier_service_id'))} من نوع {esc(s.get('provider_type'))} غير مدعومة تلقائيًا ببيانات Add Order المتاحة. الطلب محفوظ للتنفيذ اليدوي.")
             send(ADMIN_ID, f"📦 <b>طلب تزويد جديد #{no}</b>\n\n🛒 {esc(s['name'])}\n🔑 كود الخدمة لدى المزود: <code>{esc(s.get('supplier_service_id') or 'غير مربوط')}</code>\n🔗 {esc(st['link'])}\n📊 {esc(st['qty'])}\n💰 {esc(total)} ج\n🆔 {esc(uid)}")
     elif data == "cancel_order": clear_state(uid); edit(cid, mid, "❌ اتلغى الطلب.")
 def handle_text(uid, cid, text):
@@ -3090,7 +3106,7 @@ def handle_text(uid, cid, text):
             v = valid_amount(text)
             if v is None: send(cid, "اكتب رقم أكبر من صفر"); return
             s["price"] = v
-            if s.get("supplier") == "jtsmmpanel":
+            if s.get("supplier") == "pdsmmpanel":
                 s["supplier_price_mode"] = "manual"
         elif step == "edit_cost":
             try: v=float(text.strip())
@@ -3121,7 +3137,7 @@ def handle_text(uid, cid, text):
         v=valid_amount(text)
         if v is None: send(cid,"❌ اكتب سعر بيع أكبر من صفر بالجنيه لكل 1000."); return
         x=st.get("provider_service") or {}; sid=str(x.get("service","")); servs=get_services()
-        if any(str(z.get("supplier_service_id"))==sid and z.get("supplier")=="jtsmmpanel" for z in servs):
+        if any(str(z.get("supplier_service_id"))==sid and z.get("supplier")=="pdsmmpanel" for z in servs):
             clear_state(uid); send(cid,"⚠️ الخدمة دي مربوطة بالفعل بمتجرك.",[[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]]); return
         category=str(x.get("category") or "خدمات أخرى")
         platform,raw_sub=split_supplier_category(category,x.get("type") or "خدمات")
@@ -3137,7 +3153,8 @@ def handle_text(uid, cid, text):
         try: provider_rate=float(x.get("rate",0) or 0)
         except: provider_rate=0
         nid=str(max([int(z.get("id",999)) for z in servs if str(z.get("id"," ")).isdigit()]+[999])+1)
-        imported_service = {"id":nid,"name":name,"platform":platform,"sub":imported_sub,"price":v,"cost":supplier_rate_egp(provider_rate),"supplier_rate_usd":provider_rate,"min":int(x.get("min",1)),"max":int(x.get("max",100000)),"desc":f"خدمة مستوردة من JTSMMPANEL | النوع: {ar_service_text(x.get('type', ''))} | ID: {sid}","hidden":True,"supplier":"jtsmmpanel","supplier_service_id":sid,"api_enabled":True,"needs_review":True}
+        provider_type = str(x.get("type") or "Default")
+        imported_service = {"id":nid,"name":name,"platform":platform,"sub":imported_sub,"price":v,"cost":supplier_rate_egp(provider_rate),"supplier_rate_usd":provider_rate,"min":int(x.get("min",1)),"max":int(x.get("max",100000)),"desc":f"خدمة مستوردة من PDSMMPANEL | النوع: {ar_service_text(provider_type)} | ID: {sid}","hidden":True,"supplier":"pdsmmpanel","supplier_service_id":sid,"provider_type":provider_type,"refill":bool(x.get("refill",False)),"cancel":bool(x.get("cancel",False)),"api_enabled":provider_type.strip().lower() == "default","needs_review":True}
         average_time = str(x.get("average_time") or "").strip()
         if average_time:
             imported_service["average_time"] = average_time
