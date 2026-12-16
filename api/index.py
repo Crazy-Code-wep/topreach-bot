@@ -1069,10 +1069,15 @@ def import_all_supplier_services():
     for item in services:
         if item.get("supplier") != "pdsmmpanel":
             continue
-        if item.get("hidden") or item.get("needs_review"):
-            activated += 1
-        item["hidden"] = False
-        item["needs_review"] = False
+        provider_type = str(item.get("provider_type") or "Default").strip().lower()
+        if provider_type == "default":
+            if item.get("hidden") or item.get("needs_review"):
+                activated += 1
+            item["hidden"] = False
+            item["needs_review"] = False
+        else:
+            item["hidden"] = True
+            item["needs_review"] = True
         try:
             rate_usd = float(item.get("supplier_rate_usd", 0) or 0)
             if rate_usd > 0 and fx > 0:
@@ -1142,7 +1147,10 @@ def import_all_supplier_services():
             already_linked["refill"] = bool(x.get("refill", False))
             already_linked["cancel"] = bool(x.get("cancel", False))
             already_linked["provider_type"] = str(x.get("type") or "Default")
-            already_linked["api_enabled"] = str(x.get("type") or "Default").strip().lower() == "default"
+            supported_default = already_linked["provider_type"].strip().lower() == "default"
+            already_linked["api_enabled"] = supported_default
+            already_linked["hidden"] = not supported_default
+            already_linked["needs_review"] = not supported_default
             if already_linked.get("supplier_price_mode") != "manual":
                 already_linked["price"] = supplier_sale_price(cost_egp, minimum_profit=minimum_profit)
                 already_linked["supplier_price_mode"] = "auto"
@@ -1179,7 +1187,10 @@ def import_all_supplier_services():
                 target["refill"] = bool(x.get("refill", False))
                 target["cancel"] = bool(x.get("cancel", False))
                 target["provider_type"] = str(x.get("type") or "Default")
-                target["api_enabled"] = str(x.get("type") or "Default").strip().lower() == "default"
+                supported_default = target["provider_type"].strip().lower() == "default"
+                target["api_enabled"] = supported_default
+                target["hidden"] = not supported_default
+                target["needs_review"] = not supported_default
                 target["price"] = supplier_sale_price(cost_egp, minimum_profit=minimum_profit)
                 target["supplier_price_mode"] = "auto"
                 target["supplier_linked_at"] = int(time.time())
@@ -1188,7 +1199,7 @@ def import_all_supplier_services():
                 continue
 
         sale_price = supplier_sale_price(cost_egp, minimum_profit=minimum_profit)
-        new_service = {"id":str(next_id),"name":name,"platform":platform,"sub":sub,"price":sale_price,"cost":cost_egp,"supplier_rate_usd":rate_usd,"min":minimum,"max":maximum,"desc":f"خدمة مستوردة من PDSMMPANEL | ربح ثابت {minimum_profit:g} ج/1000 | معرف المورد: {sid}","hidden":False,"supplier":"pdsmmpanel","supplier_service_id":sid,"supplier_price_mode":"auto","provider_type":str(x.get("type") or "Default"),"refill":bool(x.get("refill",False)),"cancel":bool(x.get("cancel",False)),"api_enabled":str(x.get("type") or "Default").strip().lower() == "default","needs_review":False}
+        new_service = {"id":str(next_id),"name":name,"platform":platform,"sub":sub,"price":sale_price,"cost":cost_egp,"supplier_rate_usd":rate_usd,"min":minimum,"max":maximum,"desc":f"خدمة مستوردة من PDSMMPANEL | ربح ثابت {minimum_profit:g} ج/1000 | معرف المورد: {sid}","hidden":str(x.get("type") or "Default").strip().lower() != "default","supplier":"pdsmmpanel","supplier_service_id":sid,"supplier_price_mode":"auto","provider_type":str(x.get("type") or "Default"),"refill":bool(x.get("refill",False)),"cancel":bool(x.get("cancel",False)),"api_enabled":str(x.get("type") or "Default").strip().lower() == "default","needs_review":str(x.get("type") or "Default").strip().lower() != "default"}
         if average_time:
             new_service["average_time"] = average_time
         services.append(new_service)
@@ -1816,7 +1827,7 @@ def customer_smm_api():
                 continue
             result.append({
                 "service": str(item.get("id")), "name": str(item.get("name", "")),
-                "type": str(item.get("api_type", "Default")),
+                "type": str(item.get("provider_type", item.get("api_type", "Default"))),
                 "category": f"{item.get('platform','')} - {item.get('sub','')}",
                 "rate": rate, "min": minimum, "max": maximum,
                 **({"average_time": str(item.get("average_time")).strip()} if str(item.get("average_time") or "").strip() else {}),
@@ -2734,7 +2745,7 @@ def handle_cb(uid, cid, mid, data):
         except (TypeError,ValueError):
             edit(cid,mid,"⚠️ لا يمكن الربط قبل تحديد سعر الدولار والتأكد من بيانات المورد."); return
         provider_type=str(provider.get("type") or "Default")
-        local.update({"supplier":"pdsmmpanel","supplier_service_id":sid,"supplier_rate_usd":rate,"cost":cost,"price":supplier_sale_price(cost, minimum_profit=3.0),"min":minimum,"max":maximum,"provider_type":provider_type,"refill":bool(provider.get("refill",False)),"cancel":bool(provider.get("cancel",False)),"api_enabled":provider_type.strip().lower() == "default","supplier_price_mode":"auto","supplier_linked_at":int(time.time())})
+        local.update({"supplier":"pdsmmpanel","supplier_service_id":sid,"supplier_rate_usd":rate,"cost":cost,"price":supplier_sale_price(cost, minimum_profit=3.0),"min":minimum,"max":maximum,"provider_type":provider_type,"refill":bool(provider.get("refill",False)),"cancel":bool(provider.get("cancel",False)),"api_enabled":provider_type.strip().lower() == "default","hidden":provider_type.strip().lower() != "default","needs_review":provider_type.strip().lower() != "default","supplier_price_mode":"auto","supplier_linked_at":int(time.time())})
         local["desc"]=(str(local.get("desc") or "")[:350]+f"\nربط PDSMMPANEL من تقرير المطابقة: {sid}").strip()
         save_services(services)
         edit(cid,mid,f"✅ <b>تم الربط بنجاح</b>\nالخدمة: {esc(local.get('name'))} (#{esc(local_id)})\nكود المورد: <code>{esc(sid)}</code>\nتكلفة المورد: {cost:.4f} ج / 1000\nسعر العميل الجديد: {float(local.get('price',0) or 0):.2f} ج / 1000",[[{"text":"⬅ تقرير المطابقة","callback_data":"match_report:0"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
@@ -2807,6 +2818,8 @@ def handle_cb(uid, cid, mid, data):
         target["refill"]=bool(provider.get("refill",False))
         target["cancel"]=bool(provider.get("cancel",False))
         target["api_enabled"]=provider_type.strip().lower() == "default"
+        target["hidden"]=provider_type.strip().lower() != "default"
+        target["needs_review"]=provider_type.strip().lower() != "default"
         target["supplier_price_mode"]="auto"
         target["supplier_linked_at"]=int(time.time())
         target["desc"]=(str(target.get("desc") or "")[:350]+f"\nربط PDSMMPANEL: {sid}").strip()
