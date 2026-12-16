@@ -3638,7 +3638,7 @@ def ai_support_reply(uid, cid, user_text):
         "أنت موظف دعم عملاء مساعد داخل بوت TopReach لخدمات التسويق الإلكتروني. "
         "أجب بالعربية المصرية الواضحة ما لم يكتب العميل بلغة أخرى، وباختصار وهدوء. "
         "لا تدّعِ أنك موظف بشري. لا تخترع أسعارًا أو حالة طلب أو وقت تنفيذ أو سياسات غير مذكورة. "
-        "أنت لا تملك وصولًا مباشرًا لقاعدة بيانات الطلبات ولا تستطيع تعديل الرصيد أو تنفيذ/إلغاء/استرداد طلب. "
+        "يمكنك استخدام بيانات العميل الحالية التي تظهر لك في سياق النظام للإجابة عن أسئلته فقط؛ هذه البيانات للقراءة فقط ولا تستطيع تعديل الرصيد أو تنفيذ/إلغاء/استرداد طلب. "
         "لا تطلب كلمة مرور أو رمز تحقق أو API key أو بيانات دفع سرية. "
         "إذا كان السؤال عن حالة طلب بعينه، اطلب رقم الطلب ووجّه العميل إلى (طلباتي)، أو إلى الدعم البشري عند الحاجة. "
         "إذا كانت المشكلة تحتاج فحص حساب أو تنفيذ إجراء مالي، وضّح أن فريق الدعم البشري هو من يراجعها. "
@@ -3648,6 +3648,43 @@ def ai_support_reply(uid, cid, user_text):
         "الدعم البشري عبر " + SUPPORT + ". "
         "إذا لم تعرف الإجابة بوضوح، قل ذلك ووجّه العميل للدعم البشري."
     )
+    # Give the model read-only facts for this customer only; never expose another user's data.
+    try:
+        account = get_user(str(uid))
+        currency = user_currency(str(uid))
+        customer_orders = [
+            row for row in get_list("topreach:all_orders")
+            if isinstance(row, dict) and str(row.get("uid")) == str(uid)
+        ]
+        pending_orders = [
+            row for row in get_list("topreach:pending_orders")
+            if isinstance(row, dict) and str(row.get("uid")) == str(uid)
+        ]
+        recent_rows = customer_orders[-6:]
+        order_lines = []
+        for row in recent_rows:
+            order_lines.append(
+                "طلب #" + str(row.get("no", "غير محدد")) +
+                " | الخدمة: " + str(row.get("name", "غير محددة"))[:80] +
+                " | الحالة: " + str(row.get("status", "غير محددة")) +
+                " | الإجمالي: " + str(row.get("total", "غير محدد")) + " " + str(row.get("currency", currency))
+            )
+        for row in pending_orders:
+            if not any(str(x.get("no")) == str(row.get("no")) for x in recent_rows):
+                order_lines.append(
+                    "طلب معلق #" + str(row.get("no", "غير محدد")) +
+                    " | الخدمة: " + str(row.get("name", "غير محددة"))[:80] +
+                    " | الإجمالي: " + str(row.get("total", "غير محدد")) + " " + str(row.get("currency", currency))
+                )
+        customer_context = (
+            "\\n\\nبيانات موثوقة للعميل الحالي فقط (للقراءة فقط):" +
+            "\\nالرصيد المتاح: " + str(account.get("topup", 0)) + " " + str(currency) +
+            "\\nالرصيد المحجوز: " + str(account.get("held", 0)) + " " + str(currency) +
+            "\\nطلبات العميل الأخيرة:\\n" + ("\\n".join(order_lines) if order_lines else "لا توجد طلبات مسجلة في السجلات المتاحة.")
+        )
+        system_prompt += customer_context
+    except Exception:
+        pass
     messages = [{"role": "system", "content": system_prompt}]
     for item in history[-8:]:
         if isinstance(item, dict) and item.get("role") in ("user", "assistant") and isinstance(item.get("content"), str):
