@@ -778,10 +778,9 @@ def purge_legacy_supplier_data():
             if status not in ("completed", "refunded"):
                 amount = max(0.0, float(order.get("total", 0) or 0))
                 held = max(0.0, float(user.get("held", 0) or 0))
-                refund = min(amount, held)
-                if refund > 0:
-                    user["held"] = round(max(0.0, held - refund), 2)
-                    user["topup"] = round(float(user.get("topup", 0) or 0) + refund, 2)
+                if amount > 0:
+                    user["held"] = round(max(0.0, held - amount), 2)
+                    user["topup"] = round(float(user.get("topup", 0) or 0) + amount, 2)
                     refunded_count += 1
             rows = user.get("orders", [])
             if isinstance(rows, list):
