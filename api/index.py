@@ -808,6 +808,11 @@ def supplier_catalog_index():
 
 def supplier_service_is_current(service_id):
     sid = str(service_id or "").strip()
+    cfg = supplier_cfg()
+    fetched_at = int(cfg.get("services_fetched_at", 0) or 0)
+    # Do not treat an old cached catalog as proof that a provider ID is still valid.
+    if not fetched_at or time.time() - fetched_at > 86400:
+        return False
     return bool(sid and sid in supplier_catalog_index())
 
 def supplier_request(action, **params):
