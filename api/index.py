@@ -3642,7 +3642,7 @@ def handle_text(uid, cid, text):
                 s.pop("admin_description", None)
             else:
                 s["admin_description"] = manual_desc[:500]
-        save_services(servs); clear_state(uid); send(cid, f"✅ اتعدلت: {esc(s['name'])}" + ("\\nتم حذف وصف الإدارة والعودة لوصف المورد/النص البديل." if step == "edit_desc" and text.strip() in ("-", "مسح الوصف", "حذف الوصف") else "")); return
+        save_services(servs); clear_state(uid); send(cid, f"✅ اتعدلت: {esc(s['name'])}" + ("\nتم حذف وصف الإدارة والعودة لوصف المورد/النص البديل." if step == "edit_desc" and text.strip() in ("-", "مسح الوصف", "حذف الوصف") else "")); return
     if step == "search_user":
         target = text.strip(); u = get_user(target) if target.isdigit() else None; clear_state(uid)
         if u: send(cid, f"👤 <b>مستخدم {esc(target)}</b>\n💰 رصيده: {esc(u['topup'])} ج")
