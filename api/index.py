@@ -768,7 +768,6 @@ def purge_legacy_supplier_data():
     legacy_orders = list(unique_orders.values())
     legacy_nos = {str(x.get("no")) for x in legacy_orders if x.get("no") is not None}
     refunded_count = 0
-    cleaned_users = set()
     for order in legacy_orders:
         uid = str(order.get("uid", "")).strip()
         if not uid:
@@ -788,11 +787,10 @@ def purge_legacy_supplier_data():
             if isinstance(rows, list):
                 user["orders"] = [row for row in rows if not (isinstance(row, dict) and str(row.get("no")) in legacy_nos)]
             save_user(user)
-            cleaned_users.add(uid)
         except (TypeError, ValueError):
             continue
     save_list("topreach:all_orders", [x for x in all_orders if not (isinstance(x, dict) and str(x.get("supplier", "")).strip().lower() == "jtsmmpanel")])
-    save_list("topreach:pending_orders", [x for x in pending if not (isinstance(x, dict) and str(x.get("supplier", "")).strip().lower() == "jtsmmpanel")])
+    save_list("topreach:pending_orders", [x for x in pending if not (isinstance(x, dict) and (str(x.get("supplier", "")).strip().lower() == "jtsmmpanel" or str(x.get("no")) in legacy_nos))])
     services = get_services()
     retained = [x for x in services if isinstance(x, dict) and x.get("supplier") == "pdsmmpanel"]
     removed_services = len(services) - len(retained)
@@ -1093,8 +1091,7 @@ def unmatched_service_match_diagnostics(local_item):
     return counts, samples
 
 def unmatched_local_services():
-    # Legacy JTS-linked local services are eligible for explicit re-linking to PDSMMPANEL.
-    # Existing orders keep their historical supplier IDs in their own order records.
+    # Only unlinked local service records are candidates for explicit PDSMMPANEL matching.
     return [
         z for z in get_services()
         if z.get("supplier") != "pdsmmpanel"
@@ -2695,7 +2692,7 @@ def handle_cb(uid, cid, mid, data):
             cleanup = purge_legacy_supplier_data()
             added, skipped, margin, activated, catalog_total, price_updated, auto_linked = import_all_supplier_services()
             current_total = len([x for x in get_services() if x.get("supplier") == "pdsmmpanel"])
-            edit(cid,mid,f"✅ <b>اكتمل استيراد ومزامنة الخدمات</b>\n\n📥 خدمات المورد في القائمة: {catalog_total}\n🆕 خدمات جديدة تمت إضافتها: {added}\n🔗 خدمات موجودة تم ربطها تلقائيًا: {auto_linked}\n♻️ خدمات قديمة تم تفعيلها: {activated}\n💰 أسعار خدمات تم تحديثها: {price_updated}\n⏭ خدمات تم تخطيها (مكررة أو بياناتها غير صالحة): {skipped}\n📦 إجمالي خدمات المورد المحفوظة: {current_total}\n\n💰 طريقة التسعير: العميل العادي = تكلفة المورد + 3 ج / 1000، وموزع API = تكلفة المورد + 2 ج / 1000.\n👁 خدمات Default مدعومة ومفعّلة؛ الأنواع الأخرى مخفية لحين استكمال دعمها.",[[{"text":"🛍 إدارة الخدمات","callback_data":"admin_products"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
+            edit(cid,mid,f"✅ <b>اكتمل استيراد ومزامنة الخدمات</b>\n\n🧹 تنظيف المورد السابق: حذف {cleanup['orders']} طلب قديم، وإرجاع رصيد {cleanup['refunded']} طلب غير مكتمل، وحذف {cleanup['services']} خدمة قديمة.\n📥 خدمات المورد في القائمة: {catalog_total}\n🆕 خدمات جديدة تمت إضافتها: {added}\n🔗 خدمات موجودة تم ربطها تلقائيًا: {auto_linked}\n♻️ خدمات قديمة تم تفعيلها: {activated}\n💰 أسعار خدمات تم تحديثها: {price_updated}\n⏭ خدمات تم تخطيها (مكررة أو بياناتها غير صالحة): {skipped}\n📦 إجمالي خدمات المورد المحفوظة: {current_total}\n\n💰 طريقة التسعير: العميل العادي = تكلفة المورد + 3 ج / 1000، وموزع API = تكلفة المورد + 2 ج / 1000.\n👁 خدمات Default مدعومة ومفعّلة؛ الأنواع الأخرى مخفية لحين استكمال دعمها.",[[{"text":"🛍 إدارة الخدمات","callback_data":"admin_products"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
         except Exception as e:
             edit(cid,mid,"❌ فشل استيراد الخدمات: "+esc(str(e)[:350])+"\n\nلم يتم تأكيد اكتمال العملية. راجع إعدادات المورد ثم أعد المحاولة.",[[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}],[{"text":"📥 جلب خدمات المورد","callback_data":"api_fetch"}]])
     elif data.startswith("match_report:"):
