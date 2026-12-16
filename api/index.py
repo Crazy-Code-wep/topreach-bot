@@ -3676,10 +3676,19 @@ def ai_support_reply(uid, cid, user_text):
                     " | الخدمة: " + str(row.get("name", "غير محددة"))[:80] +
                     " | الإجمالي: " + str(row.get("total", "غير محدد")) + " " + str(row.get("currency", currency))
                 )
+        def display_balance(value):
+            try:
+                amount = float(value or 0)
+                if abs(amount) < 0.01:
+                    amount = 0.0
+                return f"{amount:.2f}"
+            except (TypeError, ValueError, OverflowError):
+                return "0.00"
+
         customer_context = (
             "\\n\\nبيانات موثوقة للعميل الحالي فقط (للقراءة فقط):" +
-            "\\nالرصيد المتاح: " + str(account.get("topup", 0)) + " " + str(currency) +
-            "\\nالرصيد المحجوز: " + str(account.get("held", 0)) + " " + str(currency) +
+            "\\nالرصيد المتاح: " + display_balance(account.get("topup", 0)) + " " + str(currency) +
+            "\\nالرصيد المحجوز: " + display_balance(account.get("held", 0)) + " " + str(currency) +
             "\\nطلبات العميل الأخيرة:\\n" + ("\\n".join(order_lines) if order_lines else "لا توجد طلبات مسجلة في السجلات المتاحة.")
         )
         system_prompt += customer_context
