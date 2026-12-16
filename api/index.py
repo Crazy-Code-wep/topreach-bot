@@ -3054,8 +3054,7 @@ def handle_cb(uid, cid, mid, data):
         if average_time:
             txt += f"\n⏱ متوسط وقت التنفيذ: {esc(average_time)}"
         provider_description = str(x.get("description") or x.get("Description") or x.get("desc") or "").strip()
-        if provider_description:
-            txt += f"\n\n📝 <b>Description:</b>\n{esc(provider_description[:1500])}"
+        txt += f"\n\n📝 <b>Description:</b>\n{esc(provider_description[:1500] if provider_description else 'المورد لم يرسل وصفًا لهذه الخدمة')}"
         txt+=f"\n📊 الحدود: {x.get('min')} - {x.get('max')}"
         edit(cid,mid,txt,[[{"text":"➕ استيراد كخدمة جديدة","callback_data":f"api_import:{sid}"}],[{"text":"🔗 ربط بخدمة موجودة","callback_data":f"api_link_page:{sid}:0"}],[{"text":"⬅ قائمة الخدمات","callback_data":"api_page:0"}]])
     elif data.startswith("api_link_page:"):
@@ -3507,7 +3506,8 @@ def handle_text(uid, cid, text):
         except: provider_rate=0
         nid=str(max([int(z.get("id",999)) for z in servs if str(z.get("id"," ")).isdigit()]+[999])+1)
         provider_type = str(x.get("type") or "Default")
-        imported_service = {"id":nid,"name":name,"platform":platform,"sub":imported_sub,"price":v,"cost":supplier_rate_egp(provider_rate),"supplier_rate_usd":provider_rate,"min":provider_min,"max":provider_max,"desc":f"خدمة مستوردة من PDSMMPANEL | النوع: {ar_service_text(provider_type)} | ID: {sid}","hidden":True,"supplier":"pdsmmpanel","supplier_service_id":sid,"provider_type":provider_type,"refill":bool(x.get("refill",False)),"cancel":bool(x.get("cancel",False)),"api_enabled":provider_type.strip().lower() == "default","needs_review":True}
+        provider_description = str(x.get("description") or x.get("Description") or x.get("desc") or "").strip()[:1500]
+        imported_service = {"id":nid,"name":name,"platform":platform,"sub":imported_sub,"price":v,"cost":supplier_rate_egp(provider_rate),"supplier_rate_usd":provider_rate,"min":provider_min,"max":provider_max,"desc":provider_description or f"خدمة مستوردة من PDSMMPANEL | النوع: {ar_service_text(provider_type)} | ID: {sid}","supplier_provider_description":provider_description,"hidden":True,"supplier":"pdsmmpanel","supplier_service_id":sid,"provider_type":provider_type,"refill":bool(x.get("refill",False)),"cancel":bool(x.get("cancel",False)),"api_enabled":provider_type.strip().lower() == "default","needs_review":True}
         average_time = str(x.get("average_time") or "").strip()
         if average_time:
             imported_service["average_time"] = average_time
