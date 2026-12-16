@@ -1168,8 +1168,14 @@ def import_all_supplier_services():
             cost_egp = round(rate_usd * fx, 4)
             if rate_usd <= 0 or cost_egp <= 0:
                 raise ValueError("تكلفة المورد غير صالحة")
-            minimum = max(1, int(float(x.get("min", 1) or 1)))
-            maximum = max(minimum, int(float(x.get("max", 100000) or 100000)))
+            min_num = float(x.get("min"))
+            max_num = float(x.get("max"))
+            if not min_num.is_integer() or not max_num.is_integer():
+                raise ValueError("حدود المورد ليست أعدادًا صحيحة")
+            minimum = int(min_num)
+            maximum = int(max_num)
+            if minimum < 1 or maximum < minimum:
+                raise ValueError("حدود المورد غير صالحة")
         except (TypeError, ValueError):
             skipped += 1
             continue
@@ -2723,16 +2729,32 @@ def handle_cb(uid, cid, mid, data):
             result=supplier_request("services")
             if not isinstance(result,list): raise ValueError("استجابة الخدمات ليست قائمة بالشكل المتوقع.")
             clean=[]
+            invalid_limits=0
             for x in result:
                 if not isinstance(x,dict) or not x.get("service"): continue
-                entry = {"service":str(x.get("service")),"name":str(x.get("name","")),"type":str(x.get("type","")),"category":str(x.get("category","")),"rate":str(x.get("rate","0")),"min":int(float(x.get("min",1) or 1)),"max":int(float(x.get("max",100000)) or 100000),"refill":bool(x.get("refill",False)),"cancel":bool(x.get("cancel",False))}
+                # Never invent provider limits; reject missing or malformed min/max.
+                try:
+                    min_num=float(x.get("min"))
+                    max_num=float(x.get("max"))
+                    if not min_num.is_integer() or not max_num.is_integer():
+                        raise ValueError("Non-integer provider limits")
+                    minimum=int(min_num)
+                    maximum=int(max_num)
+                    if minimum < 1 or maximum < minimum:
+                        raise ValueError("Invalid provider limits")
+                except (TypeError, ValueError, OverflowError):
+                    invalid_limits += 1
+                    continue
+                entry = {"service":str(x.get("service")),"name":str(x.get("name","")),"type":str(x.get("type","")),"category":str(x.get("category","")),"rate":str(x.get("rate","0")),"min":minimum,"max":maximum,"refill":bool(x.get("refill",False)),"cancel":bool(x.get("cancel",False))}
                 average_time = str(x.get("average_time") or "").strip()
                 if average_time:
                     entry["average_time"] = average_time
                 clean.append(entry)
+            if not clean:
+                raise ValueError("المورد لم يرجع خدمات بحدود min/max صحيحة؛ لم يتم استبدال القائمة القديمة.")
             db_set("topreach:supplier:pdsmmpanel:services",clean)
-            cfg=supplier_cfg(); cfg["services_fetched_at"]=int(time.time()); save_supplier_cfg(cfg)
-            kb,msg=api_services_page(0); edit(cid,mid,f"✅ تم جلب {len(clean)} خدمة من المورد.\n\n"+msg,kb)
+            cfg=supplier_cfg(); cfg["services_fetched_at"]=int(time.time()); cfg["services_invalid_limits"]=invalid_limits; save_supplier_cfg(cfg)
+            kb,msg=api_services_page(0); edit(cid,mid,f"✅ تم جلب {len(clean)} خدمة بحدود صحيحة من المورد.\n⚠️ خدمات مستبعدة لغياب/خطأ الحدود: {invalid_limits}\n\n"+msg,kb)
         except Exception as e:
             edit(cid,mid,f"❌ تعذر جلب الخدمات: {esc(str(e)[:300])}",[[{"text":"⬅ إعدادات المورد","callback_data":"admin_api"}]])
     elif data == "api_import_all":
