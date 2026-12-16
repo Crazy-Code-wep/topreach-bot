@@ -1233,7 +1233,7 @@ def api_settings_text():
             f"🧪 حالة الاتصال: {tested}{bal_txt}\n"
             f"📈 تسعير البوت: تكلفة المورد + 3 ج / 1000 | API: تكلفة المورد + 2 ج / 1000\n"
             f"⚙️ وضع التشغيل الحالي: {'🤖 تلقائي' if mode == 'automatic' else '🖐 يدوي'}\n\n"
-            "ملحوظة: اختبار الاتصال وجلب الخدمات لا يرسلان أي طلبات شراء. أنواع الخدمات غير Default ستظل يدوية حتى تكتمل مواصفات إرسالها.")
+            "ملحوظة: اختبار الاتصال وجلب الخدمات لا يرسلان أي طلبات شراء. خدمات المورد غير Default تظل مخفية لحين دعم حقول إدخالها بشكل صحيح.")
 def api_settings_kb():
     cfg=supplier_cfg(); mode=cfg.get("mode","manual")
     return [[{"text":"🔑 إضافة / تغيير API Key","callback_data":"api_set_key"}],
@@ -2649,7 +2649,7 @@ def handle_cb(uid, cid, mid, data):
         try:
             added, skipped, margin, activated, catalog_total, price_updated, auto_linked = import_all_supplier_services()
             current_total = len([x for x in get_services() if x.get("supplier") == "pdsmmpanel"])
-            edit(cid,mid,f"✅ <b>اكتمل استيراد ومزامنة الخدمات</b>\n\n📥 خدمات المورد في القائمة: {catalog_total}\n🆕 خدمات جديدة تمت إضافتها: {added}\n🔗 خدمات موجودة تم ربطها تلقائيًا: {auto_linked}\n♻️ خدمات قديمة تم تفعيلها: {activated}\n💰 أسعار خدمات تم تحديثها: {price_updated}\n⏭ خدمات تم تخطيها (مكررة أو بياناتها غير صالحة): {skipped}\n📦 إجمالي خدمات المورد المحفوظة: {current_total}\n\n💰 طريقة التسعير: العميل العادي = تكلفة المورد + 3 ج / 1000، وموزع API = تكلفة المورد + 2 ج / 1000.\n👁 الخدمات الصالحة مفعّلة للظهور للعملاء.",[[{"text":"🛍 إدارة الخدمات","callback_data":"admin_products"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
+            edit(cid,mid,f"✅ <b>اكتمل استيراد ومزامنة الخدمات</b>\n\n📥 خدمات المورد في القائمة: {catalog_total}\n🆕 خدمات جديدة تمت إضافتها: {added}\n🔗 خدمات موجودة تم ربطها تلقائيًا: {auto_linked}\n♻️ خدمات قديمة تم تفعيلها: {activated}\n💰 أسعار خدمات تم تحديثها: {price_updated}\n⏭ خدمات تم تخطيها (مكررة أو بياناتها غير صالحة): {skipped}\n📦 إجمالي خدمات المورد المحفوظة: {current_total}\n\n💰 طريقة التسعير: العميل العادي = تكلفة المورد + 3 ج / 1000، وموزع API = تكلفة المورد + 2 ج / 1000.\n👁 خدمات Default مدعومة ومفعّلة؛ الأنواع الأخرى مخفية لحين استكمال دعمها.",[[{"text":"🛍 إدارة الخدمات","callback_data":"admin_products"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
         except Exception as e:
             edit(cid,mid,"❌ فشل استيراد الخدمات: "+esc(str(e)[:350])+"\n\nلم يتم تأكيد اكتمال العملية. راجع إعدادات المورد ثم أعد المحاولة.",[[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}],[{"text":"📥 جلب خدمات المورد","callback_data":"api_fetch"}]])
     elif data.startswith("match_report:"):
