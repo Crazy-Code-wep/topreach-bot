@@ -1120,6 +1120,7 @@ def unmatched_local_services():
     ]
 
 def import_all_supplier_services(replace_all=False):
+    global REDIS_DOWN
     """Synchronize provider products; optionally rebuild the entire store from scratch."""
     cfg = supplier_cfg()
     fetched_at = int(cfg.get("services_fetched_at", 0) or 0)
