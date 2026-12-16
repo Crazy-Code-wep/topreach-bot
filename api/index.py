@@ -2827,7 +2827,7 @@ def handle_cb(uid, cid, mid, data):
     elif data.startswith("mdel:"): save_services([x for x in get_services() if x["id"] != data[5:]]); edit(cid, mid, "✅ اتحذفت.")
     elif data.startswith("medit_price:"): save_state(uid, {"step": "edit_price", "sid": data[12:]}); edit(cid, mid, "ابعت السعر الجديد لكل 1000:")
     elif data.startswith("medit_cost:"): save_state(uid, {"step": "edit_cost", "sid": data[11:]}); edit(cid, mid, "💸 ابعت تكلفة المورد لكل 1000 بالجنيه (اكتب 0 لو غير محددة):")
-    elif data.startswith("medit_desc:"): save_state(uid, {"step": "edit_desc", "sid": data[11:]}); edit(cid, mid, "📝 ابعت وصف الإدارة الذي تريد عرضه للعملاء (حد أقصى 500 حرف).\\nلمسح وصف الإدارة والعودة لوصف المورد/النص البديل، ابعت علامة - فقط:")
+    elif data.startswith("medit_desc:"): save_state(uid, {"step": "edit_desc", "sid": data[11:]}); edit(cid, mid, "📝 ابعت وصف الإدارة الذي تريد عرضه للعملاء (حد أقصى 500 حرف).\nلمسح وصف الإدارة والعودة لوصف المورد/النص البديل، ابعت علامة - فقط:")
     elif data == "admin_orders":
         lst = get_list("topreach:all_orders")
         if not lst: edit(cid, mid, "مفيش طلبات مسجلة."); return
