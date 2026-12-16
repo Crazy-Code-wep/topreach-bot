@@ -1343,7 +1343,20 @@ def send(cid, text, kb=None, bottom=False):
     d = {"chat_id": cid, "text": text, "parse_mode": "HTML"}
     if kb: d["reply_markup"] = {"inline_keyboard": kb}
     if bottom: d["reply_markup"] = customer_bottom_keyboard(str(cid))
-    tg("sendMessage", d)
+    response = tg("sendMessage", d)
+    try:
+        if response is None:
+            print("[TG_SEND_ERROR] no_http_response", flush=True)
+            return
+        try:
+            payload = response.json()
+        except Exception:
+            payload = {}
+        if response.status_code != 200 or not isinstance(payload, dict) or not payload.get("ok"):
+            description = str(payload.get("description", "non_json_response"))[:300] if isinstance(payload, dict) else "invalid_response"
+            print(f"[TG_SEND_ERROR] status={response.status_code} ok={payload.get('ok') if isinstance(payload, dict) else 'unknown'} description={description}", flush=True)
+    except Exception as exc:
+        print("[TG_SEND_ERROR] response_check_failed=" + type(exc).__name__, flush=True)
 def edit(cid, mid, text, kb=None):
     # Move every new screen to the end of the chat instead of editing an
     # old message in place. This keeps the active menu visible without
