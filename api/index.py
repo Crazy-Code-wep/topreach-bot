@@ -1872,7 +1872,10 @@ def service_card(s, uid=None):
     # For SMMXServer, use the supplier's description when present.
     # The TopReach sentence is only a display fallback when the supplier has no description.
     internal_markers = ("خدمة مستوردة", "smmxserver", "زيادة سعر افتراضية", "معرف المورد")
-    if s.get("supplier") == "smmxserver":
+    admin_desc = str(s.get("admin_description") or "").strip()
+    if admin_desc:
+        desc = admin_desc
+    elif s.get("supplier") == "smmxserver":
         provider_desc = str(s.get("supplier_provider_description") or "").strip()
         local_desc = str(s.get("desc") or "").strip()
         if not provider_desc and local_desc and not any(marker.lower() in local_desc.lower() for marker in internal_markers):
@@ -2805,7 +2808,7 @@ def handle_cb(uid, cid, mid, data):
         sid = str(s.get("id"))
         hid_txt = "🙈 مخفي" if s.get("hidden") else "👁 ظاهر"
         input_label = "معرف / اسم مستخدم" if service_input_type(s) == "username" else "رابط"
-        edit(cid, mid, service_card(s) + f"\n💸 <b>تكلفة المورد لكل 1000:</b> {esc(s.get('cost', 0))} ج\n🧾 <b>بيانات الطلب:</b> {input_label}\n\n📌 الحالة: {hid_txt}", [[{"text": "👁 إظهار" if s.get("hidden") else "🙈 إخفاء", "callback_data": f"svc_toggle:{sid}"}], [{"text": "🗑 حذف", "callback_data": f"mdel:{sid}"}], [{"text": "💰 سعر البيع", "callback_data": f"medit_price:{sid}"}, {"text": "💸 تكلفة المورد", "callback_data": f"medit_cost:{sid}"}, {"text": "📝 الوصف", "callback_data": f"medit_desc:{sid}"}], [{"text": "🔄 نوع بيانات الطلب: " + input_label, "callback_data": f"svc_input:{sid}"}], [{"text": "⬅ رجوع", "callback_data": f"mplat:{s['platform']}"}]])
+        edit(cid, mid, service_card(s) + f"\n💸 <b>تكلفة المورد لكل 1000:</b> {esc(s.get('cost', 0))} ج\n🧾 <b>بيانات الطلب:</b> {input_label}\n\n📌 الحالة: {hid_txt}", [[{"text": "👁 إظهار" if s.get("hidden") else "🙈 إخفاء", "callback_data": f"svc_toggle:{sid}"}], [{"text": "🗑 حذف", "callback_data": f"mdel:{sid}"}], [{"text": "💰 سعر البيع", "callback_data": f"medit_price:{sid}"}, {"text": "💸 تكلفة المورد", "callback_data": f"medit_cost:{sid}"}, {"text": "📝 وصف الإدارة", "callback_data": f"medit_desc:{sid}"}], [{"text": "🔄 نوع بيانات الطلب: " + input_label, "callback_data": f"svc_input:{sid}"}], [{"text": "⬅ رجوع", "callback_data": f"mplat:{s['platform']}"}]])
     elif data.startswith("svc_input:"):
         sid = data[10:]; servs = get_services()
         for item in servs:
@@ -2824,7 +2827,7 @@ def handle_cb(uid, cid, mid, data):
     elif data.startswith("mdel:"): save_services([x for x in get_services() if x["id"] != data[5:]]); edit(cid, mid, "✅ اتحذفت.")
     elif data.startswith("medit_price:"): save_state(uid, {"step": "edit_price", "sid": data[12:]}); edit(cid, mid, "ابعت السعر الجديد لكل 1000:")
     elif data.startswith("medit_cost:"): save_state(uid, {"step": "edit_cost", "sid": data[11:]}); edit(cid, mid, "💸 ابعت تكلفة المورد لكل 1000 بالجنيه (اكتب 0 لو غير محددة):")
-    elif data.startswith("medit_desc:"): save_state(uid, {"step": "edit_desc", "sid": data[11:]}); edit(cid, mid, "ابعت الوصف الجديد:")
+    elif data.startswith("medit_desc:"): save_state(uid, {"step": "edit_desc", "sid": data[11:]}); edit(cid, mid, "📝 ابعت وصف الإدارة الذي تريد عرضه للعملاء (حد أقصى 500 حرف).\\nلمسح وصف الإدارة والعودة لوصف المورد/النص البديل، ابعت علامة - فقط:")
     elif data == "admin_orders":
         lst = get_list("topreach:all_orders")
         if not lst: edit(cid, mid, "مفيش طلبات مسجلة."); return
@@ -3633,8 +3636,13 @@ def handle_text(uid, cid, text):
             except: send(cid,"اكتب رقم صحيح."); return
             if v < 0: send(cid,"التكلفة لا يمكن أن تكون سالبة."); return
             s["cost"] = v
-        else: s["desc"] = text.strip()[:500]
-        save_services(servs); clear_state(uid); send(cid, f"✅ اتعدلت: {esc(s['name'])}"); return
+        else:
+            manual_desc = text.strip()
+            if manual_desc in ("-", "مسح الوصف", "حذف الوصف"):
+                s.pop("admin_description", None)
+            else:
+                s["admin_description"] = manual_desc[:500]
+        save_services(servs); clear_state(uid); send(cid, f"✅ اتعدلت: {esc(s['name'])}" + ("\\nتم حذف وصف الإدارة والعودة لوصف المورد/النص البديل." if step == "edit_desc" and text.strip() in ("-", "مسح الوصف", "حذف الوصف") else "")); return
     if step == "search_user":
         target = text.strip(); u = get_user(target) if target.isdigit() else None; clear_state(uid)
         if u: send(cid, f"👤 <b>مستخدم {esc(target)}</b>\n💰 رصيده: {esc(u['topup'])} ج")
