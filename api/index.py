@@ -1115,135 +1115,155 @@ def unmatched_local_services():
     ]
 
 def import_all_supplier_services():
+    """Synchronize every linked product from its exact PDSMMPANEL service ID."""
+    cfg = supplier_cfg()
+    fetched_at = int(cfg.get("services_fetched_at", 0) or 0)
+    if not fetched_at or time.time() - fetched_at > 86400:
+        return 0, 0, 0, 0, 0, 0, 0
+
     catalog = db_get("topreach:supplier:pdsmmpanel:services", [])
     if not isinstance(catalog, list) or not catalog:
         return 0, 0, 0, 0, 0, 0, 0
+
     services = get_services()
-    cfg = supplier_cfg()
-    margin = 0.0
-    minimum_profit = 3.0
     fx = float(cfg.get("usd_egp", 0) or 0)
+    minimum_profit = 3.0
     activated = 0
     price_updated = 0
     auto_linked = 0
-    # Verify existing links against exact IDs in the latest provider catalog.
-    catalog_by_id = supplier_catalog_index()
-    for item in services:
-        if item.get("supplier") != "pdsmmpanel":
-            continue
-        linked_id = str(item.get("supplier_service_id") or "").strip()
-        provider_row = catalog_by_id.get(linked_id)
-        if not provider_row:
-            item["hidden"] = True
-            item["needs_review"] = True
-            item["api_enabled"] = False
-            item["supplier_id_unverified"] = True
-            continue
-        item.pop("supplier_id_unverified", None)
-        try:
-            item["min"] = int(provider_row["min"])
-            item["max"] = int(provider_row["max"])
-        except (KeyError, TypeError, ValueError):
-            item["hidden"] = True
-            item["needs_review"] = True
-            item["api_enabled"] = False
-            continue
-        provider_type = str(provider_row.get("type") or "Default").strip().lower()
-        if provider_type == "default":
-            if item.get("hidden") or item.get("needs_review"):
-                activated += 1
-            item["hidden"] = False
-            item["needs_review"] = False
-        else:
-            item["hidden"] = True
-            item["needs_review"] = True
-        try:
-            rate_usd = float(item.get("supplier_rate_usd", 0) or 0)
-            if rate_usd > 0 and fx > 0:
-                item["cost"] = round(rate_usd * fx, 4)
-                if item.get("supplier_price_mode") != "manual":
-                    item["price"] = supplier_sale_price(item["cost"], minimum_profit=minimum_profit)
-                    item["supplier_price_mode"] = "auto"
-                    price_updated += 1
-        except (TypeError, ValueError):
-            pass
-
     added = 0
     skipped = 0
     custom = get_custom()
     custom_changed = False
-    next_id = max([int(z.get("id", 999)) for z in services if str(z.get("id", "")).isdigit()] + [999]) + 1
+    catalog_by_id = supplier_catalog_index()
 
-    for x in catalog:
-        if not isinstance(x, dict):
+    # An old or unknown supplier ID must never remain orderable.
+    for item in services:
+        if item.get("supplier") != "pdsmmpanel":
+            continue
+        linked_id = str(item.get("supplier_service_id") or "").strip()
+        if not linked_id or linked_id not in catalog_by_id:
+            item["hidden"] = True
+            item["needs_review"] = True
+            item["api_enabled"] = False
+            item["supplier_id_unverified"] = True
+
+    next_id = max([int(z.get("id", 999)) for z in services
+                   if str(z.get("id", "")).isdigit()] + [999]) + 1
+
+    for provider in catalog:
+        if not isinstance(provider, dict):
             skipped += 1
             continue
-        sid = str(x.get("service", "")).strip()
+        sid = str(provider.get("service") or "").strip()
         if not sid:
             skipped += 1
             continue
 
-        # Never bind one supplier service to two local services.
-        already_linked = next((z for z in services if z.get("supplier") == "pdsmmpanel" and str(z.get("supplier_service_id") or "") == sid), None)
-        category = str(x.get("category") or "خدمات أخرى")
-        platform, raw_sub = _provider_platform_guess(x)
+        # Only exact ID equality can identify an existing linked product.
+        linked = next((z for z in services
+                       if z.get("supplier") == "pdsmmpanel"
+                       and str(z.get("supplier_service_id") or "").strip() == sid), None)
+
+        try:
+            rate_usd = float(provider.get("rate"))
+            if rate_usd <= 0 or fx <= 0:
+                raise ValueError("Invalid provider rate or exchange rate")
+            cost_egp = round(rate_usd * fx, 4)
+            min_num = float(provider.get("min"))
+            max_num = float(provider.get("max"))
+            if (not min_num.is_integer() or not max_num.is_integer()
+                    or min_num < 1 or max_num < min_num):
+                raise ValueError("Invalid provider limits")
+            minimum, maximum = int(min_num), int(max_num)
+        except (TypeError, ValueError, OverflowError):
+            skipped += 1
+            if linked:
+                linked["hidden"] = True
+                linked["needs_review"] = True
+                linked["api_enabled"] = False
+            continue
+
+        raw_name = str(provider.get("name") or f"Provider service {sid}").strip()
+        raw_category = str(provider.get("category") or "").strip()
+        raw_type = str(provider.get("type") or "Default").strip()
+        name = ar_service_text(raw_name)[:80]
+        platform, raw_sub = _provider_platform_guess(provider)
         if not platform:
-            # Broad provider buckets such as "Egypt Services" and "USA Services"
-            # are not platforms. Infer from the service title when possible;
-            # otherwise keep the item in a reviewable generic platform.
             platform = "خدمات أخرى"
-            raw_sub = ar_service_text(category or x.get("type") or "خدمات")
+            raw_sub = ar_service_text(raw_category or raw_type or "خدمات")
         if platform not in PLAT_EMOJI and platform not in custom:
             custom[platform] = "📦"
             custom_changed = True
         sub = ar_service_text(raw_sub)[:40]
-        name = ar_service_text(x.get("name") or f"خدمة المورد {sid}")[:80]
-        try:
-            rate_usd = float(x.get("rate", 0) or 0)
-            cost_egp = round(rate_usd * fx, 4)
-            if rate_usd <= 0 or cost_egp <= 0:
-                raise ValueError("تكلفة المورد غير صالحة")
-            min_num = float(x.get("min"))
-            max_num = float(x.get("max"))
-            if not min_num.is_integer() or not max_num.is_integer():
-                raise ValueError("حدود المورد ليست أعدادًا صحيحة")
-            minimum = int(min_num)
-            maximum = int(max_num)
-            if minimum < 1 or maximum < minimum:
-                raise ValueError("حدود المورد غير صالحة")
-        except (TypeError, ValueError):
-            skipped += 1
-            continue
+        average_time = str(provider.get("average_time") or "").strip()
+        supported_default = raw_type.lower() == "default"
 
-        average_time = format_average_time(x.get("average_time"))
-        if already_linked:
-            # Reclassify existing linked services too, so a supplier refresh
-            # fixes old category/platform mistakes without creating duplicates.
-            already_linked["platform"] = platform
-            already_linked["sub"] = sub
+        if linked:
+            # Preserve deliberate admin hiding; clear only import/review hiding
+            # after a verified, supported provider record is restored.
+            was_review_hidden = bool(linked.get("needs_review") or linked.get("supplier_id_unverified"))
+            was_hidden = bool(linked.get("hidden"))
+            linked.update({
+                "name": name,
+                "platform": platform,
+                "sub": sub,
+                "supplier_provider_name": raw_name,
+                "supplier_provider_category": raw_category,
+                "supplier_rate_usd": rate_usd,
+                "cost": cost_egp,
+                "min": minimum,
+                "max": maximum,
+                "provider_type": raw_type,
+                "refill": bool(provider.get("refill", False)),
+                "cancel": bool(provider.get("cancel", False)),
+                "api_enabled": supported_default,
+                "supplier_catalog_verified_at": fetched_at,
+            })
+            linked.pop("supplier_id_unverified", None)
             if average_time:
-                already_linked["average_time"] = average_time
+                linked["average_time"] = average_time
             else:
-                already_linked.pop("average_time", None)
-            already_linked["supplier_rate_usd"] = rate_usd
-            already_linked["cost"] = cost_egp
-            already_linked["min"] = minimum
-            already_linked["max"] = maximum
-            already_linked["refill"] = bool(x.get("refill", False))
-            already_linked["cancel"] = bool(x.get("cancel", False))
-            already_linked["provider_type"] = str(x.get("type") or "Default")
-            supported_default = already_linked["provider_type"].strip().lower() == "default"
-            already_linked["api_enabled"] = supported_default
-            already_linked["hidden"] = not supported_default
-            already_linked["needs_review"] = not supported_default
-            if already_linked.get("supplier_price_mode") != "manual":
-                already_linked["price"] = supplier_sale_price(cost_egp, minimum_profit=minimum_profit)
-                already_linked["supplier_price_mode"] = "auto"
+                linked.pop("average_time", None)
+            if linked.get("supplier_price_mode") != "manual":
+                linked["price"] = supplier_sale_price(cost_egp, minimum_profit=minimum_profit)
+                linked["supplier_price_mode"] = "auto"
+                price_updated += 1
+            if supported_default:
+                linked["needs_review"] = False
+                linked["hidden"] = False if was_review_hidden else was_hidden
+                if was_review_hidden:
+                    activated += 1
+            else:
+                linked["hidden"] = True
+                linked["needs_review"] = True
             continue
 
-        # Similar names do not prove identical provider services. Never auto-link local products.
         sale_price = supplier_sale_price(cost_egp, minimum_profit=minimum_profit)
-        new_service = {"id":str(next_id),"name":name,"platform":platform,"sub":sub,"price":sale_price,"cost":cost_egp,"supplier_rate_usd":rate_usd,"min":minimum,"max":maximum,"desc":f"خدمة مستوردة من PDSMMPANEL | ربح ثابت {minimum_profit:g} ج/1000 | معرف المورد: {sid}","hidden":str(x.get("type") or "Default").strip().lower() != "default","supplier":"pdsmmpanel","supplier_service_id":sid,"supplier_price_mode":"auto","provider_type":str(x.get("type") or "Default"),"refill":bool(x.get("refill",False)),"cancel":bool(x.get("cancel",False)),"api_enabled":str(x.get("type") or "Default").strip().lower() == "default","needs_review":str(x.get("type") or "Default").strip().lower() != "default"}
+        new_service = {
+            "id": str(next_id),
+            "name": name,
+            "platform": platform,
+            "sub": sub,
+            "price": sale_price,
+            "cost": cost_egp,
+            "supplier_rate_usd": rate_usd,
+            "min": minimum,
+            "max": maximum,
+            "desc": f"خدمة مستوردة من PDSMMPANEL | معرف المورد: {sid}",
+            "hidden": not supported_default,
+            "supplier": "pdsmmpanel",
+            "supplier_service_id": sid,
+            "supplier_provider_name": raw_name,
+            "supplier_provider_category": raw_category,
+            "supplier_price_mode": "auto",
+            "provider_type": raw_type,
+            "refill": bool(provider.get("refill", False)),
+            "cancel": bool(provider.get("cancel", False)),
+            "api_enabled": supported_default,
+            "needs_review": not supported_default,
+            "supplier_catalog_verified_at": fetched_at,
+        }
         if average_time:
             new_service["average_time"] = average_time
         services.append(new_service)
@@ -1258,7 +1278,8 @@ def import_all_supplier_services():
     cfg["api_minimum_profit_per_1000"] = 2.0
     cfg["bulk_imported_at"] = int(time.time())
     save_supplier_cfg(cfg)
-    return added, skipped, margin, activated, len(catalog), price_updated, auto_linked
+    return added, skipped, 0, activated, len(catalog), price_updated, auto_linked
+
 def api_settings_text():
     cfg = supplier_cfg(); mode = cfg.get("mode", "manual")
     key_state = "✅ محفوظ" if cfg.get("api_key") else "❌ غير مضاف"
