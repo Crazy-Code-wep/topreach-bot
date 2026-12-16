@@ -1799,7 +1799,9 @@ def format_average_time(value):
 def service_card(s, uid=None):
     currency = user_currency(uid) if uid is not None else "EGP"
     shown_price = money(s.get("price", 0), currency)
-    desc = str(s.get("desc", "") or "").strip()
+    # Prefer the supplier-provided Description for SMMXServer services; keep the local description as fallback.
+    desc_source = s.get("supplier_provider_description") if s.get("supplier") == "smmxserver" else s.get("desc")
+    desc = str(desc_source or s.get("desc", "") or "").strip()
     # Hide internal supplier identifiers and wholesale markup from customers.
     internal_markers = ("خدمة مستوردة", "smmxserver", "زيادة سعر افتراضية", "معرف المورد")
     if any(marker.lower() in desc.lower() for marker in internal_markers):
