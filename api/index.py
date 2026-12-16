@@ -1045,7 +1045,13 @@ def unmatched_service_match_diagnostics(local_item):
     return counts, samples
 
 def unmatched_local_services():
-    return [z for z in get_services() if z.get("supplier") != "pdsmmpanel" and not str(z.get("supplier_service_id") or "").strip()]
+    # Legacy JTS-linked local services are eligible for explicit re-linking to PDSMMPANEL.
+    # Existing orders keep their historical supplier IDs in their own order records.
+    return [
+        z for z in get_services()
+        if z.get("supplier") == "jtsmmpanel"
+        or (z.get("supplier") not in ("pdsmmpanel", "jtsmmpanel") and not str(z.get("supplier_service_id") or "").strip())
+    ]
 
 def import_all_supplier_services():
     catalog = db_get("topreach:supplier:pdsmmpanel:services", [])
@@ -2658,8 +2664,8 @@ def handle_cb(uid, cid, mid, data):
         try: page=max(0,int(parts[2])) if len(parts)>2 else 0
         except: page=0
         local=next((z for z in get_services() if str(z.get("id"))==local_id),None)
-        if not local or local.get("supplier") in ("pdsmmpanel", "jtsmmpanel"):
-            edit(cid,mid,"الخدمة المحلية غير موجودة أو مرتبطة بالفعل بمورد.",[[{"text":"⬅ التقرير","callback_data":"match_report:0"}]]); return
+        if not local or local.get("supplier") == "pdsmmpanel":
+            edit(cid,mid,"الخدمة المحلية غير موجودة أو مرتبطة بالفعل بالمورد الجديد.",[[{"text":"⬅ التقرير","callback_data":"match_report:0"}]]); return
         matches=unmatched_service_matches(local,10)
         kb=[]
         for score,p,platform,sub,rate,cost,minimum,maximum in matches:
@@ -2700,8 +2706,8 @@ def handle_cb(uid, cid, mid, data):
         local=next((z for z in get_services() if str(z.get("id"))==local_id),None)
         catalog=db_get("topreach:supplier:pdsmmpanel:services",[])
         provider=next((z for z in catalog if str(z.get("service"))==sid),None)
-        if not local or not provider or local.get("supplier") in ("pdsmmpanel", "jtsmmpanel"):
-            edit(cid,mid,"تعذر العثور على الخدمة أو أنها مرتبطة بالفعل بمورد."); return
+        if not local or not provider or local.get("supplier") == "pdsmmpanel":
+            edit(cid,mid,"تعذر العثور على الخدمة أو أنها مرتبطة بالفعل بالمورد الجديد."); return
         matches=unmatched_service_matches(local,100)
         chosen=next((z for z in matches if str(z[1].get("service"))==sid),None)
         if not chosen:
@@ -2716,7 +2722,7 @@ def handle_cb(uid, cid, mid, data):
         services=get_services(); local=next((z for z in services if str(z.get("id"))==local_id),None)
         catalog=db_get("topreach:supplier:pdsmmpanel:services",[])
         provider=next((z for z in catalog if str(z.get("service"))==sid),None)
-        if not local or not provider or local.get("supplier") in ("pdsmmpanel", "jtsmmpanel") or any(z is not local and z.get("supplier")=="pdsmmpanel" and str(z.get("supplier_service_id"))==sid for z in services):
+        if not local or not provider or local.get("supplier") == "pdsmmpanel" or any(z is not local and z.get("supplier")=="pdsmmpanel" and str(z.get("supplier_service_id"))==sid for z in services):
             edit(cid,mid,"⚠️ تعذر الربط: الخدمة غير متاحة أو مرتبطة بالفعل."); return
         cfg=supplier_cfg()
         try:
@@ -2757,7 +2763,7 @@ def handle_cb(uid, cid, mid, data):
         if not provider: edit(cid,mid,"خدمة المورد غير موجودة.",[[{"text":"⬅ قائمة المورد","callback_data":"api_page:0"}]]); return
         services=get_services()
         linked_ids={str(z.get("supplier_service_id")) for z in services if z.get("supplier")=="pdsmmpanel"}
-        choices=[z for z in services if str(z.get("supplier_service_id") or "")=="" and z.get("supplier") not in ("pdsmmpanel", "jtsmmpanel")]
+        choices=[z for z in services if z.get("supplier") == "jtsmmpanel" or (str(z.get("supplier_service_id") or "")=="" and z.get("supplier") != "pdsmmpanel")]
         size=10; start=page*size; chunk=choices[start:start+size]
         kb=[]
         for item in chunk:
@@ -2768,7 +2774,7 @@ def handle_cb(uid, cid, mid, data):
         if start+size<len(choices): nav.append({"text":"التالي ➡","callback_data":f"api_link_page:{sid}:{page+1}"})
         if nav: kb.append(nav)
         kb.append([{"text":"⬅ تفاصيل خدمة المورد","callback_data":f"api_svc:{sid}"}])
-        edit(cid,mid,f"🔗 <b>ربط خدمة موجودة</b>\n\nخدمة المورد: <b>{esc(ar_service_text(provider.get('name')))}</b>\nمعرف المورد: <code>{esc(sid)}</code>\n\nاختار الخدمة الموجودة في متجرك لربطها بها. السعر الحالي للعملاء لن يتغير.\nالخدمات المتاحة: {len(choices)}\nالصفحة: {page+1}",kb)
+        edit(cid,mid,f"🔗 <b>ربط خدمة موجودة</b>\n\nخدمة المورد: <b>{esc(ar_service_text(provider.get('name')))}</b>\nمعرف المورد: <code>{esc(sid)}</code>\n\nاختار الخدمة الموجودة في متجرك لربطها بها. سيتم تحديث سعرها حسب تكلفة المورد + 3 جنيه لكل 1000.\nالخدمات المتاحة: {len(choices)}\nالصفحة: {page+1}",kb)
     elif data.startswith("api_link:"):
         parts=data.split(":")
         if len(parts)<3: edit(cid,mid,"بيانات الربط غير مكتملة."); return
@@ -2779,8 +2785,8 @@ def handle_cb(uid, cid, mid, data):
         target=next((z for z in services if str(z.get("id"))==local_id),None)
         if not provider or not target:
             edit(cid,mid,"تعذر العثور على خدمة المورد أو الخدمة المحلية."); return
-        if target.get("supplier") in ("pdsmmpanel", "jtsmmpanel") and str(target.get("supplier_service_id") or ""):
-            edit(cid,mid,"⚠️ الخدمة المحلية مرتبطة بالفعل بمورد. لن يتم استبدال الربط الحالي."); return
+        if target.get("supplier") == "pdsmmpanel" and str(target.get("supplier_service_id") or ""):
+            edit(cid,mid,"⚠️ الخدمة المحلية مرتبطة بالفعل بالمورد الجديد."); return
         if any(z is not target and z.get("supplier")=="pdsmmpanel" and str(z.get("supplier_service_id"))==sid for z in services):
             edit(cid,mid,"⚠️ خدمة المورد دي مربوطة بالفعل بخدمة أخرى في متجرك."); return
         cfg=supplier_cfg()
