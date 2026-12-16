@@ -1221,6 +1221,90 @@ def unmatched_local_services():
         and not str(z.get("supplier_service_id") or "").strip()
     ]
 
+def refund_pending_orders_for_removed_services(removed_service_ids):
+    """Refund queued orders whose SMMXServer service disappeared; never refund submitted orders."""
+    removed_ids = {str(x).strip() for x in removed_service_ids if str(x).strip()}
+    if not removed_ids:
+        return 0
+    pending = get_list("topreach:pending_orders")
+    all_orders = get_list("topreach:all_orders")
+    all_by_no = {str(x.get("no")): x for x in all_orders if isinstance(x, dict) and x.get("no") is not None}
+    refunded = 0
+    refunded_nos = set()
+    notifications = []
+    for queued in pending:
+        if not isinstance(queued, dict):
+            continue
+        no = str(queued.get("no") or "").strip()
+        order = all_by_no.get(no, queued)
+        sid = str(order.get("supplier_service_id") or queued.get("supplier_service_id") or "").strip()
+        status = str(order.get("status") or queued.get("status") or "").strip().lower()
+        # Only untouched queue entries are safe to refund. Submitted/processing
+        # orders may still be running at the supplier, even if their product vanished.
+        if (not no or sid not in removed_ids
+                or order.get("supplier") != "smmxserver"
+                or status != "pending"
+                or str(order.get("supplier_order_id") or "").strip()):
+            continue
+        uid = str(order.get("uid") or queued.get("uid") or "").strip()
+        if not uid:
+            raise RuntimeError("تعذر استرداد الطلب #{}: لا يوجد معرف عميل محفوظ؛ أوقفنا حذف الخدمات لحماية الرصيد.".format(no))
+        try:
+            amount = round(max(0.0, float(order.get("total", queued.get("total", 0)) or 0)), 2)
+        except (TypeError, ValueError):
+            amount = 0.0
+        if amount <= 0:
+            raise RuntimeError("تعذر استرداد الطلب #{}: مبلغ الطلب غير صالح؛ أوقفنا حذف الخدمات لحماية الرصيد.".format(no))
+        user = get_user(uid)
+        refund_ids = user.get("service_removed_refunds", [])
+        if not isinstance(refund_ids, list):
+            refund_ids = []
+        if no not in {str(x) for x in refund_ids}:
+            held = max(0.0, float(user.get("held", 0) or 0))
+            user["held"] = round(max(0.0, held - amount), 2)
+            user["topup"] = round(float(user.get("topup", 0) or 0) + amount, 2)
+            refund_ids.append(no)
+            user["service_removed_refunds"] = refund_ids[-5000:]
+            rows = user.get("orders", [])
+            if not isinstance(rows, list):
+                rows = []
+            summary = next((x for x in rows if isinstance(x, dict) and str(x.get("no")) == no), None)
+            if summary:
+                summary.update({"status": "refunded", "refund_reason": "supplier_service_removed"})
+            else:
+                rows.append({
+                    "no": order.get("no"), "name": order.get("name", "خدمة محذوفة"),
+                    "total": amount, "status": "refunded",
+                    "currency": order.get("currency", "EGP"),
+                    "refund_reason": "supplier_service_removed"
+                })
+            user["orders"] = rows
+            save_user(user)
+        for row in all_orders:
+            if isinstance(row, dict) and str(row.get("no")) == no:
+                row["status"] = "refunded_service_removed"
+                row["profit"] = 0
+                row["refund_reason"] = "supplier_service_removed"
+                row["refunded_at"] = int(time.time())
+        refunded_nos.add(no)
+        refunded += 1
+        notifications.append((uid, no, amount, str(order.get("currency") or "EGP")))
+    if refunded_nos:
+        save_list("topreach:all_orders", all_orders)
+        save_list("topreach:pending_orders", [
+            x for x in pending
+            if not (isinstance(x, dict) and str(x.get("no") or "") in refunded_nos)
+        ])
+        for uid, no, amount, currency in notifications:
+            try:
+                send(uid,
+                     "⚠️ تم إلغاء طلبك #{} لأن الخدمة حُذفت من المورد.\n"
+                     "↩️ تم فك حجز المبلغ وإرجاع {} إلى رصيدك في TopReach.".format(
+                         no, money(amount, currency)))
+            except Exception as exc:
+                print("[SERVICE_REMOVED_REFUND_NOTIFY_ERROR] {} {}".format(no, type(exc).__name__), flush=True)
+    return refunded
+
 def import_all_supplier_services(replace_all=False):
     """Synchronize provider products; optionally rebuild the entire store from scratch."""
     global REDIS_DOWN
@@ -1239,9 +1323,28 @@ def import_all_supplier_services(replace_all=False):
         raise RuntimeError("قاعدة البيانات غير متاحة؛ أوقفنا الاستيراد حتى لا تظهر المنتجات وكأنها حُفظت وهي غير محفوظة.")
 
     # A full rebuild intentionally discards every existing product, including
-    # manually-created products. Customer accounts, balances and order history
-    # are stored separately and are never touched here.
-    services = [] if replace_all else get_services()
+    # manually-created products. Normal sync retains manual products, removes
+    # provider products absent from the verified live catalog, and refunds only
+    # untouched queued orders tied to those removed provider service IDs.
+    existing_services = get_services()
+    services = [] if replace_all else list(existing_services)
+    live_service_ids = set(catalog_by_id.keys())
+    removed_service_ids = {
+        str(item.get("supplier_service_id") or "").strip()
+        for item in existing_services
+        if isinstance(item, dict) and item.get("supplier") == "smmxserver"
+        and str(item.get("supplier_service_id") or "").strip()
+        and str(item.get("supplier_service_id") or "").strip() not in live_service_ids
+    }
+    removed_service_count = len(removed_service_ids)
+    refunded_removed_orders = 0
+    if not replace_all and removed_service_ids:
+        refunded_removed_orders = refund_pending_orders_for_removed_services(removed_service_ids)
+        services = [
+            item for item in services
+            if not (isinstance(item, dict) and item.get("supplier") == "smmxserver"
+                    and str(item.get("supplier_service_id") or "").strip() in removed_service_ids)
+        ]
     fx = float(cfg.get("usd_egp", 0) or 0)
     minimum_profit = 3.0
     activated = 0
@@ -1449,7 +1552,7 @@ def import_all_supplier_services(replace_all=False):
     save_supplier_cfg(cfg)
     if REDIS_DOWN:
         raise RuntimeError("تم حفظ المنتجات لكن تعذر حفظ إعدادات المزامنة؛ راجع اتصال قاعدة البيانات.")
-    return added, skipped, 0, activated, len(catalog), price_updated, auto_linked
+    return added, skipped, 0, activated, len(catalog), price_updated, auto_linked, removed_service_count, refunded_removed_orders
 
 def api_settings_text():
     cfg = supplier_cfg(); mode = cfg.get("mode", "manual")
@@ -2988,8 +3091,17 @@ def handle_cb(uid, cid, mid, data):
             if not isinstance(result,list): raise ValueError("استجابة الخدمات ليست قائمة بالشكل المتوقع.")
             clean=[]
             invalid_limits=0
+            invalid_rows=0
+            seen_service_ids=set()
             for x in result:
-                if not isinstance(x,dict) or not x.get("service"): continue
+                if not isinstance(x,dict) or not x.get("service"):
+                    invalid_rows += 1
+                    continue
+                provider_id=str(x.get("service")).strip()
+                if not provider_id or provider_id in seen_service_ids:
+                    invalid_rows += 1
+                    continue
+                seen_service_ids.add(provider_id)
                 # Never invent provider limits; reject missing or malformed min/max.
                 try:
                     min_num=float(x.get("min"))
@@ -3010,6 +3122,12 @@ def handle_cb(uid, cid, mid, data):
                 clean.append(entry)
             if not clean:
                 raise ValueError("المورد لم يرجع خدمات بحدود min/max صحيحة؛ لم يتم استبدال القائمة القديمة.")
+            if invalid_limits or invalid_rows:
+                raise ValueError(
+                    "قائمة المورد غير مكتملة أو تحتوي بيانات غير صالحة "
+                    "({} حدود غير صحيحة، {} صفوف غير صالحة/مكررة). "
+                    "لم نحذف أو نحدّث أي منتج لحماية المتجر.".format(invalid_limits, invalid_rows)
+                )
             description_diag = supplier_description_diagnostics(result)
             db_set("topreach:supplier:smmxserver:services",clean)
             cfg=supplier_cfg()
@@ -3027,12 +3145,14 @@ def handle_cb(uid, cid, mid, data):
             kb,msg=api_services_page(0)
             sync_line = ""
             if sync_report:
-                added, skipped, _margin, activated, _total, price_updated, _linked = sync_report
+                added, skipped, _margin, activated, _total, price_updated, _linked, removed_count, refunded_count = sync_report
                 sync_line = (
                     f"\n\n🔄 <b>تم تحديث المتجر تلقائيًا:</b>"
                     f"\n🆕 خدمات جديدة: {added}"
                     f"\n♻️ خدمات تم تحديث بياناتها/تفعيلها: {activated}"
                     f"\n💰 أسعار تم تحديثها: {price_updated}"
+                    f"\n🗑 خدمات حذفها المورد وتم حذفها من المتجر: {removed_count}"
+                    f"\n↩️ طلبات معلقة أُلغيت واستُردت: {refunded_count}"
                     f"\n⏭ خدمات مستبعدة لبيانات غير صالحة: {skipped}"
                 )
             else:
@@ -3107,7 +3227,7 @@ def handle_cb(uid, cid, mid, data):
             save_supplier_cfg(fresh_cfg)
             catalog = fresh_catalog
             edit(cid,mid,f"⏳ تم جلب {len(catalog)} خدمة مباشرة من المورد. جاري إعادة بناء المتجر باستخدام أكواد المورد الأصلية فقط...")
-            added, skipped, margin, activated, catalog_total, price_updated, auto_linked = import_all_supplier_services(replace_all=True)
+            added, skipped, margin, activated, catalog_total, price_updated, auto_linked, _removed, _refunded = import_all_supplier_services(replace_all=True)
             current_services = [x for x in get_services() if x.get("supplier") == "smmxserver"]
             current_total = len(current_services)
             imported_provider_ids = {str(x.get("supplier_service_id") or "").strip() for x in current_services}
