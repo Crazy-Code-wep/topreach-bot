@@ -861,6 +861,50 @@ def supplier_service_description(row):
                 return value
     return ""
 
+def supplier_description_diagnostics(rows):
+    """Return field-name-only diagnostics; never include provider values or credentials."""
+    import re
+    paths = set()
+    described = 0
+    inspected = 0
+
+    def walk(value, prefix="", depth=0):
+        found = []
+        if depth > 4:
+            return found
+        if isinstance(value, dict):
+            for key, child in value.items():
+                key_text = str(key)
+                path = f"{prefix}.{key_text}" if prefix else key_text
+                if re.search(r"description|desc|details?|info|about|summary|tooltip", key_text, re.I):
+                    if isinstance(child, str) and child.strip():
+                        paths.add(path)
+                        found.append(path)
+                    elif isinstance(child, dict):
+                        for nested_key, nested_value in child.items():
+                            if isinstance(nested_value, str) and nested_value.strip():
+                                nested_path = f"{path}.{nested_key}"
+                                paths.add(nested_path)
+                                found.append(nested_path)
+                if isinstance(child, (dict, list)):
+                    found.extend(walk(child, path, depth + 1))
+        elif isinstance(value, list):
+            for index, child in enumerate(value[:5]):
+                found.extend(walk(child, f"{prefix}[{index}]", depth + 1))
+        return found
+
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict):
+            continue
+        inspected += 1
+        if supplier_service_description(row):
+            described += 1
+        walk(row)
+    first = next((x for x in rows if isinstance(x, dict)), {}) if isinstance(rows, list) else {}
+    return {"inspected": inspected, "described": described,
+            "paths": sorted(paths)[:15],
+            "sample_keys": sorted(str(key) for key in first.keys())[:25]}
+
 def supplier_catalog_index():
     """Exact provider service IDs from the latest successfully fetched catalog."""
     catalog = db_get("topreach:supplier:smmxserver:services", [])
@@ -2963,6 +3007,7 @@ def handle_cb(uid, cid, mid, data):
                 clean.append(entry)
             if not clean:
                 raise ValueError("المورد لم يرجع خدمات بحدود min/max صحيحة؛ لم يتم استبدال القائمة القديمة.")
+            description_diag = supplier_description_diagnostics(result)
             db_set("topreach:supplier:smmxserver:services",clean)
             cfg=supplier_cfg()
             cfg["services_fetched_at"]=int(time.time())
@@ -2989,7 +3034,16 @@ def handle_cb(uid, cid, mid, data):
                 )
             else:
                 sync_line = "\n\n⚠️ تم حفظ القائمة، لكن لم تتم مزامنة الأسعار والمنتجات لأن سعر الدولار غير مضبوط."
-            edit(cid,mid,f"✅ تم جلب {len(clean)} خدمة بحدود صحيحة من المورد.\n⚠️ خدمات مستبعدة لغياب/خطأ الحدود: {invalid_limits}{sync_line}\n\n"+msg,kb)
+            diag_paths = ", ".join(description_diag["paths"]) if description_diag["paths"] else "لم يتم العثور على حقول وصف نصية في عينة الاستجابة"
+            diag_sample = ", ".join(description_diag["sample_keys"]) if description_diag["sample_keys"] else "لا توجد مفاتيح ظاهرة"
+            diag_line = (
+                f"\\n\\n🔎 <b>تشخيص وصف المورد (أسماء الحقول فقط):</b>"
+                f"\\n📋 الخدمات المفحوصة: {description_diag['inspected']}"
+                f"\\n📝 خدمات بها وصف قابل للقراءة: {description_diag['described']}"
+                f"\\n🔑 مسارات حقول الوصف المكتشفة: <code>{esc(diag_paths[:500])}</code>"
+                f"\\n🧩 مفاتيح أول خدمة: <code>{esc(diag_sample[:500])}</code>"
+            )
+            edit(cid,mid,f"✅ تم جلب {len(clean)} خدمة بحدود صحيحة من المورد.\\n⚠️ خدمات مستبعدة لغياب/خطأ الحدود: {invalid_limits}{sync_line}{diag_line}\\n\\n"+msg,kb)
         except Exception as e:
             edit(cid,mid,f"❌ تعذر جلب الخدمات: {esc(str(e)[:300])}",[[{"text":"⬅ إعدادات المورد","callback_data":"admin_api"}]])
     elif data == "api_import_all":
