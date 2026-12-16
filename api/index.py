@@ -2593,6 +2593,10 @@ def broadcast_send_batch(cid, campaign):
         send(cid, f"✅ <b>انتهى إرسال الرسالة الجماعية</b>\n\n👥 إجمالي المستخدمين: {len(users)}\n✅ تم الإرسال بنجاح: {sent_count}\n⚠️ تعذّر الإرسال: {failed_count}", [[{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}]])
 
 def handle_cb(uid, cid, mid, data):
+    if data == "ai_support_end":
+        clear_state(uid)
+        edit(cid, mid, "✅ تم إنهاء محادثة الدعم الذكي. لو احتجت مساعدة تقدر تفتح الدعم مرة أخرى.", [[{"text":"🆘 الدعم","callback_data":"menu_home"}]])
+        return
     if data.startswith("broadcast_"):
         if not is_admin(uid):
             edit(cid, mid, "❌ الخاصية دي متاحة للأدمن الرئيسي فقط.")
@@ -3605,6 +3609,80 @@ def handle_cb(uid, cid, mid, data):
                 send(ADMIN_ID, f"⚠️ الخدمة #{esc(s.get('supplier_service_id'))} من نوع {esc(s.get('provider_type'))} غير مدعومة تلقائيًا ببيانات Add Order المتاحة. الطلب محفوظ للتنفيذ اليدوي.")
             send(ADMIN_ID, f"📦 <b>طلب تزويد جديد #{no}</b>\n\n🛒 {esc(s['name'])}\n🔑 كود الخدمة لدى المزود: <code>{esc(s.get('supplier_service_id') or 'غير مربوط')}</code>\n🔗 {esc(st['link'])}\n📊 {esc(st['qty'])}\n💰 {esc(total)} ج\n🆔 {esc(uid)}")
     elif data == "cancel_order": clear_state(uid); edit(cid, mid, "❌ اتلغى الطلب.")
+def ai_support_reply(uid, cid, user_text):
+    """Free-tier AI support. It can explain policies but cannot change balances or orders."""
+    api_key = os.environ.get("GROQ_API_KEY", "").strip()
+    if not api_key:
+        send(cid, "⚠️ خدمة الدعم الذكي غير مهيأة حاليًا. تقدر تتواصل مع الدعم البشري: " + support_link())
+        return
+    clean_message = str(user_text or "").strip()
+    if not clean_message:
+        send(cid, "اكتب سؤالك علشان أقدر أساعدك.")
+        return
+    if len(clean_message) > 2000:
+        send(cid, "⚠️ الرسالة طويلة. اختصر سؤالك في 2000 حرف كحد أقصى.")
+        return
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+    quota_key = f"topreach:ai_support_quota:{uid}"
+    quota = db_get(quota_key, {})
+    if not isinstance(quota, dict) or quota.get("date") != today:
+        quota = {"date": today, "count": 0}
+    if int(quota.get("count", 0) or 0) >= 10:
+        send(cid, "وصلت للحد المجاني اليومي للدعم الذكي (10 رسائل). جرّب مرة أخرى غدًا أو تواصل مع " + support_link())
+        return
+    history_key = f"topreach:ai_support_history:{uid}"
+    history = db_get(history_key, [])
+    if not isinstance(history, list):
+        history = []
+    system_prompt = (
+        "أنت موظف دعم عملاء مساعد داخل بوت TopReach لخدمات التسويق الإلكتروني. "
+        "أجب بالعربية المصرية الواضحة ما لم يكتب العميل بلغة أخرى، وباختصار وهدوء. "
+        "لا تدّعِ أنك موظف بشري. لا تخترع أسعارًا أو حالة طلب أو وقت تنفيذ أو سياسات غير مذكورة. "
+        "أنت لا تملك وصولًا مباشرًا لقاعدة بيانات الطلبات ولا تستطيع تعديل الرصيد أو تنفيذ/إلغاء/استرداد طلب. "
+        "لا تطلب كلمة مرور أو رمز تحقق أو API key أو بيانات دفع سرية. "
+        "إذا كان السؤال عن حالة طلب بعينه، اطلب رقم الطلب ووجّه العميل إلى (طلباتي)، أو إلى الدعم البشري عند الحاجة. "
+        "إذا كانت المشكلة تحتاج فحص حساب أو تنفيذ إجراء مالي، وضّح أن فريق الدعم البشري هو من يراجعها. "
+        "لا تعد باسترداد أموال أو تنفيذ خدمة قبل تأكيد الإدارة. "
+        "معلومات ثابتة: اسم الخدمة TopReach؛ شحن الرصيد يتم عبر وسائل الشحن المعروضة داخل البوت وبعد مراجعة الإدارة؛ "
+        "أسعار الخدمات وحدودها تظهر في بطاقة الخدمة قبل تأكيد الطلب؛ "
+        "الدعم البشري عبر " + SUPPORT + ". "
+        "إذا لم تعرف الإجابة بوضوح، قل ذلك ووجّه العميل للدعم البشري."
+    )
+    messages = [{"role": "system", "content": system_prompt}]
+    for item in history[-8:]:
+        if isinstance(item, dict) and item.get("role") in ("user", "assistant") and isinstance(item.get("content"), str):
+            messages.append({"role": item["role"], "content": item["content"][:2000]})
+    messages.append({"role": "user", "content": clean_message})
+    try:
+        response = requests.post(
+            "https://api.groq.com/openai/v1/chat/completions",
+            headers={"Authorization": "Bearer " + api_key, "Content-Type": "application/json"},
+            json={"model": "llama-3.1-8b-instant", "messages": messages, "temperature": 0.3, "max_tokens": 500},
+            timeout=(5, 18),
+        )
+        if response.status_code == 429:
+            send(cid, "⏳ خدمة الذكاء الاصطناعي وصلت مؤقتًا لحد الاستخدام المجاني. حاول بعد قليل أو تواصل مع " + support_link())
+            return
+        response.raise_for_status()
+        payload = response.json()
+        answer = str(payload.get("choices", [{}])[0].get("message", {}).get("content") or "").strip()
+        if not answer:
+            raise ValueError("Empty AI response")
+        answer = answer[:3500]
+        history.extend([{"role": "user", "content": clean_message}, {"role": "assistant", "content": answer}])
+        db_set(history_key, history[-12:])
+        quota["count"] = int(quota.get("count", 0) or 0) + 1
+        db_set(quota_key, quota)
+        send(cid, "🤖 <b>مساعد TopReach الذكي</b>\n\n" + esc(answer), [[{"text":"⏹ إنهاء المحادثة","callback_data":"ai_support_end"}]])
+    except requests.RequestException as exc:
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+        print("[AI_SUPPORT_ERROR] " + str(status or type(exc).__name__), flush=True)
+        send(cid, "⚠️ مش قادر أوصل لخدمة الدعم الذكي حاليًا. حاول بعد قليل أو تواصل مع " + support_link())
+    except Exception as exc:
+        print("[AI_SUPPORT_ERROR] " + type(exc).__name__, flush=True)
+        send(cid, "⚠️ حصلت مشكلة أثناء تجهيز الرد. تقدر تتواصل مع " + support_link())
+
+
 def handle_text(uid, cid, text):
     if text.startswith("/") or text in BOTTOM_TEXTS:
         clear_state(uid)
@@ -3644,8 +3722,14 @@ def handle_text(uid, cid, text):
         language_menu(cid); return
     if text in ("🔌 قسم API", "قسم API", "API", "🔌 API"):
         send(cid, user_api_text(uid), user_api_kb(uid)); return
-    if text in ("🆘 الدعم", "الدعم", "🆘 Support", "Support"): send(cid, f"🆘 للتواصل مع {support_link()}."); return
+    if text in ("🆘 الدعم", "الدعم", "🆘 Support", "Support"):
+        save_state(uid, {"step":"ai_support"})
+        send(cid, "🤖 <b>أهلًا بيك في دعم TopReach الذكي</b>\n\nاكتب سؤالك أو المشكلة اللي بتواجهك، وهحاول أساعدك. لو احتجت تدخل بشري تقدر تتواصل مع " + support_link() + ".\n\nلإنهاء المحادثة اضغط الزر بالأسفل أو اكتب /start.", [[{"text":"⏹ إنهاء المحادثة","callback_data":"ai_support_end"}]])
+        return
     st = get_state(uid); step = st.get("step")
+    if step == "ai_support":
+        ai_support_reply(uid, cid, text)
+        return
     # Re-check authorization on every text step, not only when the admin menu
     # button is opened. This prevents stale moderator/admin states from being
     # used after permissions are revoked.
