@@ -2048,6 +2048,50 @@ def customer_smm_api():
             return api_json_error(str(exc)[:300], 502)
 
     return api_json_error("Unknown action")
+@app.route("/telegram-status", methods=["GET"])
+def telegram_status():
+    # Read-only diagnostics: never return or log the bot token or webhook URL.
+    result = {
+        "token_configured": bool(BOT_TOKEN.strip()),
+        "telegram_api_reachable": False,
+        "telegram_token_valid": False,
+        "bot_username": None,
+        "webhook_configured": False,
+        "pending_update_count": None,
+        "last_webhook_error": None,
+    }
+    if not BOT_TOKEN.strip():
+        return jsonify(result), 503
+    try:
+        me_response = TG_SESSION.get(f"{API}/getMe", timeout=(2, 5))
+        me_data = me_response.json() if me_response.headers.get("content-type", "").lower().startswith("application/json") else {}
+        result["telegram_api_reachable"] = True
+        result["telegram_token_valid"] = bool(me_response.ok and isinstance(me_data, dict) and me_data.get("ok"))
+        if result["telegram_token_valid"]:
+            result["bot_username"] = me_data.get("result", {}).get("username")
+        else:
+            result["telegram_error"] = str(me_data.get("description", "Telegram getMe failed"))[:180]
+    except requests.exceptions.RequestException as exc:
+        result["telegram_error"] = type(exc).__name__
+    except Exception as exc:
+        result["telegram_error"] = type(exc).__name__
+    if result["telegram_token_valid"]:
+        try:
+            wh_response = TG_SESSION.get(f"{API}/getWebhookInfo", timeout=(2, 5))
+            wh_data = wh_response.json() if wh_response.headers.get("content-type", "").lower().startswith("application/json") else {}
+            if wh_response.ok and isinstance(wh_data, dict) and wh_data.get("ok"):
+                info = wh_data.get("result", {})
+                result["webhook_configured"] = bool(info.get("url"))
+                result["pending_update_count"] = info.get("pending_update_count")
+                result["last_webhook_error"] = str(info.get("last_error_message", ""))[:220] or None
+            else:
+                result["webhook_error"] = str(wh_data.get("description", "Telegram getWebhookInfo failed"))[:180]
+        except requests.exceptions.RequestException as exc:
+            result["webhook_error"] = type(exc).__name__
+        except Exception as exc:
+            result["webhook_error"] = type(exc).__name__
+    return jsonify(result)
+
 @app.route("/", methods=["GET", "POST"])
 @app.route("/webhook", methods=["GET", "POST"])
 @app.route("/api/index", methods=["GET", "POST"])
