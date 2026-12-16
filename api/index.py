@@ -3037,13 +3037,13 @@ def handle_cb(uid, cid, mid, data):
             diag_paths = ", ".join(description_diag["paths"]) if description_diag["paths"] else "لم يتم العثور على حقول وصف نصية في عينة الاستجابة"
             diag_sample = ", ".join(description_diag["sample_keys"]) if description_diag["sample_keys"] else "لا توجد مفاتيح ظاهرة"
             diag_line = (
-                f"\\n\\n🔎 <b>تشخيص وصف المورد (أسماء الحقول فقط):</b>"
-                f"\\n📋 الخدمات المفحوصة: {description_diag['inspected']}"
-                f"\\n📝 خدمات بها وصف قابل للقراءة: {description_diag['described']}"
-                f"\\n🔑 مسارات حقول الوصف المكتشفة: <code>{esc(diag_paths[:500])}</code>"
-                f"\\n🧩 مفاتيح أول خدمة: <code>{esc(diag_sample[:500])}</code>"
+                f"\n\n🔎 <b>تشخيص وصف المورد (أسماء الحقول فقط):</b>"
+                f"\n📋 الخدمات المفحوصة: {description_diag['inspected']}"
+                f"\n📝 خدمات بها وصف قابل للقراءة: {description_diag['described']}"
+                f"\n🔑 مسارات حقول الوصف المكتشفة: <code>{esc(diag_paths[:500])}</code>"
+                f"\n🧩 مفاتيح أول خدمة: <code>{esc(diag_sample[:500])}</code>"
             )
-            edit(cid,mid,f"✅ تم جلب {len(clean)} خدمة بحدود صحيحة من المورد.\\n⚠️ خدمات مستبعدة لغياب/خطأ الحدود: {invalid_limits}{sync_line}{diag_line}\\n\\n"+msg,kb)
+            edit(cid,mid,f"✅ تم جلب {len(clean)} خدمة بحدود صحيحة من المورد.\n⚠️ خدمات مستبعدة لغياب/خطأ الحدود: {invalid_limits}{sync_line}{diag_line}\n\n"+msg,kb)
         except Exception as e:
             edit(cid,mid,f"❌ تعذر جلب الخدمات: {esc(str(e)[:300])}",[[{"text":"⬅ إعدادات المورد","callback_data":"admin_api"}]])
     elif data == "api_import_all":
