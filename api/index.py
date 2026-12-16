@@ -1326,6 +1326,7 @@ def import_all_supplier_services(replace_all=False):
     # manually-created products. Normal sync retains manual products, removes
     # provider products absent from the verified live catalog, and refunds only
     # untouched queued orders tied to those removed provider service IDs.
+    catalog_by_id = supplier_catalog_index()
     existing_services = get_services()
     services = [] if replace_all else list(existing_services)
     live_service_ids = set(catalog_by_id.keys())
