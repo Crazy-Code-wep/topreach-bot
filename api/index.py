@@ -2595,7 +2595,7 @@ def broadcast_send_batch(cid, campaign):
 def handle_cb(uid, cid, mid, data):
     if data == "ai_support_end":
         clear_state(uid)
-        edit(cid, mid, "✅ تم إنهاء محادثة الدعم الذكي. لو احتجت مساعدة تقدر تفتح الدعم مرة أخرى.", [[{"text":"🆘 الدعم","callback_data":"menu_home"}]])
+        edit(cid, mid, "✅ تم إنهاء محادثة الدعم الذكي. لو احتجت مساعدة تقدر تفتح الدعم مرة أخرى.", [[{"text":"🏠 القائمة الرئيسية","callback_data":"menu_home"}]])
         return
     if data.startswith("broadcast_"):
         if not is_admin(uid):
@@ -3695,6 +3695,9 @@ def handle_text(uid, cid, text):
             if is_admin(uid): wipe_all(); send(cid, "✅ اتمسح كل حاجة.")
             else: send(cid, "❌ انت مش أدمن.")
             return
+    if get_state(uid).get("step") == "ai_support":
+        ai_support_reply(uid, cid, text)
+        return
     if text in ("🏠 القائمة", "القائمة", "🏠 Menu", "Menu"):
         kb = customer_plats_page(0)
         if not kb: send(cid, "🛒 <b>المتجر فاضي</b>"); return
