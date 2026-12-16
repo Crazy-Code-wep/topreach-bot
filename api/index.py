@@ -2778,8 +2778,32 @@ def handle_cb(uid, cid, mid, data):
             if not clean:
                 raise ValueError("المورد لم يرجع خدمات بحدود min/max صحيحة؛ لم يتم استبدال القائمة القديمة.")
             db_set("topreach:supplier:pdsmmpanel:services",clean)
-            cfg=supplier_cfg(); cfg["services_fetched_at"]=int(time.time()); cfg["services_invalid_limits"]=invalid_limits; save_supplier_cfg(cfg)
-            kb,msg=api_services_page(0); edit(cid,mid,f"✅ تم جلب {len(clean)} خدمة بحدود صحيحة من المورد.\n⚠️ خدمات مستبعدة لغياب/خطأ الحدود: {invalid_limits}\n\n"+msg,kb)
+            cfg=supplier_cfg()
+            cfg["services_fetched_at"]=int(time.time())
+            cfg["services_invalid_limits"]=invalid_limits
+            save_supplier_cfg(cfg)
+
+            # Fetching a fresh provider catalog must also synchronize the live
+            # customer catalog; otherwise the bot keeps displaying stale saved
+            # product names, rates and limits until a separate manual import.
+            sync_report = None
+            if float(cfg.get("usd_egp", 0) or 0) > 0:
+                sync_report = import_all_supplier_services()
+
+            kb,msg=api_services_page(0)
+            sync_line = ""
+            if sync_report:
+                added, skipped, _margin, activated, _total, price_updated, _linked = sync_report
+                sync_line = (
+                    f"\n\n🔄 <b>تم تحديث المتجر تلقائيًا:</b>"
+                    f"\n🆕 خدمات جديدة: {added}"
+                    f"\n♻️ خدمات تم تحديث بياناتها/تفعيلها: {activated}"
+                    f"\n💰 أسعار تم تحديثها: {price_updated}"
+                    f"\n⏭ خدمات مستبعدة لبيانات غير صالحة: {skipped}"
+                )
+            else:
+                sync_line = "\n\n⚠️ تم حفظ القائمة، لكن لم تتم مزامنة الأسعار والمنتجات لأن سعر الدولار غير مضبوط."
+            edit(cid,mid,f"✅ تم جلب {len(clean)} خدمة بحدود صحيحة من المورد.\n⚠️ خدمات مستبعدة لغياب/خطأ الحدود: {invalid_limits}{sync_line}\n\n"+msg,kb)
         except Exception as e:
             edit(cid,mid,f"❌ تعذر جلب الخدمات: {esc(str(e)[:300])}",[[{"text":"⬅ إعدادات المورد","callback_data":"admin_api"}]])
     elif data == "api_import_all":
