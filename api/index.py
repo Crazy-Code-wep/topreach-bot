@@ -1894,10 +1894,12 @@ def customer_smm_api():
                         row["supplier_order_id"] = str(result.get("order"))
                         row["status"] = "processing"
                         row["api_submitted_at"] = int(time.time())
-                        try:
-                            row["actual_cost"] = round(float(result.get("charge", 0)) * float(cfg.get("usd_egp", 0)), 2)
-                        except (TypeError, ValueError):
-                            pass
+                        charge = result.get("charge")
+                        if charge is not None:
+                            try:
+                                row["actual_cost"] = round(float(charge) * float(cfg.get("usd_egp", 0)), 2)
+                            except (TypeError, ValueError):
+                                pass
                 save_list("topreach:all_orders", all_orders)
                 pending = get_list("topreach:pending_orders")
                 for row in pending:
@@ -2942,8 +2944,10 @@ def handle_cb(uid, cid, mid, data):
                     for z in orders:
                         if int(z.get("no",-1))==int(no):
                             z["supplier_order_id"]=str(result.get("order")); z["status"]="processing"; z["api_submitted_at"]=int(time.time())
-                            try: z["actual_cost"]=round(float(result.get("charge",0))*float(cfg.get("usd_egp",0)),2)
-                            except: pass
+                            charge=result.get("charge")
+                            if charge is not None:
+                                try: z["actual_cost"]=round(float(charge)*float(cfg.get("usd_egp",0)),2)
+                                except: pass
                     save_list("topreach:all_orders",orders)
                     pend=get_list("topreach:pending_orders")
                     for z in pend:
