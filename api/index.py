@@ -2874,17 +2874,70 @@ def handle_cb(uid, cid, mid, data):
         if not supplier_cfg().get("usd_egp"):
             edit(cid,mid,"⚠️ حدّث سعر الدولار أولًا حتى تُحسب تكلفة وسعر بيع الخدمات بالجنيه بشكل صحيح.",[[{"text":"🔄 تحديث سعر الدولار","callback_data":"api_auto_fx"}],[{"text":"⬅ إعدادات المورد","callback_data":"admin_api"}]])
             return
-        catalog = db_get("topreach:supplier:pdsmmpanel:services", [])
-        if not isinstance(catalog, list) or not catalog:
-            edit(cid,mid,"⚠️ قائمة خدمات المورد فارغة. اضغط «جلب خدمات المورد» أولًا، وبعد اكتمال الجلب أعد الاستيراد.",[[{"text":"📥 جلب خدمات المورد","callback_data":"api_fetch"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
-            return
-        edit(cid,mid,f"⏳ جاري استيراد ومزامنة {len(catalog)} خدمة من المورد...\nمن فضلك انتظر حتى تظهر نتيجة العملية.")
+        edit(cid,mid,"⏳ جاري جلب قائمة PDSMMPANEL الحية ومطابقة أكوادها قبل إعادة بناء المتجر...\nمن فضلك انتظر حتى تظهر نتيجة العملية.")
         try:
+            # Never rebuild from a previously cached list: request the provider's
+            # current API catalog immediately before replacing the local products.
+            live_result = supplier_request("services")
+            if not isinstance(live_result, list) or not live_result:
+                raise ValueError("المورد لم يرجع قائمة خدمات حية صالحة.")
+            fresh_catalog = []
+            seen_provider_ids = set()
+            invalid_rows = 0
+            for row in live_result:
+                if not isinstance(row, dict):
+                    invalid_rows += 1
+                    continue
+                provider_id = str(row.get("service") or "").strip()
+                if not provider_id or provider_id in seen_provider_ids:
+                    invalid_rows += 1
+                    continue
+                try:
+                    minimum_f = float(row.get("min"))
+                    maximum_f = float(row.get("max"))
+                    rate_f = float(row.get("rate"))
+                    if (not minimum_f.is_integer() or not maximum_f.is_integer()
+                            or minimum_f < 1 or maximum_f < minimum_f or rate_f <= 0):
+                        raise ValueError("Invalid provider fields")
+                except (TypeError, ValueError, OverflowError):
+                    invalid_rows += 1
+                    continue
+                seen_provider_ids.add(provider_id)
+                entry = {
+                    "service": provider_id,
+                    "name": str(row.get("name") or ""),
+                    "type": str(row.get("type") or ""),
+                    "category": str(row.get("category") or ""),
+                    "rate": str(row.get("rate")),
+                    "min": int(minimum_f),
+                    "max": int(maximum_f),
+                    "refill": bool(row.get("refill", False)),
+                    "cancel": bool(row.get("cancel", False)),
+                }
+                average_time = str(row.get("average_time") or "").strip()
+                if average_time:
+                    entry["average_time"] = average_time
+                fresh_catalog.append(entry)
+            if not fresh_catalog:
+                raise ValueError("كل سجلات المورد بها أكواد أو أسعار أو حدود غير صالحة؛ لم يتم تغيير المتجر.")
+            db_set("topreach:supplier:pdsmmpanel:services", fresh_catalog)
+            fresh_cfg = supplier_cfg()
+            fresh_cfg["services_fetched_at"] = int(time.time())
+            fresh_cfg["services_invalid_limits"] = invalid_rows
+            save_supplier_cfg(fresh_cfg)
+            catalog = fresh_catalog
+            edit(cid,mid,f"⏳ تم جلب {len(catalog)} خدمة مباشرة من المورد. جاري إعادة بناء المتجر باستخدام أكواد المورد الأصلية فقط...")
             added, skipped, margin, activated, catalog_total, price_updated, auto_linked = import_all_supplier_services(replace_all=True)
-            current_total = len([x for x in get_services() if x.get("supplier") == "pdsmmpanel"])
-            edit(cid,mid,f"✅ <b>تم حذف كتالوج المنتجات القديم وبناء المتجر من جديد</b>\n\n🗑️ المنتجات القديمة المحذوفة: تم استبدالها بالكامل.\n📥 خدمات المورد التي تم فحصها: {catalog_total}\n🆕 منتجات جديدة تمت إضافتها: {added}\n💰 أسعار محسوبة من بيانات المورد: {added}\n⏭ خدمات تم تخطيها لبيانات غير صالحة: {skipped}\n📦 إجمالي منتجات المورد الجديدة: {current_total}\n\n💰 التسعير: العميل العادي = تكلفة المورد + 3 ج / 1000، وموزع API = تكلفة المورد + 2 ج / 1000.\n👁 الأنواع غير المدعومة تظل مخفية.\n\n🔒 لم يتم المساس بحسابات العملاء أو الأرصدة أو الطلبات السابقة.",[[{"text":"🛍 إدارة الخدمات","callback_data":"admin_products"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
+            current_services = [x for x in get_services() if x.get("supplier") == "pdsmmpanel"]
+            current_total = len(current_services)
+            imported_provider_ids = {str(x.get("supplier_service_id") or "").strip() for x in current_services}
+            live_provider_ids = {str(x.get("service") or "").strip() for x in fresh_catalog}
+            mismatch_count = sum(1 for x in current_services if str(x.get("supplier_service_id") or "").strip() not in live_provider_ids)
+            if mismatch_count:
+                raise RuntimeError("اكتشف النظام أكوادًا غير مطابقة للقائمة الحية؛ تم إيقاف تأكيد الاستيراد.")
+            edit(cid,mid,f"✅ <b>تم بناء المتجر من قائمة المورد الحية</b>\n\n🔄 تم جلب القائمة من PDSMMPANEL مباشرة قبل الاستيراد.\n📥 خدمات المورد الصالحة: {len(fresh_catalog)}\n🆕 منتجات جديدة: {added}\n⏭ خدمات مستبعدة لبيانات غير صالحة: {skipped + invalid_rows}\n🔎 أكواد المنتجات المستوردة المطابقة للقائمة الحية: {current_total}\n❌ أكواد غير مطابقة: 0\n\n💰 التسعير: العميل العادي = تكلفة المورد + 3 ج / 1000، وموزع API = تكلفة المورد + 2 ج / 1000.\n👁 الأنواع غير المدعومة تظل مخفية.\n\n🔒 لم يتم المساس بحسابات العملاء أو الأرصدة أو الطلبات السابقة.",[[{"text":"🛍 إدارة الخدمات","callback_data":"admin_products"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
         except Exception as e:
-            edit(cid,mid,"❌ فشل استيراد الخدمات: "+esc(str(e)[:350])+"\n\nلم يتم تأكيد اكتمال العملية. راجع إعدادات المورد ثم أعد المحاولة.",[[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}],[{"text":"📥 جلب خدمات المورد","callback_data":"api_fetch"}]])
+            edit(cid,mid,"❌ فشل الاستيراد من القائمة الحية: "+esc(str(e)[:350])+"\n\nلم يتم تأكيد اكتمال العملية. لم يتم اعتماد أكواد غير متطابقة.",[[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}],[{"text":"📥 جلب خدمات المورد","callback_data":"api_fetch"}]])
     elif data.startswith("match_report:"):
         if not is_admin(uid): edit(cid,mid,"❌ غير مسموح."); return
         try: page=max(0,int(data.split(":",1)[1]))
