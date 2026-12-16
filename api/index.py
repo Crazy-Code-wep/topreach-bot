@@ -760,35 +760,39 @@ def purge_legacy_supplier_data():
     if db_get(marker, False):
         return {"orders": 0, "refunded": 0, "services": 0}
     all_orders = get_list("topreach:all_orders")
-    legacy_orders = [x for x in all_orders if isinstance(x, dict) and str(x.get("supplier", "")).strip().lower() == "jtsmmpanel"]
+    pending = get_list("topreach:pending_orders")
+    legacy_orders = [x for x in all_orders + pending if isinstance(x, dict) and str(x.get("supplier", "")).strip().lower() == "jtsmmpanel"]
+    unique_orders = {}
+    for order in legacy_orders:
+        unique_orders[str(order.get("no") or id(order))] = order
+    legacy_orders = list(unique_orders.values())
     legacy_nos = {str(x.get("no")) for x in legacy_orders if x.get("no") is not None}
     refunded_count = 0
+    cleaned_users = set()
     for order in legacy_orders:
-        if str(order.get("status", "")).strip().lower() in ("completed", "refunded"):
-            continue
         uid = str(order.get("uid", "")).strip()
         if not uid:
             continue
         try:
-            amount = max(0.0, float(order.get("total", 0) or 0))
-            if amount <= 0:
-                continue
             user = get_user(uid)
-            held = max(0.0, float(user.get("held", 0) or 0))
-            refund = min(amount, held)
-            if refund > 0:
-                user["held"] = round(max(0.0, held - refund), 2)
-                user["topup"] = round(float(user.get("topup", 0) or 0) + refund, 2)
-                rows = user.get("orders", [])
-                if isinstance(rows, list):
-                    user["orders"] = [row for row in rows if not (isinstance(row, dict) and str(row.get("no")) in legacy_nos)]
-                save_user(user)
-                refunded_count += 1
+            status = str(order.get("status", "")).strip().lower()
+            if status not in ("completed", "refunded"):
+                amount = max(0.0, float(order.get("total", 0) or 0))
+                held = max(0.0, float(user.get("held", 0) or 0))
+                refund = min(amount, held)
+                if refund > 0:
+                    user["held"] = round(max(0.0, held - refund), 2)
+                    user["topup"] = round(float(user.get("topup", 0) or 0) + refund, 2)
+                    refunded_count += 1
+            rows = user.get("orders", [])
+            if isinstance(rows, list):
+                user["orders"] = [row for row in rows if not (isinstance(row, dict) and str(row.get("no")) in legacy_nos)]
+            save_user(user)
+            cleaned_users.add(uid)
         except (TypeError, ValueError):
             continue
     save_list("topreach:all_orders", [x for x in all_orders if not (isinstance(x, dict) and str(x.get("supplier", "")).strip().lower() == "jtsmmpanel")])
-    pending = get_list("topreach:pending_orders")
-    save_list("topreach:pending_orders", [x for x in pending if not (isinstance(x, dict) and (str(x.get("supplier", "")).strip().lower() == "jtsmmpanel" or str(x.get("no")) in legacy_nos))])
+    save_list("topreach:pending_orders", [x for x in pending if not (isinstance(x, dict) and str(x.get("supplier", "")).strip().lower() == "jtsmmpanel")])
     services = get_services()
     retained = [x for x in services if isinstance(x, dict) and x.get("supplier") == "pdsmmpanel"]
     removed_services = len(services) - len(retained)
