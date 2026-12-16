@@ -2154,6 +2154,7 @@ def user_api_text(uid, show_key=False):
         "🔐 المصادقة: <code>key</code> أو <code>Authorization: Bearer</code>"
         + key_line
         + ("\n\n⚠️ إنشاء مفتاح جديد يلغي المفتاح القديم فورًا." if has_key else "\n\nلم تنشئ مفتاح API بعد.")
+        + "\n\n💎 <b>ميزة مستخدمي API:</b> أسعار أقل لأصحاب المواقع والمنصات عند تنفيذ الطلبات عبر API."
     )
 
 def user_api_kb(uid, show_key=False):
