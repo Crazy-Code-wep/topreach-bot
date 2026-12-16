@@ -2115,7 +2115,7 @@ def customer_smm_api():
                     comments = normalize_custom_comments(str(payload.get("comments") or ""))
                     if len(comments) != qty:
                         raise ValueError("Custom comments count must match quantity")
-                    add_params["comments"] = "\\n".join(comments)
+                    add_params["comments"] = "\n".join(comments)
                 else:
                     add_params["quantity"] = qty
                 result = supplier_request("add", **add_params)
@@ -3640,11 +3640,10 @@ def handle_text(uid, cid, text):
         st["link"] = value; st["input_type"] = service_input_type(s)
         if service_provider_kind(s) == "custom_comments":
             st["step"] = "order_comments"; save_state(uid, st)
-            send(cid, "💬 ابعت التعليقات المطلوبة، كل تعليق في سطر منفصل.\\nعدد سطور التعليقات هو عدد التعليقات المطلوب تنفيذها.")
+            send(cid, "💬 ابعت التعليقات المطلوبة، كل تعليق في سطر منفصل.\nعدد سطور التعليقات هو عدد التعليقات المطلوب تنفيذها.")
             return
         st["step"] = "order_qty"; save_state(uid, st)
         s = next((x for x in get_services() if x["id"] == st["sid"]), None)
-        send(cid, f"✅ تمام.\\n\\nاكتب الكمية (من {esc(s.get('min', 1))} لـ {esc(s.get('max', 100000))}):")
         send(cid, f"✅ تمام.\n\nاكتب الكمية (من {esc(s.get('min', 1))} لـ {esc(s.get('max', 100000))}):")
     elif step == "order_comments":
         s = next((x for x in get_services() if x["id"] == st.get("sid")), None)
@@ -3655,16 +3654,16 @@ def handle_text(uid, cid, text):
             send(cid, "❌ اكتب تعليقًا واحدًا على الأقل، كل تعليق في سطر منفصل."); return
         qty = len(comments)
         if qty < int(s.get("min", 1)) or qty > int(s.get("max", 100000)):
-            send(cid, f"❌ عدد التعليقات لازم يكون من {esc(s.get('min', 1))} لـ {esc(s.get('max', 100000))}.\\nعدد التعليقات الحالي: {qty}")
+            send(cid, f"❌ عدد التعليقات لازم يكون من {esc(s.get('min', 1))} لـ {esc(s.get('max', 100000))}.\nعدد التعليقات الحالي: {qty}")
             return
-        st["comments"] = "\\n".join(comments)
+        st["comments"] = "\n".join(comments)
         st["qty"] = qty
         st["step"] = "order_confirm"
         st["currency"] = user_currency(uid)
         save_state(uid, st)
         total = round(s["price"] * qty / 1000, 2)
         shown_total = money(total, st["currency"])
-        preview = "\\n".join(f"• {esc(c)}" for c in comments[:10])
+        preview = "\n".join(f"• {esc(c)}" for c in comments[:10])
         if len(comments) > 10: preview += f"\\n… وعدد {len(comments)-10} تعليقات أخرى"
         send(cid, f"📋 <b>تأكيد طلب التعليقات</b>\\n\\n🛒 {esc(s['name'])}\\n🔗 الرابط: {esc(st['link'])}\\n💬 عدد التعليقات: {qty}\\n📝 التعليقات:\\n{preview}\\n\\n💰 الإجمالي: {esc(shown_total)}", [[{"text": "✅ تأكيد", "callback_data": "confirm_order"}, {"text": "❌ إلغاء", "callback_data": "cancel_order"}]])
     elif step == "order_qty":
