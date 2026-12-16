@@ -1916,6 +1916,20 @@ def customer_smm_api():
         send(ADMIN_ID, f"🌐 <b>طلب API جديد #{no}</b>\nالمستخدم: <code>{esc(uid)}</code>\nالخدمة: {esc(item.get('name'))}\nالكمية: {qty}\nالإجمالي: {total:.2f} ج")
         return jsonify({"order": no, "charge": total_currency, "currency": user_currency(uid)}), 200
 
+    if action == "refill_status":
+        refill_id = str(payload.get("refill", "")).strip()
+        if not refill_id:
+            return api_json_error("refill is required")
+        refill_rows = get_list("topreach:api_refills")
+        owned_refill = next((x for x in refill_rows if str(x.get("refill_id")) == refill_id and str(x.get("uid")) == str(uid)), None)
+        if not owned_refill:
+            return api_json_error("Refill not found", 404)
+        try:
+            result = supplier_request("refill_status", refill=refill_id)
+            return jsonify(result if isinstance(result, (dict, list)) else {"result": result})
+        except Exception as exc:
+            return api_json_error(str(exc)[:300], 502)
+
     if action in ("status", "refill", "cancel"):
         order_no = str(payload.get("order", "")).strip()
         order = api_order_for_user(uid, order_no)
@@ -1950,6 +1964,11 @@ def customer_smm_api():
                 result = supplier_request("cancel", orders=supplier_id)
             else:
                 result = supplier_request(action, order=supplier_id)
+                if action == "refill" and isinstance(result, dict) and result.get("refill") is not None:
+                    refill_id = str(result.get("refill"))
+                    refill_rows = get_list("topreach:api_refills")
+                    refill_rows.append({"uid": str(uid), "order_no": str(order_no), "refill_id": refill_id, "created_at": int(time.time())})
+                    save_list("topreach:api_refills", refill_rows[-5000:])
             return jsonify(result if isinstance(result, (dict, list)) else {"result": result})
         except Exception as exc:
             return api_json_error(str(exc)[:300], 502)
