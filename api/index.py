@@ -1736,7 +1736,7 @@ def service_input_type(s):
 def normalize_custom_comments(value):
     if not isinstance(value, str):
         return []
-    return [line.strip() for line in value.replace("\\r\\n", "\\n").replace("\\r", "\\n").split("\\n") if line.strip()]
+    return [line.strip() for line in value.splitlines() if line.strip()]
 
 def service_input_prompt(s):
     pl = canonical_platform(s.get("platform", ""))
@@ -3637,8 +3637,14 @@ def handle_text(uid, cid, text):
                 send(cid, "❌ الرابط غير صحيح. ابعت رابطًا يبدأ بـ https://\n\n" + service_input_prompt(s)); return
         elif len(value) > 200 or "://" in value or " " in value:
             send(cid, "❌ ابعت المعرف أو اسم المستخدم فقط، بدون رابط أو مسافات.\n\n" + service_input_prompt(s)); return
-        st["link"] = value; st["input_type"] = service_input_type(s); st["step"] = "order_qty"; save_state(uid, st)
+        st["link"] = value; st["input_type"] = service_input_type(s)
+        if service_provider_kind(s) == "custom_comments":
+            st["step"] = "order_comments"; save_state(uid, st)
+            send(cid, "💬 ابعت التعليقات المطلوبة، كل تعليق في سطر منفصل.\\nعدد سطور التعليقات هو عدد التعليقات المطلوب تنفيذها.")
+            return
+        st["step"] = "order_qty"; save_state(uid, st)
         s = next((x for x in get_services() if x["id"] == st["sid"]), None)
+        send(cid, f"✅ تمام.\\n\\nاكتب الكمية (من {esc(s.get('min', 1))} لـ {esc(s.get('max', 100000))}):")
         send(cid, f"✅ تمام.\n\nاكتب الكمية (من {esc(s.get('min', 1))} لـ {esc(s.get('max', 100000))}):")
     elif step == "order_comments":
         s = next((x for x in get_services() if x["id"] == st.get("sid")), None)
