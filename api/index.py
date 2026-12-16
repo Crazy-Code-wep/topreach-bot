@@ -798,6 +798,18 @@ def purge_legacy_supplier_data():
         db_set(key, None)
     db_set(marker, True)
     return {"orders": len(legacy_orders), "refunded": refunded_count, "services": removed_services}
+def supplier_catalog_index():
+    """Exact provider service IDs from the latest successfully fetched catalog."""
+    catalog = db_get("topreach:supplier:pdsmmpanel:services", [])
+    if not isinstance(catalog, list):
+        return {}
+    return {str(row.get("service")).strip(): row for row in catalog
+            if isinstance(row, dict) and str(row.get("service") or "").strip()}
+
+def supplier_service_is_current(service_id):
+    sid = str(service_id or "").strip()
+    return bool(sid and sid in supplier_catalog_index())
+
 def supplier_request(action, **params):
     cfg = supplier_cfg()
     key = str(cfg.get("api_key", "")).strip()
@@ -1109,11 +1121,29 @@ def import_all_supplier_services():
     activated = 0
     price_updated = 0
     auto_linked = 0
-    # Refresh data for services already linked to this supplier.
+    # Verify existing links against exact IDs in the latest provider catalog.
+    catalog_by_id = supplier_catalog_index()
     for item in services:
         if item.get("supplier") != "pdsmmpanel":
             continue
-        provider_type = str(item.get("provider_type") or "Default").strip().lower()
+        linked_id = str(item.get("supplier_service_id") or "").strip()
+        provider_row = catalog_by_id.get(linked_id)
+        if not provider_row:
+            item["hidden"] = True
+            item["needs_review"] = True
+            item["api_enabled"] = False
+            item["supplier_id_unverified"] = True
+            continue
+        item.pop("supplier_id_unverified", None)
+        try:
+            item["min"] = int(provider_row["min"])
+            item["max"] = int(provider_row["max"])
+        except (KeyError, TypeError, ValueError):
+            item["hidden"] = True
+            item["needs_review"] = True
+            item["api_enabled"] = False
+            continue
+        provider_type = str(provider_row.get("type") or "Default").strip().lower()
         if provider_type == "default":
             if item.get("hidden") or item.get("needs_review"):
                 activated += 1
@@ -1206,48 +1236,7 @@ def import_all_supplier_services():
                 already_linked["supplier_price_mode"] = "auto"
             continue
 
-        # Match by platform + service purpose across Arabic/English wording.
-        # Auto-link only when one local service is clearly the best candidate.
-        ranked = []
-        for local_item in services:
-            if local_item.get("supplier") == "pdsmmpanel" or str(local_item.get("supplier_service_id") or "").strip():
-                continue
-            if canonical_platform(local_item.get("platform", "")).lower() != canonical_platform(platform).lower():
-                continue
-            score = _service_match_score(local_item, name, raw_sub, x.get("type", ""))
-            if score >= 0.72:
-                ranked.append((score, local_item))
-        ranked.sort(key=lambda pair: pair[0], reverse=True)
-        if ranked:
-            best_score = ranked[0][0]
-            second_score = ranked[1][0] if len(ranked) > 1 else 0.0
-            # Require a clear lead; ties and near-ties are not safe to auto-link.
-            if best_score >= 0.78 and (len(ranked) == 1 or best_score - second_score >= 0.12):
-                target = ranked[0][1]
-                target["supplier"] = "pdsmmpanel"
-                target["supplier_service_id"] = sid
-                if average_time:
-                    target["average_time"] = average_time
-                else:
-                    target.pop("average_time", None)
-                target["supplier_rate_usd"] = rate_usd
-                target["cost"] = cost_egp
-                target["min"] = minimum
-                target["max"] = maximum
-                target["refill"] = bool(x.get("refill", False))
-                target["cancel"] = bool(x.get("cancel", False))
-                target["provider_type"] = str(x.get("type") or "Default")
-                supported_default = target["provider_type"].strip().lower() == "default"
-                target["api_enabled"] = supported_default
-                target["hidden"] = not supported_default
-                target["needs_review"] = not supported_default
-                target["price"] = supplier_sale_price(cost_egp, minimum_profit=minimum_profit)
-                target["supplier_price_mode"] = "auto"
-                target["supplier_linked_at"] = int(time.time())
-                target["desc"] = (str(target.get("desc") or "")[:350] + f"\nربط تلقائي ذكي من PDSMMPANEL: {sid}").strip()
-                auto_linked += 1
-                continue
-
+        # Similar names do not prove identical provider services. Never auto-link local products.
         sale_price = supplier_sale_price(cost_egp, minimum_profit=minimum_profit)
         new_service = {"id":str(next_id),"name":name,"platform":platform,"sub":sub,"price":sale_price,"cost":cost_egp,"supplier_rate_usd":rate_usd,"min":minimum,"max":maximum,"desc":f"خدمة مستوردة من PDSMMPANEL | ربح ثابت {minimum_profit:g} ج/1000 | معرف المورد: {sid}","hidden":str(x.get("type") or "Default").strip().lower() != "default","supplier":"pdsmmpanel","supplier_service_id":sid,"supplier_price_mode":"auto","provider_type":str(x.get("type") or "Default"),"refill":bool(x.get("refill",False)),"cancel":bool(x.get("cancel",False)),"api_enabled":str(x.get("type") or "Default").strip().lower() == "default","needs_review":str(x.get("type") or "Default").strip().lower() != "default"}
         if average_time:
@@ -1965,6 +1954,8 @@ def customer_smm_api():
         cfg = supplier_cfg()
         if cfg.get("mode") == "automatic" and item.get("supplier") == "pdsmmpanel" and item.get("api_enabled") and item.get("supplier_service_id") and str(item.get("provider_type") or "Default").strip().lower() == "default":
             try:
+                if not supplier_service_is_current(item.get("supplier_service_id")):
+                    raise ValueError("معرف خدمة المورد غير موجود في أحدث قائمة PDSMMPANEL. تم إيقاف الإرسال لحماية الطلب.")
                 result = supplier_request("add", service=str(item.get("supplier_service_id")), link=link, quantity=qty)
                 if not isinstance(result, dict) or not result.get("order"):
                     raise ValueError(str(result.get("error", "Supplier did not return an order ID")) if isinstance(result, dict) else "Unexpected supplier response")
@@ -3097,6 +3088,8 @@ def handle_cb(uid, cid, mid, data):
         cfg=supplier_cfg()
         if cfg.get("mode")=="automatic" and s.get("supplier")=="pdsmmpanel" and s.get("api_enabled") and s.get("supplier_service_id") and str(s.get("provider_type") or "Default").strip().lower() == "default":
             try:
+                if not supplier_service_is_current(s.get("supplier_service_id")):
+                    raise ValueError("معرف خدمة المورد غير موجود في أحدث قائمة PDSMMPANEL. تم إيقاف الإرسال لحماية الطلب.")
                 result=supplier_request("add",service=str(s.get("supplier_service_id")),link=st["link"],quantity=int(st["qty"]))
                 if isinstance(result,dict) and result.get("order"):
                     orders=get_list("topreach:all_orders")
@@ -3304,7 +3297,17 @@ def handle_text(uid, cid, text):
     if step == "api_import_price":
         v=valid_amount(text)
         if v is None: send(cid,"❌ اكتب سعر بيع أكبر من صفر بالجنيه لكل 1000."); return
-        x=st.get("provider_service") or {}; sid=str(x.get("service","")); servs=get_services()
+        x=st.get("provider_service") or {}; sid=str(x.get("service","")).strip(); servs=get_services()
+        live_row=supplier_catalog_index().get(sid)
+        if not live_row:
+            clear_state(uid); send(cid,"❌ لم يتم استيراد الخدمة: معرفها غير موجود في أحدث قائمة خدمات جرى جلبها من PDSMMPANEL. حدّث القائمة ثم أعد المحاولة.",[[{"text":"📥 جلب خدمات المورد","callback_data":"api_fetch"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]]); return
+        x=live_row
+        try:
+            min_num=float(x.get("min")); max_num=float(x.get("max"))
+            if not min_num.is_integer() or not max_num.is_integer() or min_num < 1 or max_num < min_num: raise ValueError()
+            provider_min, provider_max = int(min_num), int(max_num)
+        except (TypeError, ValueError, OverflowError):
+            clear_state(uid); send(cid,"❌ حدود الخدمة في قائمة المورد غير صالحة. لم يتم استيرادها."); return
         if any(str(z.get("supplier_service_id"))==sid and z.get("supplier")=="pdsmmpanel" for z in servs):
             clear_state(uid); send(cid,"⚠️ الخدمة دي مربوطة بالفعل بمتجرك.",[[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]]); return
         category=str(x.get("category") or "خدمات أخرى")
@@ -3322,7 +3325,7 @@ def handle_text(uid, cid, text):
         except: provider_rate=0
         nid=str(max([int(z.get("id",999)) for z in servs if str(z.get("id"," ")).isdigit()]+[999])+1)
         provider_type = str(x.get("type") or "Default")
-        imported_service = {"id":nid,"name":name,"platform":platform,"sub":imported_sub,"price":v,"cost":supplier_rate_egp(provider_rate),"supplier_rate_usd":provider_rate,"min":int(x.get("min",1)),"max":int(x.get("max",100000)),"desc":f"خدمة مستوردة من PDSMMPANEL | النوع: {ar_service_text(provider_type)} | ID: {sid}","hidden":True,"supplier":"pdsmmpanel","supplier_service_id":sid,"provider_type":provider_type,"refill":bool(x.get("refill",False)),"cancel":bool(x.get("cancel",False)),"api_enabled":provider_type.strip().lower() == "default","needs_review":True}
+        imported_service = {"id":nid,"name":name,"platform":platform,"sub":imported_sub,"price":v,"cost":supplier_rate_egp(provider_rate),"supplier_rate_usd":provider_rate,"min":provider_min,"max":provider_max,"desc":f"خدمة مستوردة من PDSMMPANEL | النوع: {ar_service_text(provider_type)} | ID: {sid}","hidden":True,"supplier":"pdsmmpanel","supplier_service_id":sid,"provider_type":provider_type,"refill":bool(x.get("refill",False)),"cancel":bool(x.get("cancel",False)),"api_enabled":provider_type.strip().lower() == "default","needs_review":True}
         average_time = str(x.get("average_time") or "").strip()
         if average_time:
             imported_service["average_time"] = average_time
