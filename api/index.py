@@ -539,7 +539,12 @@ def get_services():
     if pricing_migration_needed or retail_profit_migration_needed:
         db_set("topreach:supplier:pdsmmpanel", pricing_cfg)
     return SERVICES_MEM
-def save_services(p): db_set("topreach:services", p)
+def save_services(p):
+    global SERVICES_MEM, SERVICES_MEM_TS
+    db_set("topreach:services", p)
+    # Keep the in-process cache in sync with the persisted product catalog.
+    SERVICES_MEM = p if isinstance(p, list) else []
+    SERVICES_MEM_TS = time.monotonic()
 def get_hidden():
     v = db_get("topreach:hidden_plats", [])
     return [clean_text(x) for x in v] if isinstance(v, list) else []
@@ -1114,8 +1119,8 @@ def unmatched_local_services():
         and not str(z.get("supplier_service_id") or "").strip()
     ]
 
-def import_all_supplier_services():
-    """Synchronize every linked product from its exact PDSMMPANEL service ID."""
+def import_all_supplier_services(replace_all=False):
+    """Synchronize provider products; optionally rebuild the entire store from scratch."""
     cfg = supplier_cfg()
     fetched_at = int(cfg.get("services_fetched_at", 0) or 0)
     if not fetched_at or time.time() - fetched_at > 86400:
@@ -1125,7 +1130,10 @@ def import_all_supplier_services():
     if not isinstance(catalog, list) or not catalog:
         return 0, 0, 0, 0, 0, 0, 0
 
-    services = get_services()
+    # A full rebuild intentionally discards every existing product, including
+    # manually-created products. Customer accounts, balances and order history
+    # are stored separately and are never touched here.
+    services = [] if replace_all else get_services()
     fx = float(cfg.get("usd_egp", 0) or 0)
     minimum_profit = 3.0
     activated = 0
@@ -2816,10 +2824,9 @@ def handle_cb(uid, cid, mid, data):
             return
         edit(cid,mid,f"⏳ جاري استيراد ومزامنة {len(catalog)} خدمة من المورد...\nمن فضلك انتظر حتى تظهر نتيجة العملية.")
         try:
-            cleanup = purge_legacy_supplier_data()
-            added, skipped, margin, activated, catalog_total, price_updated, auto_linked = import_all_supplier_services()
+            added, skipped, margin, activated, catalog_total, price_updated, auto_linked = import_all_supplier_services(replace_all=True)
             current_total = len([x for x in get_services() if x.get("supplier") == "pdsmmpanel"])
-            edit(cid,mid,f"✅ <b>اكتمل استيراد ومزامنة الخدمات</b>\n\n🧹 تنظيف المورد السابق: حذف {cleanup['orders']} طلب قديم، وإرجاع رصيد {cleanup['refunded']} طلب غير مكتمل، وحذف {cleanup['services']} خدمة قديمة.\n📥 خدمات المورد في القائمة: {catalog_total}\n🆕 خدمات جديدة تمت إضافتها: {added}\n🔗 خدمات موجودة تم ربطها تلقائيًا: {auto_linked}\n♻️ خدمات قديمة تم تفعيلها: {activated}\n💰 أسعار خدمات تم تحديثها: {price_updated}\n⏭ خدمات تم تخطيها (مكررة أو بياناتها غير صالحة): {skipped}\n📦 إجمالي خدمات المورد المحفوظة: {current_total}\n\n💰 طريقة التسعير: العميل العادي = تكلفة المورد + 3 ج / 1000، وموزع API = تكلفة المورد + 2 ج / 1000.\n👁 خدمات Default مدعومة ومفعّلة؛ الأنواع الأخرى مخفية لحين استكمال دعمها.",[[{"text":"🛍 إدارة الخدمات","callback_data":"admin_products"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
+            edit(cid,mid,f"✅ <b>تم حذف كتالوج المنتجات القديم وبناء المتجر من جديد</b>\n\n🗑️ المنتجات القديمة المحذوفة: تم استبدالها بالكامل.\n📥 خدمات المورد التي تم فحصها: {catalog_total}\n🆕 منتجات جديدة تمت إضافتها: {added}\n💰 أسعار محسوبة من بيانات المورد: {added}\n⏭ خدمات تم تخطيها لبيانات غير صالحة: {skipped}\n📦 إجمالي منتجات المورد الجديدة: {current_total}\n\n💰 التسعير: العميل العادي = تكلفة المورد + 3 ج / 1000، وموزع API = تكلفة المورد + 2 ج / 1000.\n👁 الأنواع غير المدعومة تظل مخفية.\n\n🔒 لم يتم المساس بحسابات العملاء أو الأرصدة أو الطلبات السابقة.",[[{"text":"🛍 إدارة الخدمات","callback_data":"admin_products"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
         except Exception as e:
             edit(cid,mid,"❌ فشل استيراد الخدمات: "+esc(str(e)[:350])+"\n\nلم يتم تأكيد اكتمال العملية. راجع إعدادات المورد ثم أعد المحاولة.",[[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}],[{"text":"📥 جلب خدمات المورد","callback_data":"api_fetch"}]])
     elif data.startswith("match_report:"):
