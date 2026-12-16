@@ -835,6 +835,32 @@ def purge_legacy_supplier_data():
         db_set(key, None)
     db_set(marker, True)
     return {"orders": len(legacy_orders), "refunded": refunded_count, "services": removed_services}
+def supplier_service_description(row):
+    """Read provider description fields without inventing customer-facing text."""
+    if not isinstance(row, dict):
+        return ""
+    keys = (
+        "description", "Description", "desc", "details", "Details",
+        "service_description", "serviceDescription", "description_en",
+        "description_ar", "desc_en", "desc_ar", "info", "Info"
+    )
+    for key in keys:
+        value = row.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()[:1500]
+        if isinstance(value, dict):
+            for nested_key in ("text", "value", "content", "description", "desc"):
+                nested = value.get(nested_key)
+                if isinstance(nested, str) and nested.strip():
+                    return nested.strip()[:1500]
+    for container_key in ("data", "service", "details"):
+        nested_row = row.get(container_key)
+        if isinstance(nested_row, dict) and nested_row is not row:
+            value = supplier_service_description(nested_row)
+            if value:
+                return value
+    return ""
+
 def supplier_catalog_index():
     """Exact provider service IDs from the latest successfully fetched catalog."""
     catalog = db_get("topreach:supplier:smmxserver:services", [])
@@ -1261,8 +1287,8 @@ def import_all_supplier_services(replace_all=False):
                 "cost": cost_egp,
                 "min": minimum,
                 "max": maximum,
-                "desc": str(provider.get("description") or provider.get("Description") or provider.get("desc") or "").strip()[:1500],
-                "supplier_provider_description": str(provider.get("description") or provider.get("Description") or provider.get("desc") or "").strip()[:1500],
+                "desc": supplier_service_description(provider),
+                "supplier_provider_description": supplier_service_description(provider),
                 "provider_type": raw_type,
                 "refill": bool(provider.get("refill", False)),
                 "cancel": bool(provider.get("cancel", False)),
@@ -1299,8 +1325,8 @@ def import_all_supplier_services(replace_all=False):
             "supplier_rate_usd": rate_usd,
             "min": minimum,
             "max": maximum,
-            "desc": str(provider.get("description") or provider.get("Description") or provider.get("desc") or "").strip()[:1500],
-            "supplier_provider_description": str(provider.get("description") or provider.get("Description") or provider.get("desc") or "").strip()[:1500],
+            "desc": supplier_service_description(provider),
+            "supplier_provider_description": supplier_service_description(provider),
             "hidden": not supported_default,
             "supplier": "smmxserver",
             "supplier_service_id": sid,
@@ -1364,7 +1390,7 @@ def import_all_supplier_services(replace_all=False):
                 raise RuntimeError("Invalid saved/provider limits for service " + sid)
             if saved_min != provider_min or saved_max != provider_max:
                 raise RuntimeError("Saved limits differ from live provider limits for service " + sid)
-            provider_desc = str(provider.get("description") or provider.get("Description") or provider.get("desc") or "").strip()[:1500]
+            provider_desc = supplier_service_description(provider)
             saved_desc = str(saved.get("supplier_provider_description") or "").strip()[:1500]
             if saved_desc != provider_desc:
                 raise RuntimeError("Saved description differs from live provider description for service " + sid)
@@ -2930,7 +2956,7 @@ def handle_cb(uid, cid, mid, data):
                 except (TypeError, ValueError, OverflowError):
                     invalid_limits += 1
                     continue
-                entry = {"service":str(x.get("service")),"name":str(x.get("name","")),"type":str(x.get("type","")),"category":str(x.get("category","")),"description":str(x.get("description") or x.get("Description") or x.get("desc") or "").strip()[:1500],"rate":str(x.get("rate","0")),"min":minimum,"max":maximum,"refill":bool(x.get("refill",False)),"cancel":bool(x.get("cancel",False))}
+                entry = {"service":str(x.get("service")),"name":str(x.get("name","")),"type":str(x.get("type","")),"category":str(x.get("category","")),"description":supplier_service_description(x),"rate":str(x.get("rate","0")),"min":minimum,"max":maximum,"refill":bool(x.get("refill",False)),"cancel":bool(x.get("cancel",False))}
                 average_time = str(x.get("average_time") or "").strip()
                 if average_time:
                     entry["average_time"] = average_time
@@ -3004,7 +3030,7 @@ def handle_cb(uid, cid, mid, data):
                     "name": str(row.get("name") or ""),
                     "type": str(row.get("type") or ""),
                     "category": str(row.get("category") or ""),
-                    "description": str(row.get("description") or row.get("Description") or row.get("desc") or "").strip()[:1500],
+                    "description": supplier_service_description(row),
                     "rate": str(row.get("rate")),
                     "min": int(minimum_f),
                     "max": int(maximum_f),
@@ -3604,7 +3630,7 @@ def handle_text(uid, cid, text):
         except: provider_rate=0
         nid=str(max([int(z.get("id",999)) for z in servs if str(z.get("id"," ")).isdigit()]+[999])+1)
         provider_type = str(x.get("type") or "Default")
-        provider_description = str(x.get("description") or x.get("Description") or x.get("desc") or "").strip()[:1500]
+        provider_description = supplier_service_description(x)
         imported_service = {"id":nid,"name":name,"platform":platform,"sub":imported_sub,"price":v,"cost":supplier_rate_egp(provider_rate),"supplier_rate_usd":provider_rate,"min":provider_min,"max":provider_max,"desc":provider_description or f"خدمة مستوردة من SMMXServer | النوع: {ar_service_text(provider_type)} | ID: {sid}","supplier_provider_description":provider_description,"hidden":True,"supplier":"smmxserver","supplier_service_id":sid,"provider_type":provider_type,"refill":bool(x.get("refill",False)),"cancel":bool(x.get("cancel",False)),"api_enabled":service_provider_kind({"provider_type": provider_type}) in ("default", "custom_comments"),"needs_review":service_provider_kind({"provider_type": provider_type}) == "unsupported"}
         average_time = str(x.get("average_time") or "").strip()
         if average_time:
