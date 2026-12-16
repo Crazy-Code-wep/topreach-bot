@@ -3694,7 +3694,7 @@ def ai_support_reply(uid, cid, user_text):
         response = requests.post(
             "https://api.groq.com/openai/v1/chat/completions",
             headers={"Authorization": "Bearer " + api_key, "Content-Type": "application/json"},
-            json={"model": "llama-3.1-8b-instant", "messages": messages, "temperature": 0.3, "max_tokens": 500},
+            json={"model": "openai/gpt-oss-20b", "messages": messages, "temperature": 0.3, "max_tokens": 500},
             timeout=(5, 18),
         )
         if response.status_code == 429:
