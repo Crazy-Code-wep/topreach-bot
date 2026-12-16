@@ -2041,11 +2041,6 @@ def customer_smm_api():
     if action == "add":
         sid = str(payload.get("service", "")).strip()
         link = str(payload.get("link", payload.get("url", ""))).strip()
-        try:
-            qty_num = float(payload.get("quantity", 0))
-            qty = int(qty_num)
-        except (TypeError, ValueError):
-            return api_json_error("Invalid quantity")
         is_custom_comments = False
         if not sid or not link:
             return api_json_error("service and link are required")
