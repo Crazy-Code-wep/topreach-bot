@@ -2082,6 +2082,29 @@ def customer_smm_api():
         if not order:
             return api_json_error("Order not found", 404)
         if action == "status":
+            # When the order was accepted by PDSMMPANEL, return its live status
+            # instead of only echoing the last locally saved state.
+            supplier_id = str(order.get("supplier_order_id", "")).strip()
+            if supplier_id and order.get("supplier") == "pdsmmpanel":
+                try:
+                    provider_result = supplier_request("status", order=supplier_id)
+                    if not isinstance(provider_result, dict):
+                        raise ValueError("Supplier returned an unexpected status response.")
+                    info = provider_result
+                    if "status" not in info and supplier_id in provider_result:
+                        info = provider_result.get(supplier_id, {})
+                    if not isinstance(info, dict) or info.get("error") or "status" not in info:
+                        raise ValueError(str(info.get("error", "Supplier status response is incomplete.")) if isinstance(info, dict) else "Supplier status response is incomplete.")
+                    return jsonify({
+                        "charge": str(order.get("api_total_currency", amount_from_egp(order.get("total", 0), order.get("currency", "EGP")))),
+                        "currency": order.get("currency", "EGP"),
+                        "start_count": str(info.get("start_count", order.get("start_count", ""))),
+                        "status": str(info.get("status", "Unknown")),
+                        "remains": str(info.get("remains", order.get("remains", 0)))
+                    })
+                except Exception as exc:
+                    return api_json_error(str(exc)[:300], 502)
+
             status_map = {
                 "pending": "Pending", "waiting_supplier": "Pending",
                 "processing": "In progress", "completed": "Completed",
@@ -2094,8 +2117,7 @@ def customer_smm_api():
                 "currency": order.get("currency", "EGP"),
                 "start_count": str(order.get("start_count", "")),
                 "status": status,
-                "remains": str(order.get("remains", 0)),
-                "currency": "EGP"
+                "remains": str(order.get("remains", 0))
             })
         supplier_id = str(order.get("supplier_order_id", "")).strip()
         if not supplier_id or order.get("supplier") != "pdsmmpanel":
