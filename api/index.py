@@ -1228,7 +1228,7 @@ def import_all_supplier_services(replace_all=False):
                 "cost": cost_egp,
                 "min": minimum,
                 "max": maximum,
-                "desc": str(provider.get("description") or provider.get("Description") or provider.get("desc") or "").strip()[:1500] or f"خدمة تزويد متاحة عبر TopReach.",
+                "desc": str(provider.get("description") or provider.get("Description") or provider.get("desc") or "").strip()[:1500],
                 "supplier_provider_description": str(provider.get("description") or provider.get("Description") or provider.get("desc") or "").strip()[:1500],
                 "provider_type": raw_type,
                 "refill": bool(provider.get("refill", False)),
@@ -1266,7 +1266,7 @@ def import_all_supplier_services(replace_all=False):
             "supplier_rate_usd": rate_usd,
             "min": minimum,
             "max": maximum,
-            "desc": str(provider.get("description") or provider.get("Description") or provider.get("desc") or "").strip()[:1500] or "خدمة تزويد متاحة عبر TopReach.",
+            "desc": str(provider.get("description") or provider.get("Description") or provider.get("desc") or "").strip()[:1500],
             "supplier_provider_description": str(provider.get("description") or provider.get("Description") or provider.get("desc") or "").strip()[:1500],
             "hidden": not supported_default,
             "supplier": "pdsmmpanel",
@@ -1312,6 +1312,29 @@ def import_all_supplier_services(replace_all=False):
         actual_ids = [str(x.get("supplier_service_id") or "") for x in stored] if isinstance(stored, list) else []
         if not isinstance(stored, list) or len(stored) != len(services) or actual_ids != expected_ids:
             raise RuntimeError("Persisted product catalog does not match the imported catalog.")
+
+        # Verify saved limits and provider descriptions for every linked service.
+        expected_by_id = {
+            str(row.get("service") or "").strip(): row
+            for row in catalog
+            if isinstance(row, dict) and str(row.get("service") or "").strip()
+        }
+        for saved in stored:
+            sid = str(saved.get("supplier_service_id") or "").strip()
+            provider = expected_by_id.get(sid)
+            if not provider:
+                continue
+            try:
+                saved_min, saved_max = int(saved.get("min")), int(saved.get("max"))
+                provider_min, provider_max = int(provider.get("min")), int(provider.get("max"))
+            except (TypeError, ValueError, OverflowError):
+                raise RuntimeError("Invalid saved/provider limits for service " + sid)
+            if saved_min != provider_min or saved_max != provider_max:
+                raise RuntimeError("Saved limits differ from live provider limits for service " + sid)
+            provider_desc = str(provider.get("description") or provider.get("Description") or provider.get("desc") or "").strip()[:1500]
+            saved_desc = str(saved.get("supplier_provider_description") or "").strip()[:1500]
+            if saved_desc != provider_desc:
+                raise RuntimeError("Saved description differs from live provider description for service " + sid)
     except Exception as exc:
         REDIS_DOWN = True
         raise RuntimeError("فشل التحقق من حفظ المنتجات فعليًا في قاعدة البيانات؛ لم نعلن اكتمال الاستيراد. " + type(exc).__name__)
@@ -1735,7 +1758,7 @@ def service_card(s, uid=None):
     # Hide internal supplier identifiers and wholesale markup from customers.
     internal_markers = ("خدمة مستوردة", "pdsmmpanel", "زيادة سعر افتراضية", "معرف المورد")
     if any(marker.lower() in desc.lower() for marker in internal_markers):
-        desc = "خدمة تزويد متاحة عبر TopReach."
+        desc = ""
     # Only expose a provider code when this exact ID exists in a freshly fetched
     # PDSMMPANEL catalog. Legacy/local IDs must never be presented as supplier IDs.
     service_code = str(s.get("supplier_service_id") or "").strip()
@@ -1748,7 +1771,7 @@ def service_card(s, uid=None):
     code_line = f"🆔 <b>كود الخدمة:</b> <code>{esc(service_code)}</code>\n" if verified_provider_code else ""
     average_time = format_average_time(s.get("average_time"))
     average_time_line = f"⏱ <b>متوسط وقت التنفيذ:</b> {esc(average_time)}\n" if average_time else ""
-    return f"━━━━━━━━━━━━━━\n{plat_emoji(s['platform'])} <b>{esc(s['name'])}</b>\n━━━━━━━━━━━━━━\n\n{code_line}📱 <b>المنصة:</b> {esc(ar_platform(s['platform']))}\n📂 <b>القسم:</b> {esc(s.get('sub', ''))}\n💰 <b>السعر لكل 1000:</b> {esc(shown_price)}\n📊 <b>الحد:</b> من {esc(s.get('min', 1))} لـ {esc(s.get('max', 100000))}\n{average_time_line}\n📝 <b>الوصف:</b>\n{esc(desc)}\n\n⚠ تأكد من صحة الرابط قبل الطلب.\n\n📌 <b>ملاحظات هامة:</b>\n• لا تقم بتقديم طلب آخر على نفس الرابط حتى يتم إكمال الطلب الحالي بالكامل.\n• إذا واجهت أي مشاكل، يرجى الاتصال بفريق الدعم لدينا للحصول على المساعدة.\n• لا تطلب محتوىً لحسابات خاصة أو روابط خاصة. لن تتم معالجة طلبات المحتوى الخاص، وقد لا تكون مؤهلة للاسترداد.\n\nلأي استفسار، يُرجى التواصل مع {support_link()}."
+    return f"━━━━━━━━━━━━━━\n{plat_emoji(s['platform'])} <b>{esc(s['name'])}</b>\n━━━━━━━━━━━━━━\n\n{code_line}📱 <b>المنصة:</b> {esc(ar_platform(s['platform']))}\n📂 <b>القسم:</b> {esc(s.get('sub', ''))}\n💰 <b>السعر لكل 1000:</b> {esc(shown_price)}\n📊 <b>الحد:</b> من {esc(s.get('min', 1))} لـ {esc(s.get('max', 100000))}\n{average_time_line}\n📝 <b>الوصف:</b>\n{esc(desc or "المورد لم يرسل وصفًا لهذه الخدمة")}\n\n⚠ تأكد من صحة الرابط قبل الطلب.\n\n📌 <b>ملاحظات هامة:</b>\n• لا تقم بتقديم طلب آخر على نفس الرابط حتى يتم إكمال الطلب الحالي بالكامل.\n• إذا واجهت أي مشاكل، يرجى الاتصال بفريق الدعم لدينا للحصول على المساعدة.\n• لا تطلب محتوىً لحسابات خاصة أو روابط خاصة. لن تتم معالجة طلبات المحتوى الخاص، وقد لا تكون مؤهلة للاسترداد.\n\nلأي استفسار، يُرجى التواصل مع {support_link()}."
 @log_slow("platform_menu_build")
 def plats_kb(prefix="plat:"):
     kb = []; row = []
