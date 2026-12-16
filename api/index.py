@@ -1799,13 +1799,19 @@ def format_average_time(value):
 def service_card(s, uid=None):
     currency = user_currency(uid) if uid is not None else "EGP"
     shown_price = money(s.get("price", 0), currency)
-    # Prefer the supplier-provided Description for SMMXServer services; keep the local description as fallback.
-    desc_source = s.get("supplier_provider_description") if s.get("supplier") == "smmxserver" else s.get("desc")
-    desc = str(desc_source or s.get("desc", "") or "").strip()
-    # Hide internal supplier identifiers and wholesale markup from customers.
+    # For SMMXServer, use the supplier's description when present.
+    # The TopReach sentence is only a display fallback when the supplier has no description.
     internal_markers = ("خدمة مستوردة", "smmxserver", "زيادة سعر افتراضية", "معرف المورد")
-    if any(marker.lower() in desc.lower() for marker in internal_markers):
-        desc = ""
+    if s.get("supplier") == "smmxserver":
+        provider_desc = str(s.get("supplier_provider_description") or "").strip()
+        local_desc = str(s.get("desc") or "").strip()
+        if not provider_desc and local_desc and not any(marker.lower() in local_desc.lower() for marker in internal_markers):
+            provider_desc = local_desc
+        desc = provider_desc
+    else:
+        desc = str(s.get("desc") or "").strip()
+        if any(marker.lower() in desc.lower() for marker in internal_markers):
+            desc = ""
     # Only expose a provider code when this exact ID exists in a freshly fetched
     # SMMXServer catalog. Legacy/local IDs must never be presented as supplier IDs.
     service_code = str(s.get("supplier_service_id") or "").strip()
