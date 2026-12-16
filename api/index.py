@@ -1124,11 +1124,16 @@ def import_all_supplier_services(replace_all=False):
     cfg = supplier_cfg()
     fetched_at = int(cfg.get("services_fetched_at", 0) or 0)
     if not fetched_at or time.time() - fetched_at > 86400:
-        return 0, 0, 0, 0, 0, 0, 0
+        raise ValueError("قائمة المورد غير محدثة. اضغط «جلب خدمات المورد» أولًا، ثم أعد الاستيراد.")
 
     catalog = db_get("topreach:supplier:pdsmmpanel:services", [])
     if not isinstance(catalog, list) or not catalog:
-        return 0, 0, 0, 0, 0, 0, 0
+        raise ValueError("قائمة خدمات المورد فارغة. لم يتم حذف أو استبدال أي منتج.")
+
+    # Never report a successful rebuild when Redis is unavailable: db_set()
+    # intentionally keeps a local fallback cache for normal bot operation.
+    if not redis or REDIS_DOWN:
+        raise RuntimeError("قاعدة البيانات غير متاحة؛ أوقفنا الاستيراد حتى لا تظهر المنتجات وكأنها حُفظت وهي غير محفوظة.")
 
     # A full rebuild intentionally discards every existing product, including
     # manually-created products. Customer accounts, balances and order history
@@ -1281,11 +1286,39 @@ def import_all_supplier_services(replace_all=False):
     if custom_changed:
         save_custom(custom)
     save_services(services)
+
+    # A clean catalog rebuild must not inherit old hidden/deleted category flags,
+    # otherwise freshly imported services can remain invisible to customers.
+    if replace_all:
+        save_hidden([])
+        save_hidden_subs([])
+        save_deleted([])
+
+    if REDIS_DOWN or not redis:
+        raise RuntimeError("تعذر حفظ كتالوج المنتجات في قاعدة البيانات. لم يتم تأكيد نجاح الاستيراد.")
+
+    # Verify the persisted product list, not only the in-process cache.
+    try:
+        stored = _db_backend_get("topreach:services")
+        if isinstance(stored, bytes):
+            stored = stored.decode("utf-8")
+        if isinstance(stored, str):
+            stored = json.loads(stored)
+        expected_ids = [str(x.get("supplier_service_id") or "") for x in services]
+        actual_ids = [str(x.get("supplier_service_id") or "") for x in stored] if isinstance(stored, list) else []
+        if not isinstance(stored, list) or len(stored) != len(services) or actual_ids != expected_ids:
+            raise RuntimeError("Persisted product catalog does not match the imported catalog.")
+    except Exception as exc:
+        REDIS_DOWN = True
+        raise RuntimeError("فشل التحقق من حفظ المنتجات فعليًا في قاعدة البيانات؛ لم نعلن اكتمال الاستيراد. " + type(exc).__name__)
+
     cfg["default_margin_pct"] = 0.0
     cfg["minimum_profit_per_1000"] = 3.0
     cfg["api_minimum_profit_per_1000"] = 2.0
     cfg["bulk_imported_at"] = int(time.time())
     save_supplier_cfg(cfg)
+    if REDIS_DOWN:
+        raise RuntimeError("تم حفظ المنتجات لكن تعذر حفظ إعدادات المزامنة؛ راجع اتصال قاعدة البيانات.")
     return added, skipped, 0, activated, len(catalog), price_updated, auto_linked
 
 def api_settings_text():
