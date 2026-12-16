@@ -1228,6 +1228,8 @@ def import_all_supplier_services(replace_all=False):
                 "cost": cost_egp,
                 "min": minimum,
                 "max": maximum,
+                "desc": str(provider.get("description") or provider.get("Description") or provider.get("desc") or "").strip()[:1500] or f"خدمة تزويد متاحة عبر TopReach.",
+                "supplier_provider_description": str(provider.get("description") or provider.get("Description") or provider.get("desc") or "").strip()[:1500],
                 "provider_type": raw_type,
                 "refill": bool(provider.get("refill", False)),
                 "cancel": bool(provider.get("cancel", False)),
@@ -1264,7 +1266,8 @@ def import_all_supplier_services(replace_all=False):
             "supplier_rate_usd": rate_usd,
             "min": minimum,
             "max": maximum,
-            "desc": f"خدمة مستوردة من PDSMMPANEL | معرف المورد: {sid}",
+            "desc": str(provider.get("description") or provider.get("Description") or provider.get("desc") or "").strip()[:1500] or "خدمة تزويد متاحة عبر TopReach.",
+            "supplier_provider_description": str(provider.get("description") or provider.get("Description") or provider.get("desc") or "").strip()[:1500],
             "hidden": not supported_default,
             "supplier": "pdsmmpanel",
             "supplier_service_id": sid,
@@ -1957,6 +1960,7 @@ def customer_smm_api():
                 "service": str(item.get("id")), "name": str(item.get("name", "")),
                 "type": str(item.get("provider_type", item.get("api_type", "Default"))),
                 "category": f"{item.get('platform','')} - {item.get('sub','')}",
+                "description": str(item.get("desc") or item.get("supplier_provider_description") or ""),
                 "rate": rate, "min": minimum, "max": maximum,
                 **({"average_time": str(item.get("average_time")).strip()} if str(item.get("average_time") or "").strip() else {}),
                 "refill": bool(item.get("refill", False)),
@@ -2834,7 +2838,7 @@ def handle_cb(uid, cid, mid, data):
                 except (TypeError, ValueError, OverflowError):
                     invalid_limits += 1
                     continue
-                entry = {"service":str(x.get("service")),"name":str(x.get("name","")),"type":str(x.get("type","")),"category":str(x.get("category","")),"rate":str(x.get("rate","0")),"min":minimum,"max":maximum,"refill":bool(x.get("refill",False)),"cancel":bool(x.get("cancel",False))}
+                entry = {"service":str(x.get("service")),"name":str(x.get("name","")),"type":str(x.get("type","")),"category":str(x.get("category","")),"description":str(x.get("description") or x.get("Description") or x.get("desc") or "").strip()[:1500],"rate":str(x.get("rate","0")),"min":minimum,"max":maximum,"refill":bool(x.get("refill",False)),"cancel":bool(x.get("cancel",False))}
                 average_time = str(x.get("average_time") or "").strip()
                 if average_time:
                     entry["average_time"] = average_time
@@ -2908,6 +2912,7 @@ def handle_cb(uid, cid, mid, data):
                     "name": str(row.get("name") or ""),
                     "type": str(row.get("type") or ""),
                     "category": str(row.get("category") or ""),
+                    "description": str(row.get("description") or row.get("Description") or row.get("desc") or "").strip()[:1500],
                     "rate": str(row.get("rate")),
                     "min": int(minimum_f),
                     "max": int(maximum_f),
@@ -3048,6 +3053,9 @@ def handle_cb(uid, cid, mid, data):
         average_time = str(x.get("average_time") or "").strip()
         if average_time:
             txt += f"\n⏱ متوسط وقت التنفيذ: {esc(average_time)}"
+        provider_description = str(x.get("description") or x.get("Description") or x.get("desc") or "").strip()
+        if provider_description:
+            txt += f"\n\n📝 <b>Description:</b>\n{esc(provider_description[:1500])}"
         txt+=f"\n📊 الحدود: {x.get('min')} - {x.get('max')}"
         edit(cid,mid,txt,[[{"text":"➕ استيراد كخدمة جديدة","callback_data":f"api_import:{sid}"}],[{"text":"🔗 ربط بخدمة موجودة","callback_data":f"api_link_page:{sid}:0"}],[{"text":"⬅ قائمة الخدمات","callback_data":"api_page:0"}]])
     elif data.startswith("api_link_page:"):
