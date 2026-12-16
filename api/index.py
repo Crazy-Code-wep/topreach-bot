@@ -2092,7 +2092,7 @@ def customer_smm_api():
         order = {
             "no": no, "uid": uid, "sid": sid, "name": item.get("name", ""),
             "link": link, "qty": qty, "total": total,
-            **({"comments": "\\n".join(comments)} if is_custom_comments else {}),
+            **({"comments": "\n".join(comments)} if is_custom_comments else {}),
             "estimated_cost": round(float(item.get("cost", 0) or 0) * qty / 1000, 2),
             "actual_cost": None, "profit": None, "supplier": item.get("supplier", "manual"),
             "supplier_service_id": item.get("supplier_service_id", ""),
