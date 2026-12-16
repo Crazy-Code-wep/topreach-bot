@@ -1241,7 +1241,8 @@ def import_all_supplier_services(replace_all=False):
             custom_changed = True
         sub = ar_service_text(raw_sub)[:40]
         average_time = str(provider.get("average_time") or "").strip()
-        supported_default = raw_type.lower() == "default"
+        service_kind = "custom_comments" if raw_type.strip().lower() in ("custom comments", "custom comment", "comments", "comment") else ("default" if raw_type.strip().lower() == "default" else "unsupported")
+        supported_default = service_kind in ("default", "custom_comments")
 
         if linked:
             # Preserve deliberate admin hiding; clear only import/review hiding
@@ -1723,8 +1724,20 @@ def language_menu(cid):
            {"text":"🇬🇧 English","callback_data":"lang_set:en"}],
           [{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]])
 
+def service_provider_kind(s):
+    raw = str(s.get("provider_type", s.get("api_type", "Default")) or "Default").strip().lower()
+    if raw in ("custom comments", "custom comment", "comments", "comment"):
+        return "custom_comments"
+    return "default" if raw == "default" else "unsupported"
+
 def service_input_type(s):
     return "username" if str(s.get("input_type", "link")).lower() in ("username", "id", "user", "identifier") else "link"
+
+def normalize_custom_comments(value):
+    if not isinstance(value, str):
+        return []
+    return [line.strip() for line in value.replace("\\r\\n", "\\n").replace("\\r", "\\n").split("\\n") if line.strip()]
+
 def service_input_prompt(s):
     pl = canonical_platform(s.get("platform", ""))
     if service_input_type(s) == "username":
@@ -2033,11 +2046,23 @@ def customer_smm_api():
             qty = int(qty_num)
         except (TypeError, ValueError):
             return api_json_error("Invalid quantity")
-        if not sid or not link or qty <= 0 or qty_num != qty:
-            return api_json_error("service, link and a whole-number quantity are required")
+        is_custom_comments = False
+        if not sid or not link:
+            return api_json_error("service and link are required")
         item = next((x for x in services if str(x.get("id")) == sid and not x.get("hidden")), None)
         if not item:
             return api_json_error("Service not found or not available", 404)
+        is_custom_comments = service_provider_kind(item) == "custom_comments"
+        comments = normalize_custom_comments(str(payload.get("comments") or "")) if is_custom_comments else []
+        try:
+            qty_num = float(payload.get("quantity", len(comments) if is_custom_comments else 0))
+            qty = int(qty_num)
+        except (TypeError, ValueError):
+            return api_json_error("Invalid quantity")
+        if qty <= 0 or qty_num != qty:
+            return api_json_error("A whole-number quantity is required")
+        if is_custom_comments and (not comments or len(comments) != qty):
+            return api_json_error("For Custom Comments, send one comment per line and quantity must equal the number of comments")
         try:
             minimum, maximum = int(item.get("min", 1)), int(item.get("max", 100000))
             unit_price = api_reseller_unit_price(item)
@@ -2072,6 +2097,7 @@ def customer_smm_api():
         order = {
             "no": no, "uid": uid, "sid": sid, "name": item.get("name", ""),
             "link": link, "qty": qty, "total": total,
+            **({"comments": "\\n".join(comments)} if is_custom_comments else {}),
             "estimated_cost": round(float(item.get("cost", 0) or 0) * qty / 1000, 2),
             "actual_cost": None, "profit": None, "supplier": item.get("supplier", "manual"),
             "supplier_service_id": item.get("supplier_service_id", ""),
@@ -2085,11 +2111,19 @@ def customer_smm_api():
         save_all_order(dict(order))
 
         cfg = supplier_cfg()
-        if cfg.get("mode") == "automatic" and item.get("supplier") == "smmxserver" and item.get("api_enabled") and item.get("supplier_service_id") and str(item.get("provider_type") or "Default").strip().lower() == "default":
+        if cfg.get("mode") == "automatic" and item.get("supplier") == "smmxserver" and item.get("api_enabled") and item.get("supplier_service_id") and service_provider_kind(item) in ("default", "custom_comments"):
             try:
                 if not supplier_service_is_current(item.get("supplier_service_id")):
                     raise ValueError("معرف خدمة المورد غير موجود في أحدث قائمة SMMXServer. تم إيقاف الإرسال لحماية الطلب.")
-                result = supplier_request("add", service=str(item.get("supplier_service_id")), link=link, quantity=qty)
+                add_params = {"service": str(item.get("supplier_service_id")), "link": link}
+                if service_provider_kind(item) == "custom_comments":
+                    comments = normalize_custom_comments(str(payload.get("comments") or ""))
+                    if len(comments) != qty:
+                        raise ValueError("Custom comments count must match quantity")
+                    add_params["comments"] = "\\n".join(comments)
+                else:
+                    add_params["quantity"] = qty
+                result = supplier_request("add", **add_params)
                 if not isinstance(result, dict) or not result.get("order"):
                     raise ValueError(str(result.get("error", "Supplier did not return an order ID")) if isinstance(result, dict) else "Unexpected supplier response")
                 all_orders = get_list("topreach:all_orders")
@@ -3089,7 +3123,7 @@ def handle_cb(uid, cid, mid, data):
         except (TypeError,ValueError):
             edit(cid,mid,"⚠️ لا يمكن الربط قبل تحديد سعر الدولار والتأكد من بيانات المورد."); return
         provider_type=str(provider.get("type") or "Default")
-        local.update({"supplier":"smmxserver","supplier_service_id":sid,"supplier_rate_usd":rate,"cost":cost,"price":supplier_sale_price(cost, minimum_profit=3.0),"min":minimum,"max":maximum,"provider_type":provider_type,"refill":bool(provider.get("refill",False)),"cancel":bool(provider.get("cancel",False)),"api_enabled":provider_type.strip().lower() == "default","hidden":provider_type.strip().lower() != "default","needs_review":provider_type.strip().lower() != "default","supplier_price_mode":"auto","supplier_linked_at":int(time.time())})
+        local.update({"supplier":"smmxserver","supplier_service_id":sid,"supplier_rate_usd":rate,"cost":cost,"price":supplier_sale_price(cost, minimum_profit=3.0),"min":minimum,"max":maximum,"provider_type":provider_type,"refill":bool(provider.get("refill",False)),"cancel":bool(provider.get("cancel",False)),"api_enabled":service_provider_kind({"provider_type": provider_type}) in ("default", "custom_comments"),"hidden":service_provider_kind({"provider_type": provider_type}) == "unsupported","needs_review":service_provider_kind({"provider_type": provider_type}) == "unsupported","supplier_price_mode":"auto","supplier_linked_at":int(time.time())})
         local["desc"]=(str(local.get("desc") or "")[:350]+f"\nربط SMMXServer من تقرير المطابقة: {sid}").strip()
         save_services(services)
         edit(cid,mid,f"✅ <b>تم الربط بنجاح</b>\nالخدمة: {esc(local.get('name'))} (#{esc(local_id)})\nكود المورد: <code>{esc(sid)}</code>\nتكلفة المورد: {cost:.4f} ج / 1000\nسعر العميل الجديد: {float(local.get('price',0) or 0):.2f} ج / 1000",[[{"text":"⬅ تقرير المطابقة","callback_data":"match_report:0"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
@@ -3163,9 +3197,9 @@ def handle_cb(uid, cid, mid, data):
         target["provider_type"]=provider_type
         target["refill"]=bool(provider.get("refill",False))
         target["cancel"]=bool(provider.get("cancel",False))
-        target["api_enabled"]=provider_type.strip().lower() == "default"
-        target["hidden"]=provider_type.strip().lower() != "default"
-        target["needs_review"]=provider_type.strip().lower() != "default"
+        target["api_enabled"]=service_provider_kind({"provider_type": provider_type}) in ("default", "custom_comments")
+        target["hidden"]=service_provider_kind({"provider_type": provider_type}) == "unsupported"
+        target["needs_review"]=service_provider_kind({"provider_type": provider_type}) == "unsupported"
         target["supplier_price_mode"]="auto"
         target["supplier_linked_at"]=int(time.time())
         target["desc"]=(str(target.get("desc") or "")[:350]+f"\nربط SMMXServer: {sid}").strip()
@@ -3315,16 +3349,22 @@ def handle_cb(uid, cid, mid, data):
         if avail < total: edit(cid, mid, f"❌ رصيدك مش كافي.\nالمتاح: {esc(money(avail, cur))}\nالمطلوب: {esc(money(total, cur))}"); return
         u["topup"] -= total; u["held"] = u.get("held", 0) + total; save_user(u)
         no = next_no()
-        ord_obj = {"no": no, "uid": uid, "sid": st["sid"], "name": s["name"], "link": st["link"], "qty": st["qty"], "total": total, "estimated_cost": round(float(s.get("cost", 0)) * st["qty"] / 1000, 2), "actual_cost": None, "profit": None, "supplier": s.get("supplier", "manual"), "supplier_service_id": s.get("supplier_service_id", ""), "api_enabled": False, "supplier_order_id": "", "status": "pending", "currency": cur}
+        ord_obj = {"no": no, "uid": uid, "sid": st["sid"], "name": s["name"], "link": st["link"], "qty": st["qty"], "total": total,
+            **({"comments": st.get("comments", "")} if service_provider_kind(s) == "custom_comments" else {}), "estimated_cost": round(float(s.get("cost", 0)) * st["qty"] / 1000, 2), "actual_cost": None, "profit": None, "supplier": s.get("supplier", "manual"), "supplier_service_id": s.get("supplier_service_id", ""), "api_enabled": False, "supplier_order_id": "", "status": "pending", "currency": cur}
         lst = get_list("topreach:pending_orders"); lst.append(ord_obj); save_list("topreach:pending_orders", lst)
         save_all_order(dict(ord_obj))
         clear_state(uid); edit(cid, mid, f"⏳ <b>تم استلام طلبك #{no} بنجاح، وجارٍ تجهيز طلبك.</b>\n\n🛒 {esc(s['name'])}\n🔗 {esc(st['link'])}\n📊 الكمية: {esc(st['qty'])}\n💰 المبلغ المحجوز: {esc(money(total, cur))}")
         cfg=supplier_cfg()
-        if cfg.get("mode")=="automatic" and s.get("supplier")=="smmxserver" and s.get("api_enabled") and s.get("supplier_service_id") and str(s.get("provider_type") or "Default").strip().lower() == "default":
+        if cfg.get("mode")=="automatic" and s.get("supplier")=="smmxserver" and s.get("api_enabled") and s.get("supplier_service_id") and service_provider_kind(s) in ("default", "custom_comments"):
             try:
                 if not supplier_service_is_current(s.get("supplier_service_id")):
                     raise ValueError("معرف خدمة المورد غير موجود في أحدث قائمة SMMXServer. تم إيقاف الإرسال لحماية الطلب.")
-                result=supplier_request("add",service=str(s.get("supplier_service_id")),link=st["link"],quantity=int(st["qty"]))
+                add_params = {"service": str(s.get("supplier_service_id")), "link": st["link"]}
+                if service_provider_kind(s) == "custom_comments":
+                    add_params["comments"] = st.get("comments", "")
+                else:
+                    add_params["quantity"] = int(st["qty"])
+                result=supplier_request("add", **add_params)
                 if isinstance(result,dict) and result.get("order"):
                     orders=get_list("topreach:all_orders")
                     for z in orders:
@@ -3352,7 +3392,7 @@ def handle_cb(uid, cid, mid, data):
                 send(cid,f"⏳ تم استلام طلبك #{no}، لكن تعذر تأكيد بدء التنفيذ حاليًا. طلبك قيد المراجعة، ورصيدك ما زال محجوزًا لحين تحديث الحالة.")
                 send(ADMIN_ID,f"⚠️ تعذر تأكيد إرسال الطلب #{no} عبر API.\nالسبب: {esc(str(e)[:300])}\nراجع الطلب في لوحة الأدمن وحالة المورد قبل إعادة الإرسال.")
         else:
-            if s.get("supplier") == "smmxserver" and str(s.get("provider_type") or "Default").strip().lower() != "default":
+            if s.get("supplier") == "smmxserver" and service_provider_kind(s) == "unsupported":
                 send(ADMIN_ID, f"⚠️ الخدمة #{esc(s.get('supplier_service_id'))} من نوع {esc(s.get('provider_type'))} غير مدعومة تلقائيًا ببيانات Add Order المتاحة. الطلب محفوظ للتنفيذ اليدوي.")
             send(ADMIN_ID, f"📦 <b>طلب تزويد جديد #{no}</b>\n\n🛒 {esc(s['name'])}\n🔑 كود الخدمة لدى المزود: <code>{esc(s.get('supplier_service_id') or 'غير مربوط')}</code>\n🔗 {esc(st['link'])}\n📊 {esc(st['qty'])}\n💰 {esc(total)} ج\n🆔 {esc(uid)}")
     elif data == "cancel_order": clear_state(uid); edit(cid, mid, "❌ اتلغى الطلب.")
@@ -3560,7 +3600,7 @@ def handle_text(uid, cid, text):
         nid=str(max([int(z.get("id",999)) for z in servs if str(z.get("id"," ")).isdigit()]+[999])+1)
         provider_type = str(x.get("type") or "Default")
         provider_description = str(x.get("description") or x.get("Description") or x.get("desc") or "").strip()[:1500]
-        imported_service = {"id":nid,"name":name,"platform":platform,"sub":imported_sub,"price":v,"cost":supplier_rate_egp(provider_rate),"supplier_rate_usd":provider_rate,"min":provider_min,"max":provider_max,"desc":provider_description or f"خدمة مستوردة من SMMXServer | النوع: {ar_service_text(provider_type)} | ID: {sid}","supplier_provider_description":provider_description,"hidden":True,"supplier":"smmxserver","supplier_service_id":sid,"provider_type":provider_type,"refill":bool(x.get("refill",False)),"cancel":bool(x.get("cancel",False)),"api_enabled":provider_type.strip().lower() == "default","needs_review":True}
+        imported_service = {"id":nid,"name":name,"platform":platform,"sub":imported_sub,"price":v,"cost":supplier_rate_egp(provider_rate),"supplier_rate_usd":provider_rate,"min":provider_min,"max":provider_max,"desc":provider_description or f"خدمة مستوردة من SMMXServer | النوع: {ar_service_text(provider_type)} | ID: {sid}","supplier_provider_description":provider_description,"hidden":True,"supplier":"smmxserver","supplier_service_id":sid,"provider_type":provider_type,"refill":bool(x.get("refill",False)),"cancel":bool(x.get("cancel",False)),"api_enabled":service_provider_kind({"provider_type": provider_type}) in ("default", "custom_comments"),"needs_review":service_provider_kind({"provider_type": provider_type}) == "unsupported"}
         average_time = str(x.get("average_time") or "").strip()
         if average_time:
             imported_service["average_time"] = average_time
@@ -3605,6 +3645,27 @@ def handle_text(uid, cid, text):
         st["link"] = value; st["input_type"] = service_input_type(s); st["step"] = "order_qty"; save_state(uid, st)
         s = next((x for x in get_services() if x["id"] == st["sid"]), None)
         send(cid, f"✅ تمام.\n\nاكتب الكمية (من {esc(s.get('min', 1))} لـ {esc(s.get('max', 100000))}):")
+    elif step == "order_comments":
+        s = next((x for x in get_services() if x["id"] == st.get("sid")), None)
+        if not s or s.get("hidden") or service_provider_kind(s) != "custom_comments":
+            send(cid, "الخدمة مش موجودة أو لم تعد تدعم التعليقات المخصصة."); clear_state(uid); return
+        comments = normalize_custom_comments(text)
+        if not comments:
+            send(cid, "❌ اكتب تعليقًا واحدًا على الأقل، كل تعليق في سطر منفصل."); return
+        qty = len(comments)
+        if qty < int(s.get("min", 1)) or qty > int(s.get("max", 100000)):
+            send(cid, f"❌ عدد التعليقات لازم يكون من {esc(s.get('min', 1))} لـ {esc(s.get('max', 100000))}.\\nعدد التعليقات الحالي: {qty}")
+            return
+        st["comments"] = "\\n".join(comments)
+        st["qty"] = qty
+        st["step"] = "order_confirm"
+        st["currency"] = user_currency(uid)
+        save_state(uid, st)
+        total = round(s["price"] * qty / 1000, 2)
+        shown_total = money(total, st["currency"])
+        preview = "\\n".join(f"• {esc(c)}" for c in comments[:10])
+        if len(comments) > 10: preview += f"\\n… وعدد {len(comments)-10} تعليقات أخرى"
+        send(cid, f"📋 <b>تأكيد طلب التعليقات</b>\\n\\n🛒 {esc(s['name'])}\\n🔗 الرابط: {esc(st['link'])}\\n💬 عدد التعليقات: {qty}\\n📝 التعليقات:\\n{preview}\\n\\n💰 الإجمالي: {esc(shown_total)}", [[{"text": "✅ تأكيد", "callback_data": "confirm_order"}, {"text": "❌ إلغاء", "callback_data": "cancel_order"}]])
     elif step == "order_qty":
         try: qty = int(float(text.strip()))
         except: send(cid, "اكتب رقم صحيح للكمية"); return
