@@ -753,6 +753,50 @@ def supplier_cfg():
     v = db_get("topreach:supplier:pdsmmpanel", {})
     return v if isinstance(v, dict) else {}
 def save_supplier_cfg(v): db_set("topreach:supplier:pdsmmpanel", v)
+
+def purge_legacy_supplier_data():
+    """One-time removal of legacy JTSMMPANEL data; preserve customers and wallet balances."""
+    marker = "topreach:migrations:pdsmmpanel_only_v1"
+    if db_get(marker, False):
+        return {"orders": 0, "refunded": 0, "services": 0}
+    all_orders = get_list("topreach:all_orders")
+    legacy_orders = [x for x in all_orders if isinstance(x, dict) and str(x.get("supplier", "")).strip().lower() == "jtsmmpanel"]
+    legacy_nos = {str(x.get("no")) for x in legacy_orders if x.get("no") is not None}
+    refunded_count = 0
+    for order in legacy_orders:
+        if str(order.get("status", "")).strip().lower() in ("completed", "refunded"):
+            continue
+        uid = str(order.get("uid", "")).strip()
+        if not uid:
+            continue
+        try:
+            amount = max(0.0, float(order.get("total", 0) or 0))
+            if amount <= 0:
+                continue
+            user = get_user(uid)
+            held = max(0.0, float(user.get("held", 0) or 0))
+            refund = min(amount, held)
+            if refund > 0:
+                user["held"] = round(max(0.0, held - refund), 2)
+                user["topup"] = round(float(user.get("topup", 0) or 0) + refund, 2)
+                rows = user.get("orders", [])
+                if isinstance(rows, list):
+                    user["orders"] = [row for row in rows if not (isinstance(row, dict) and str(row.get("no")) in legacy_nos)]
+                save_user(user)
+                refunded_count += 1
+        except (TypeError, ValueError):
+            continue
+    save_list("topreach:all_orders", [x for x in all_orders if not (isinstance(x, dict) and str(x.get("supplier", "")).strip().lower() == "jtsmmpanel")])
+    pending = get_list("topreach:pending_orders")
+    save_list("topreach:pending_orders", [x for x in pending if not (isinstance(x, dict) and (str(x.get("supplier", "")).strip().lower() == "jtsmmpanel" or str(x.get("no")) in legacy_nos))])
+    services = get_services()
+    retained = [x for x in services if isinstance(x, dict) and x.get("supplier") == "pdsmmpanel"]
+    removed_services = len(services) - len(retained)
+    save_services(retained)
+    for key in ("topreach:supplier:jtsmmpanel", "topreach:supplier:jtsmmpanel:services", "topreach:jtsmmpanel:services"):
+        db_set(key, None)
+    db_set(marker, True)
+    return {"orders": len(legacy_orders), "refunded": refunded_count, "services": removed_services}
 def supplier_request(action, **params):
     cfg = supplier_cfg()
     key = str(cfg.get("api_key", "")).strip()
@@ -1049,8 +1093,8 @@ def unmatched_local_services():
     # Existing orders keep their historical supplier IDs in their own order records.
     return [
         z for z in get_services()
-        if z.get("supplier") == "jtsmmpanel"
-        or (z.get("supplier") not in ("pdsmmpanel", "jtsmmpanel") and not str(z.get("supplier_service_id") or "").strip())
+        if z.get("supplier") != "pdsmmpanel"
+        and not str(z.get("supplier_service_id") or "").strip()
     ]
 
 def import_all_supplier_services():
@@ -1610,7 +1654,7 @@ def service_card(s, uid=None):
     shown_price = money(s.get("price", 0), currency)
     desc = str(s.get("desc", "") or "").strip()
     # Hide internal supplier identifiers and wholesale markup from customers.
-    internal_markers = ("خدمة مستوردة", "pdsmmpanel", "jtsmmpanel", "زيادة سعر افتراضية", "معرف المورد")
+    internal_markers = ("خدمة مستوردة", "pdsmmpanel", "زيادة سعر افتراضية", "معرف المورد")
     if any(marker.lower() in desc.lower() for marker in internal_markers):
         desc = "خدمة تزويد متاحة عبر TopReach."
     service_code = str(s.get("supplier_service_id") or "").strip()
@@ -2516,12 +2560,9 @@ def handle_cb(uid, cid, mid, data):
             kb.append([{"text":"📨 تم إرسال الطلب للمورد / قيد التنفيذ", "callback_data":f"ao_proc:{no}"}])
             kb.append([{"text":"❌ إلغاء + رد الرصيد", "callback_data":f"ao_refund:{no}"}])
         elif x.get("status") == "processing":
-            is_supplier_order=x.get("supplier") in ("pdsmmpanel", "jtsmmpanel") and x.get("supplier_order_id")
+            is_supplier_order=x.get("supplier") == "pdsmmpanel" and x.get("supplier_order_id")
             if is_supplier_order:
-                if x.get("supplier") == "pdsmmpanel":
-                    kb.append([{"text":"🔄 استعلام حالة الطلب من المورد","callback_data":f"ao_api_status:{no}"}])
-                else:
-                    kb.append([{"text":"⚠️ طلب مورد قديم — راجع حالته لدى المورد السابق","callback_data":f"ao_view:{no}"}])
+                kb.append([{"text":"🔄 استعلام حالة الطلب من المورد","callback_data":f"ao_api_status:{no}"}])
                 if str(x.get("supplier_status","")).strip().lower() in ("canceled","cancelled","refunded","failed"):
                     kb.append([{"text":"↩️ رد رصيد العميل بعد إلغاء المورد","callback_data":f"ao_refund:{no}"}])
             else:
@@ -2583,7 +2624,7 @@ def handle_cb(uid, cid, mid, data):
         no=data[10:]; orders=get_list("topreach:all_orders"); x=next((z for z in orders if str(z.get('no'))==no),None)
         if not x or x.get("status") in ("completed", "refunded"):
             edit(cid,mid,"الطلب غير قابل للاسترداد أو تمت معالجته."); return
-        if x.get("supplier") in ("pdsmmpanel", "jtsmmpanel") and x.get("supplier_order_id") and str(x.get("supplier_status","")).strip().lower() not in ("canceled","cancelled","refunded","failed"):
+        if x.get("supplier") == "pdsmmpanel" and x.get("supplier_order_id") and str(x.get("supplier_status","")).strip().lower() not in ("canceled","cancelled","refunded","failed"):
             edit(cid,mid,"⚠️ لا يمكن رد رصيد العميل الآن: طلب المورد ما زال قائمًا، والتوثيق الذي أرسلته لا يحتوي على عملية إلغاء للطلب. استعلم عن الحالة أولًا أو راجع المورد يدويًا."); return
         u=get_user(str(x["uid"])); amount=float(x.get("total",0)); held=float(u.get("held",0))
         u["held"]=max(0,held-amount); u["topup"]=float(u.get("topup",0))+amount; save_user(u)
@@ -2647,6 +2688,7 @@ def handle_cb(uid, cid, mid, data):
             return
         edit(cid,mid,f"⏳ جاري استيراد ومزامنة {len(catalog)} خدمة من المورد...\nمن فضلك انتظر حتى تظهر نتيجة العملية.")
         try:
+            cleanup = purge_legacy_supplier_data()
             added, skipped, margin, activated, catalog_total, price_updated, auto_linked = import_all_supplier_services()
             current_total = len([x for x in get_services() if x.get("supplier") == "pdsmmpanel"])
             edit(cid,mid,f"✅ <b>اكتمل استيراد ومزامنة الخدمات</b>\n\n📥 خدمات المورد في القائمة: {catalog_total}\n🆕 خدمات جديدة تمت إضافتها: {added}\n🔗 خدمات موجودة تم ربطها تلقائيًا: {auto_linked}\n♻️ خدمات قديمة تم تفعيلها: {activated}\n💰 أسعار خدمات تم تحديثها: {price_updated}\n⏭ خدمات تم تخطيها (مكررة أو بياناتها غير صالحة): {skipped}\n📦 إجمالي خدمات المورد المحفوظة: {current_total}\n\n💰 طريقة التسعير: العميل العادي = تكلفة المورد + 3 ج / 1000، وموزع API = تكلفة المورد + 2 ج / 1000.\n👁 خدمات Default مدعومة ومفعّلة؛ الأنواع الأخرى مخفية لحين استكمال دعمها.",[[{"text":"🛍 إدارة الخدمات","callback_data":"admin_products"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
@@ -2774,7 +2816,7 @@ def handle_cb(uid, cid, mid, data):
         if not provider: edit(cid,mid,"خدمة المورد غير موجودة.",[[{"text":"⬅ قائمة المورد","callback_data":"api_page:0"}]]); return
         services=get_services()
         linked_ids={str(z.get("supplier_service_id")) for z in services if z.get("supplier")=="pdsmmpanel"}
-        choices=[z for z in services if z.get("supplier") == "jtsmmpanel" or (str(z.get("supplier_service_id") or "")=="" and z.get("supplier") != "pdsmmpanel")]
+        choices=[z for z in services if z.get("supplier") != "pdsmmpanel" and not str(z.get("supplier_service_id") or "").strip()]
         size=10; start=page*size; chunk=choices[start:start+size]
         kb=[]
         for item in chunk:
