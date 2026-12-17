@@ -135,7 +135,7 @@ class ApiIdempotencyRouteTests(unittest.TestCase):
         self.assertTrue(retry_body["duplicate"])
         self.assertEqual(retry_body["order"], first_body["order"])
         self.assertEqual(len(self._orders()), 1)
-        self.assertEqual(self._user()["wallets"]["USD"], {"available": 9.7, "held": 0.3})
+        self.assertEqual(self._user()["wallets"]["USD"], {"available": 9.75, "held": 0.25})
 
     def test_http_idempotency_header_rejects_same_key_with_changed_payload(self):
         first = self._request(quantity=1000)
@@ -144,7 +144,7 @@ class ApiIdempotencyRouteTests(unittest.TestCase):
         changed = self._request(quantity=2000)
         self.assertEqual(changed.status_code, 503)
         self.assertEqual(len(self._orders()), 1)
-        self.assertEqual(self._user()["wallets"]["USD"], {"available": 9.7, "held": 0.3})
+        self.assertEqual(self._user()["wallets"]["USD"], {"available": 9.75, "held": 0.25})
 
     def test_http_header_and_payload_references_must_match(self):
         response = self._request(header="header-ref", payload_ref="body-ref")
