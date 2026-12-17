@@ -1522,6 +1522,9 @@ if ARGV[2] == 'done' then
   end
   if type(user.wallets.EGP) ~= 'table' then user.wallets.EGP = {available=0, held=0} end
   if type(user.wallets.USD) ~= 'table' then user.wallets.USD = {available=0, held=0} end
+  if user.wallet_country_verified ~= true or tostring(user.wallet_currency or '') ~= currency then
+    return cjson.encode({ok=false,code='wallet_country_or_currency_unverified'})
+  end
   local current = tonumber(user.wallets[currency].available)
   if not current or current < 0 or current ~= current then
     return cjson.encode({ok=false,code='invalid_wallet_balance'})
