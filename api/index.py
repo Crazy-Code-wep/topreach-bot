@@ -1559,7 +1559,8 @@ if math.abs((tonumber(pending_target.amount) or 0) - (tonumber(target.amount) or
    or tostring(pending_target.network or '') ~= tostring(target.network or '')
    or tostring(pending_target.transaction_id or '') ~= tostring(target.transaction_id or '')
    or tostring(pending_target.proof or '') ~= tostring(target.proof or '')
-   or tostring(pending_target.proof_file_id or '') ~= tostring(target.proof_file_id or '') then
+   or tostring(pending_target.proof_file_id or '') ~= tostring(target.proof_file_id or '')
+   or tostring(pending_target.proof_caption or '') ~= tostring(target.proof_caption or '') then
   return cjson.encode({ok=false, code='topup_records_mismatch'})
 end
 local user_raw = redis.call('GET', KEYS[1])
@@ -1578,12 +1579,10 @@ if ARGV[2] == 'done' then
   if method == 'Binance' then
     local proof_text = tostring(target.proof or '')
     local proof_photo = tostring(target.proof_file_id or '')
-    local legacy_network = tostring(target.network or '')
-    local legacy_txid = tostring(target.transaction_id or '')
     local has_proof = (#proof_text >= 5 and #proof_text <= 300) or #proof_photo >= 10
-    local has_legacy_reference = #legacy_network >= 2 and #legacy_network <= 40 and #legacy_txid >= 8 and #legacy_txid <= 180
-    if not has_proof and not has_legacy_reference then
-      return cjson.encode({ok=false,code='invalid_binance_reference'})
+    -- Binance uses manual proof review only; network and transaction IDs are never required.
+    if not has_proof then
+      return cjson.encode({ok=false,code='invalid_binance_proof'})
     end
   elseif method == 'فودافون كاش' or method == 'اتصالات كاش' then
     if currency ~= 'EGP' or #tostring(target.proof or '') < 5 or #tostring(target.proof or '') > 100 then
@@ -3809,8 +3808,14 @@ def handle(upd):
                     send(cid, "⚠️ لم يتم مسح المتجر: " + esc(str(exc)))
             else: send(cid, "❌ انت مش أدمن.")
         elif text.startswith("/reset"):
-            if is_admin(uid): wipe_all(); send(cid, "✅ اتمسحت كل الخدمات.")
-            else: send(cid, "❌ انت مش أدمن.")
+            if is_admin(uid):
+                try:
+                    wipe_all()
+                    send(cid, "✅ تم مسح بيانات المتجر فقط. أرصدة العملاء وسجل الطلبات والشحنات محفوظة.")
+                except Exception as exc:
+                    send(cid, "⚠️ لم يتم مسح المتجر: " + esc(str(exc)))
+            else:
+                send(cid, "❌ انت مش أدمن.")
         elif text.startswith("/admin"):
             clear_state(uid)
             if can_admin(uid): admin_panel(cid)
