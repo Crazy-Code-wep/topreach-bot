@@ -2888,7 +2888,7 @@ def customer_smm_api():
             if item.get("hidden"):
                 continue
             try:
-                rate = round(amount_from_egp(api_reseller_unit_price(item), user_currency(uid)), 4)
+                rate = round(api_reseller_unit_price(item, user_currency(uid)), 4)
                 minimum, maximum = int(item.get("min", 1)), int(item.get("max", 100000))
             except (TypeError, ValueError):
                 continue
@@ -4227,7 +4227,7 @@ def handle_cb(uid, cid, mid, data):
         done=[x for x in orders if x.get("status")=="completed"]
         sales=sum(float(x.get("total",0)) for x in done); costs=sum(float(x.get("actual_cost",0)) for x in done); profit=sum(float(x.get("profit",0)) for x in done)
         reserved=sum(float(x.get("total",0)) for x in orders if x.get("status") in ("pending","waiting_supplier","processing"))
-        refunded=sum(float(x.get("total",0)) for x in orders if x.get("status")=="refunded")
+        refunded=sum(float(x.get("total",0)) for x in orders if x.get("status") in ("refunded", "refunded_service_removed"))
         edit(cid,mid,f"📊 <b>تقارير TopReach</b>\n\n✅ الطلبات المكتملة: {len(done)}\n💰 إجمالي المبيعات المكتملة: {sales:.2f} ج\n💸 إجمالي تكاليف الموردين: {costs:.2f} ج\n📈 الربح الإجمالي المحقق: {profit:.2f} ج\n🔒 مبالغ محجوزة لطلبات مفتوحة: {reserved:.2f} ج\n↩️ مبالغ مستردة: {refunded:.2f} ج\n\n⚠️ الأرباح قبل رسوم الدفع والتشغيل.",[[{"text":"⬅ لوحة الأدمن", "callback_data":"admin_back"}]])
     elif data == "admin_topup":
         lst = get_list("topreach:pending_topup")
@@ -4429,7 +4429,7 @@ def handle_cb(uid, cid, mid, data):
             if created.get("code") == "insufficient_funds":
                 avail = float(created.get("available", 0) or 0)
                 display_available = avail if cur == "EGP" else avail * currency_fx_rate()
-                edit(cid, mid, f"❌ رصيدك مش كافي.\\nالمتاح: {esc(money(display_available, cur))}\\nالمطلوب: {esc(money(total, cur))}"); return
+                edit(cid, mid, f"❌ رصيدك مش كافي.\\nالمتاح: {esc(wallet_money(avail, cur))}\\nالمطلوب: {esc(wallet_money(wallet_total, cur))}"); return
             edit(cid, mid, "⚠️ لم يتم إنشاء الطلب أو حجز الرصيد. قاعدة البيانات رفضت العملية لحماية رصيدك. حاول مرة أخرى.")
             return
         if created.get("duplicate"):
