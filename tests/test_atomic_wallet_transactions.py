@@ -460,6 +460,30 @@ class AtomicWalletTransactionTests(unittest.TestCase):
         self.assertEqual(self._user()["wallets"]["EGP"]["available"], 0.0)
         self.assertEqual(self._list("topreach:pending_topup")[0]["status"], "pending")
 
+    def test_binance_photo_proof_can_be_manually_approved(self):
+        topup = {
+            "uid": self.uid,
+            "amount": 6.75,
+            "currency": "USD",
+            "method": "Binance",
+            "proof_file_id": "telegram-photo-file-id-123456789",
+            "proof_caption": "Payment completed",
+            "status": "pending",
+        }
+        created = bot.create_topup_atomic(
+            topup, "binance-photo-proof", "binance-photo-proof-unique"
+        )
+        self.assertTrue(created["ok"])
+        approved = bot.process_topup_admin(created["topup"]["no"], "done")
+        self.assertTrue(approved["ok"])
+        self.assertEqual(self._user()["wallets"]["USD"]["available"], 16.75)
+        self.assertEqual(self._user()["wallets"]["USD"]["held"], 0.0)
+        self.assertEqual(self._list("topreach:pending_topup"), [])
+        self.assertEqual(
+            self._list("topreach:all_topups")[0]["proof_file_id"],
+            "telegram-photo-file-id-123456789",
+        )
+
     def test_rejected_topup_never_credits_wallet(self):
         topup = {
             "uid": self.uid,
