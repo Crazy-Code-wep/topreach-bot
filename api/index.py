@@ -3144,7 +3144,9 @@ def handle_cb(uid, cid, mid, data):
     if data == "menu_topup":
         rows = [[{"text":"🟡 Binance (متاح للجميع)","callback_data":"binance_deposit"}]]
         if is_verified_egyptian(uid): rows.append([{"text":"🟣 Vodafone Cash","callback_data":"topup_vod"},{"text":"🟢 Etisalat Cash","callback_data":"topup_ets"}])
-        else: rows.append([{"text":"ℹ️ وسائل الدفع المحلية للمصريين فقط","callback_data":"topup_local_info"}])
+        else:
+            rows.append([{"text":"🌍 تحقق من دولة الحساب","callback_data":"wallet_country_verify"}])
+            rows.append([{"text":"ℹ️ وسائل الدفع المحلية للمصريين فقط","callback_data":"topup_local_info"}])
         rows.append([{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}])
         edit(cid, mid, "💰 <b>شحن رصيد</b>\nاختار وسيلة الشحن:", rows); return
     if data == "topup_local_info":
@@ -3152,7 +3154,7 @@ def handle_cb(uid, cid, mid, data):
     if data == "binance_deposit":
         user=get_user(uid)
         if not user.get("wallet_country_verified") or user.get("wallet_currency") not in ("EGP","USD"):
-            edit(cid,mid,"🟡 <b>شحن عبر Binance</b>\nBinance متاح للمصريين وغير المصريين، لكن لازم نتحقق من دولة حسابك أولًا لتحديد عملة المحفظة الصحيحة وحماية رصيدك. أكمل التحقق من الدولة ثم ارجع للشحن.",[[{"text":"⬅ رجوع","callback_data":"menu_topup"}]]); return
+            edit(cid,mid,"🟡 <b>شحن عبر Binance</b>\nBinance متاح للمصريين وغير المصريين، لكن لازم نتحقق من دولة حسابك أولًا لتحديد عملة المحفظة الصحيحة وحماية رصيدك. أكمل التحقق من الدولة ثم ارجع للشحن.",[[{"text":"🌍 تحقق من الدولة","callback_data":"wallet_country_verify"}],[{"text":"⬅ رجوع","callback_data":"menu_topup"}]]); return
         cfg=payment_cfg(); cur=user_currency(uid); save_state(uid,{"step":"binance_amount","currency":cur})
         edit(cid,mid,f"🟡 <b>شحن عبر Binance</b>\nعملة محفظتك: <b>{cur}</b>\n\n📷 أرسلت لك صورة QR الخاصة بالدفع بالأسفل. امسحها من تطبيق Binance وتأكد من ظهور الحساب HAMED_ANANY قبل التحويل.\n\nابعت مبلغ الإيداع بعملة {cur} بعد مراجعة تفاصيل الدفع داخل التطبيق.",[[{"text":"⬅ إلغاء","callback_data":"menu_topup"}]])
         if not send_binance_qr(cid,cfg,cur): send(cid,"⚠️ تعذر إرسال صورة QR الآن. لم يتم بدء التحويل؛ حاول مرة أخرى لاحقًا.")
@@ -4005,7 +4007,9 @@ def handle_cb(uid, cid, mid, data):
     elif data == "menu_topup":
         rows=[[{"text":"🟡 Binance (متاح للجميع)","callback_data":"binance_deposit"}]]
         if is_verified_egyptian(uid): rows.append([{"text":"🟣 Vodafone Cash","callback_data":"topup_vod"},{"text":"🟢 Etisalat Cash","callback_data":"topup_ets"}])
-        else: rows.append([{"text":"ℹ️ وسائل الدفع المحلية للمصريين فقط","callback_data":"topup_local_info"}])
+        else:
+            rows.append([{"text":"🌍 تحقق من دولة الحساب","callback_data":"wallet_country_verify"}])
+            rows.append([{"text":"ℹ️ وسائل الدفع المحلية للمصريين فقط","callback_data":"topup_local_info"}])
         edit(cid,mid,"💰 <b>شحن رصيد</b>\nاختار وسيلة الشحن:",rows)
     elif data == "topup_local_info":
         edit(cid,mid,egypt_topup_unavailable_text(),[[{"text":"⬅ رجوع","callback_data":"menu_topup"}]])
@@ -4272,7 +4276,9 @@ def handle_text(uid, cid, text):
     if text in ("💰 شحن رصيد", "شحن رصيد", "💰 Add Funds", "Add Funds"):
         rows=[[{"text":"🟡 Binance (متاح للجميع)","callback_data":"binance_deposit"}]]
         if is_verified_egyptian(uid): rows.append([{"text":"🟣 Vodafone Cash","callback_data":"topup_vod"},{"text":"🟢 Etisalat Cash","callback_data":"topup_ets"}])
-        else: rows.append([{"text":"ℹ️ وسائل الدفع المحلية للمصريين فقط","callback_data":"topup_local_info"}])
+        else:
+            rows.append([{"text":"🌍 تحقق من دولة الحساب","callback_data":"wallet_country_verify"}])
+            rows.append([{"text":"ℹ️ وسائل الدفع المحلية للمصريين فقط","callback_data":"topup_local_info"}])
         send(cid,"💰 <b>شحن رصيد</b>\nاختار وسيلة الشحن:",rows); return
     if text in ("👤 حسابي", "حسابي", "👤 My Account", "My Account"):
         u = get_user(uid); cur = user_currency(uid); send(cid, f"👤 <b>حسابك</b>\n🆔 <code>{esc(uid)}</code>\n💱 العملة: {cur}\n💰 <b>رصيدك:</b> {esc(money(u.get('topup', 0), cur))}\n\nتقدر تشتري بيه أي خدمة من خدمات التزويد", [[{"text":"🔌 قسم API","callback_data":"menu_api"}], [{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]]); return
