@@ -862,7 +862,9 @@ local user_raw = redis.call('GET', KEYS[1])
 if not user_raw then return cjson.encode({ok=false, code='user_missing'}) end
 local ok_user, user = pcall(cjson.decode, user_raw)
 if not ok_user or type(user) ~= 'table' then return cjson.encode({ok=false, code='invalid_user'}) end
+if tostring(user.id or uid) ~= uid then return cjson.encode({ok=false, code='user_mismatch'}) end
 local order = cjson.decode(ARGV[1])
+if tostring(order.uid or '') ~= uid then return cjson.encode({ok=false, code='order_user_mismatch'}) end
 local currency = tostring(order.wallet_currency or '')
 local amount = tonumber(order.wallet_total)
 if (currency ~= 'EGP' and currency ~= 'USD') or not amount or amount <= 0 then
@@ -944,6 +946,7 @@ local all_raw = redis.call('GET', KEYS[2])
 local pending_raw = redis.call('GET', KEYS[3])
 if not user_raw or not all_raw then return cjson.encode({ok=false,code='record_missing'}) end
 local user = cjson.decode(user_raw)
+if tostring(user.id or ARGV[2]) ~= ARGV[2] then return cjson.encode({ok=false,code='user_mismatch'}) end
 local all = cjson.decode(all_raw)
 local pending = pending_raw and cjson.decode(pending_raw) or {}
 local target = nil
