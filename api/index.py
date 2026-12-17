@@ -3473,8 +3473,8 @@ def handle_cb(uid, cid, mid, data):
         edit(cid, mid, "🌍 <b>التحقق من دولة الحساب</b>\nاضغط الزر لفتح صفحة التحقق الآمنة.", [[{"text":"🌍 تحقق من الدولة","web_app":{"url":WALLET_COUNTRY_APP_URL}}], [{"text":"⬅ رجوع","callback_data":"menu_topup"}]])
         return
     if (not is_admin(uid) and not has_verified_wallet_country(uid)
-            and (data in ("menu_home", "menu_services", "menu_shop", "usrsearch_start")
-                 or data.startswith(("plats_page:", "platp:", "plat:", "sub:", "sub_page:", "subk:", "subp:", "serv:", "servp:", "buy:", "usrsearch_")))):
+            and (data in ("menu_home", "menu_services", "menu_shop", "menu_api", "usrsearch_start")
+                 or data.startswith(("plats_page:", "platp:", "plat:", "sub:", "sub_page:", "subk:", "subp:", "serv:", "servp:", "buy:", "usrsearch_", "api_")))):
         edit(cid, mid, "🌍 لازم نتحقق من دولة حسابك الأول علشان نعرض الأسعار بعملة صحيحة ونحمي رصيدك.", [[{"text":"🌍 تحقق من الدولة","callback_data":"wallet_country_verify"}], [{"text":"⬅ القائمة الرئيسية","callback_data":"menu_topup"}]])
         return
     if data == "ai_support_end":
@@ -4744,6 +4744,17 @@ def ai_support_reply(uid, cid, user_text):
 
 
 def handle_text(uid, cid, text):
+    restricted_wallet_menus = (
+        "🔎 بحث عن خدمة", "بحث عن خدمة", "🔎 Search Services", "Search Services",
+        "🏠 القائمة", "القائمة", "🏠 Menu", "Menu",
+        "🚀 خدمات التزويد", "خدمات التزويد",
+        "👤 حسابي", "حسابي", "👤 My Account", "My Account",
+        "🔌 قسم API", "قسم API", "API", "🔌 API",
+    )
+    if not is_admin(uid) and not has_verified_wallet_country(uid) and text in restricted_wallet_menus:
+        clear_state(uid)
+        send(cid, "🌍 لازم نتحقق من دولة حسابك الأول قبل عرض الخدمات أو الرصيد أو استخدام API، علشان نحدد العملة الصحيحة.", [[{"text":"🌍 تحقق من دولة الحساب","callback_data":"wallet_country_verify"}]])
+        return
     if text.startswith("/") or text in BOTTOM_TEXTS:
         clear_state(uid)
         if text.startswith("/admin"):
