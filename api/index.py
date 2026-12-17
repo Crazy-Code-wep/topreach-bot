@@ -372,6 +372,25 @@ def db_set(k, v):
     if REDIS_DOWN or not redis: return
     try: _db_backend_set(k, json.dumps(v, ensure_ascii=False))
     except: REDIS_DOWN = True
+
+def db_set_strict(k, v):
+    """Persist critical records or fail; never report success from memory cache alone."""
+    global REDIS_DOWN
+    if not redis or REDIS_DOWN:
+        raise RuntimeError("Database connection is unavailable; financial write refused.")
+    raw = json.dumps(v, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    try:
+        _db_backend_set(k, raw)
+        stored = _db_backend_get(k)
+        if isinstance(stored, bytes):
+            stored = stored.decode("utf-8")
+        if stored != raw:
+            raise RuntimeError("Database read-after-write verification failed.")
+        MEM[k] = v
+        MEM_TS[k] = time.monotonic()
+    except Exception:
+        REDIS_DOWN = True
+        raise
 def wipe_all():
     db_set("topreach:services", [])
     db_set("topreach:custom_plats", {})
@@ -773,7 +792,7 @@ def get_user(uid):
     if changed:
         db_set(f"topreach:user:{uid}", u)
     return u
-def save_user(u): db_set(f"topreach:user:{u['id']}", u)
+def save_user(u): db_set_strict(f"topreach:user:{u['id']}", u)
 def get_state(uid):
     s = db_get(f"topreach:state:{uid}", {})
     return s if isinstance(s, dict) else {}
@@ -830,6 +849,110 @@ def update_all_topup(no, status):
         if int(x.get("no", -1)) == int(no):
             x["status"] = status
     save_list("topreach:all_topups", lst)
+def process_topup_admin(no, action):
+    """Atomically approve/reject one top-up, including wallet credit and list updates."""
+    if action not in ("done", "rejected"):
+        raise ValueError("Unsupported top-up action")
+    if not redis or REDIS_DOWN:
+        raise RuntimeError("قاعدة البيانات غير متاحة؛ تم إيقاف العملية لحماية الرصيد.")
+    pending_raw = _db_backend_get("topreach:pending_topup")
+    if isinstance(pending_raw, bytes):
+        pending_raw = pending_raw.decode("utf-8")
+    pending_snapshot = json.loads(pending_raw) if pending_raw else []
+    request_row = next((row for row in pending_snapshot if str(row.get("no")) == str(no)), None)
+    if not isinstance(request_row, dict) or not request_row.get("uid"):
+        return {"ok": False, "code": "pending_record_missing"}
+    uid = str(request_row["uid"])
+    script = r'''
+local pending = cjson.decode(redis.call('GET', KEYS[2]) or '[]')
+local all = cjson.decode(redis.call('GET', KEYS[3]) or '[]')
+local target = nil
+local uid = nil
+for _, item in ipairs(all) do
+  if tostring(item.no) == ARGV[1] then target = item; break end
+end
+if not target or target.status ~= 'pending' then
+  return cjson.encode({ok=false, code='already_processed'})
+end
+for _, item in ipairs(pending) do
+  if tostring(item.no) == ARGV[1] then uid = tostring(item.uid or ''); break end
+end
+if uid == nil or uid == '' or uid ~= tostring(target.uid or '') then
+  return cjson.encode({ok=false, code='pending_record_missing'})
+end
+local user_raw = redis.call('GET', KEYS[1])
+local user = user_raw and cjson.decode(user_raw) or {id=uid, topup=0, held=0, orders={}}
+if tostring(user.id or uid) ~= uid then
+  return cjson.encode({ok=false, code='user_mismatch'})
+end
+if ARGV[2] == 'done' then
+  local amount = tonumber(target.amount)
+  local currency = tostring(target.currency or 'EGP')
+  if not amount or amount <= 0 or (currency ~= 'EGP' and currency ~= 'USD') then
+    return cjson.encode({ok=false, code='invalid_amount_or_currency'})
+  end
+  if tonumber(user.wallet_schema_version or 0) < 1 or type(user.wallets) ~= 'table' then
+    local old_available = math.max(0, tonumber(user.topup or 0) or 0)
+    local old_held = math.max(0, tonumber(user.held or 0) or 0)
+    user.wallets = {EGP={available=old_available, held=old_held}, USD={available=0, held=0}}
+    user.wallet_schema_version = 1
+    user.wallet_currency = 'EGP'
+    user.wallet_country_verified = false
+  end
+  if type(user.wallets[currency]) ~= 'table' then
+    user.wallets[currency] = {available=0, held=0}
+  end
+  local current = tonumber(user.wallets[currency].available or 0) or 0
+  user.wallets[currency].available = math.floor((current + amount) * 100 + 0.5) / 100
+  user.topup = math.floor((tonumber(user.wallets.EGP.available or 0) or 0) * 100 + 0.5) / 100
+  user.held = math.floor((tonumber(user.wallets.EGP.held or 0) or 0) * 100 + 0.5) / 100
+  target.status = 'done'
+  target.approved_at = tonumber(ARGV[3])
+else
+  target.status = 'rejected'
+  target.rejected_at = tonumber(ARGV[3])
+end
+local updated_pending = {}
+for _, item in ipairs(pending) do
+  if tostring(item.no) ~= ARGV[1] then table.insert(updated_pending, item) end
+end
+redis.call('SET', KEYS[2], cjson.encode(updated_pending))
+redis.call('SET', KEYS[3], cjson.encode(all))
+if ARGV[2] == 'done' then redis.call('SET', KEYS[1], cjson.encode(user)) end
+return cjson.encode({ok=true, topup=target, uid=uid})
+'''
+    raw = redis.eval(
+        script,
+        keys=[f"topreach:user:{uid}", "topreach:pending_topup", "topreach:all_topups"],
+        args=[str(no), action, str(int(time.time()))],
+    )
+    if isinstance(raw, bytes):
+        raw = raw.decode("utf-8")
+    result = json.loads(raw) if isinstance(raw, str) else raw
+    if not isinstance(result, dict) or not result.get("ok"):
+        code = result.get("code", "unknown") if isinstance(result, dict) else "invalid_response"
+        return {"ok": False, "code": code}
+    topup = result.get("topup") or {}
+    result_uid = str(result.get("uid") or "")
+    if not result_uid:
+        raise RuntimeError("Atomic top-up result did not include the user ID.")
+    if action == "done":
+        user_raw = _db_backend_get(f"topreach:user:{result_uid}")
+        if isinstance(user_raw, bytes):
+            user_raw = user_raw.decode("utf-8")
+        if not user_raw:
+            raise RuntimeError("Approved wallet record could not be reloaded.")
+        MEM[f"topreach:user:{result_uid}"] = json.loads(user_raw)
+        MEM_TS[f"topreach:user:{result_uid}"] = time.monotonic()
+    for key in ("topreach:pending_topup", "topreach:all_topups"):
+        value = _db_backend_get(key)
+        if isinstance(value, bytes):
+            value = value.decode("utf-8")
+        MEM[key] = json.loads(value) if value else []
+        MEM_TS[key] = time.monotonic()
+    return {"ok": True, "topup": topup, "uid": result_uid}
+
+
 def fmt_full_order(x):
     comments = str(x.get("comments") or "").strip()
     comments_line = f"\n💬 التعليقات المخصصة:\n{esc(comments[:3000])}" if comments else ""
@@ -3846,35 +3969,29 @@ def handle_cb(uid, cid, mid, data):
         try:
             i = int(data[6:]); lst = get_list("topreach:pending_topup")
             if i < 0 or i >= len(lst): edit(cid, mid, "طلب الشحن غير موجود أو تمت معالجته."); return
-            x = lst[i]; all_topups = get_list("topreach:all_topups")
-            record = next((z for z in all_topups if str(z.get("no")) == str(x.get("no"))), None)
-            if not record or record.get("status") != "pending":
-                edit(cid, mid, "تمت معالجة طلب الشحن مسبقًا."); return
-            credit_currency = x.get("currency", "EGP")
-            u = get_user(str(x["uid"])); wallet_credit(u, float(x["amount"]), credit_currency); save_user(u)
-            record["status"] = "done"; record["approved_at"] = int(time.time())
-            save_list("topreach:all_topups", all_topups)
-            save_list("topreach:pending_topup", [z for z in lst if str(z.get("no")) != str(x.get("no"))])
-            update_all_topup(x.get("no"), "done")
-            send(str(x["uid"]), f"✅ تم شحن {esc(x['amount'])} {credit_currency} - طلب #{x.get('no')}")
+            no = lst[i].get("no")
+            result = process_topup_admin(no, "done")
+            if not result.get("ok"):
+                edit(cid, mid, "تمت معالجة طلب الشحن مسبقًا أو تعذر العثور عليه. لم يتم إضافة أي رصيد."); return
+            x = result["topup"]
+            currency = x.get("currency", "EGP")
+            send(result["uid"], f"✅ تم شحن {esc(x.get('amount'))} {currency} - طلب #{x.get('no')}")
             edit(cid, mid, f"✅ تم الشحن #{x.get('no')}.")
-        except (ValueError, TypeError, KeyError, IndexError) as exc:
-            edit(cid, mid, f"تعذر اعتماد الشحن: {esc(str(exc))}")
+        except Exception as exc:
+            print("[TOPUP_APPROVAL_ERROR] " + type(exc).__name__, flush=True)
+            edit(cid, mid, "تعذر اعتماد الشحن بسبب مشكلة في قاعدة البيانات. لم يتم تأكيد العملية؛ راجع الطلب قبل إعادة المحاولة.")
     elif data.startswith("at_no:"):
         try:
             i = int(data[6:]); lst = get_list("topreach:pending_topup")
             if i < 0 or i >= len(lst): edit(cid, mid, "طلب الشحن غير موجود أو تمت معالجته."); return
-            x = lst[i]; all_topups = get_list("topreach:all_topups")
-            record = next((z for z in all_topups if str(z.get("no")) == str(x.get("no"))), None)
-            if not record or record.get("status") != "pending":
-                edit(cid, mid, "تمت معالجة طلب الشحن مسبقًا."); return
-            record["status"] = "rejected"; record["rejected_at"] = int(time.time())
-            save_list("topreach:all_topups", all_topups)
-            save_list("topreach:pending_topup", [z for z in lst if str(z.get("no")) != str(x.get("no"))])
-            update_all_topup(x.get("no"), "rejected")
-            edit(cid, mid, f"❌ تم الرفض #{x.get('no')}.")
-        except (ValueError, TypeError, IndexError) as exc:
-            edit(cid, mid, f"تعذر رفض الشحن: {esc(str(exc))}")
+            no = lst[i].get("no")
+            result = process_topup_admin(no, "rejected")
+            if not result.get("ok"):
+                edit(cid, mid, "تمت معالجة طلب الشحن مسبقًا أو تعذر العثور عليه."); return
+            edit(cid, mid, f"❌ تم الرفض #{result['topup'].get('no')}.")
+        except Exception as exc:
+            print("[TOPUP_REJECTION_ERROR] " + type(exc).__name__, flush=True)
+            edit(cid, mid, "تعذر رفض الطلب بسبب مشكلة في قاعدة البيانات. حاول مرة أخرى بعد فحص حالة الطلب.")
     elif data == "admin_search": save_state(uid, {"step": "search_user"}); edit(cid, mid, "🔍 ابعت ID المستخدم:")
     elif data == "admin_users":
         users = db_get("topreach:users", [])
