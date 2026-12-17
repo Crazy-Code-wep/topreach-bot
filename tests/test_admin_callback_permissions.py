@@ -43,5 +43,33 @@ class AdminCallbackPermissionTests(unittest.TestCase):
             self.assertNotIn("مالك البوت فقط", str(edit.call_args))
 
 
+    def test_each_delegated_admin_section_checks_its_own_permission(self):
+        cases = {
+            "products": ("admin_products", "admin_products_page:2", "mplat:1", "mserv:1", "mdel:1", "medit_1", "sub_toggle:1", "svc_toggle:1", "svc_input:1", "admin_add", "admin_search_service"),
+            "cats": ("admin_cats", "cat_view:1", "cat_toggle:1", "cat_del:1", "cat_rename:1", "cat_emoji:1", "cat_add_new"),
+            "users": ("admin_users",),
+            "search": ("admin_search", "admin_search_order"),
+        }
+        for permission, callbacks in cases.items():
+            for callback in callbacks:
+                with self.subTest(permission=permission, callback=callback), \
+                     patch.object(bot, "is_admin", return_value=False), \
+                     patch.object(bot, "has_perm", return_value=False), \
+                     patch.object(bot, "has_verified_wallet_country", return_value=True), \
+                     patch.object(bot, "edit") as edit:
+                    bot.handle_cb("123456789", "123456789", 1, callback)
+                    edit.assert_called_once()
+                    self.assertIn("صلاحية", str(edit.call_args))
+
+    def test_admin_back_requires_admin_access(self):
+        with patch.object(bot, "is_admin", return_value=False), \
+             patch.object(bot, "can_admin", return_value=False), \
+             patch.object(bot, "has_verified_wallet_country", return_value=True), \
+             patch.object(bot, "edit") as edit:
+            bot.handle_cb("123456789", "123456789", 1, "admin_back")
+            edit.assert_called_once()
+            self.assertIn("مش أدمن", str(edit.call_args))
+
+
 if __name__ == "__main__":
     unittest.main()
