@@ -546,5 +546,55 @@ class AtomicWalletTransactionTests(unittest.TestCase):
         self.assertEqual(self._list("topreach:pending_topup")[0]["status"], "pending")
 
 
+    def test_smmxserver_completion_requires_confirmed_supplier_completion(self):
+        created = bot.create_order_atomic(
+            self.uid,
+            self._order(1.0, supplier="smmxserver"),
+            "supplier-completion-guard",
+        )
+        no = created["order"]["no"]
+        attached = bot.update_supplier_submission_atomic(
+            no, self.uid, "attached", supplier_order_id="provider-completion-guard"
+        )
+        self.assertTrue(attached["ok"])
+
+        in_progress = bot.update_supplier_status_atomic(
+            no, self.uid, "In progress", actual_cost=0.25
+        )
+        self.assertTrue(in_progress["ok"])
+        blocked = bot.settle_order_atomic(no, "completed", actual_cost=0.25)
+        self.assertFalse(blocked["ok"])
+        self.assertEqual(blocked["code"], "supplier_completion_unconfirmed")
+        self.assertEqual(self._user()["wallets"]["USD"]["held"], 1.0)
+
+        confirmed = bot.update_supplier_status_atomic(
+            no, self.uid, "Completed", actual_cost=0.25
+        )
+        self.assertTrue(confirmed["ok"])
+        settled = bot.settle_order_atomic(no, "completed", actual_cost=0.25)
+        self.assertTrue(settled["ok"])
+        self.assertEqual(self._user()["wallets"]["USD"]["held"], 0.0)
+        self.assertEqual(self._list("topreach:all_orders")[0]["status"], "completed")
+
+    def test_smmxserver_completion_rejects_missing_supplier_order_id(self):
+        created = bot.create_order_atomic(
+            self.uid,
+            self._order(1.0, supplier="smmxserver"),
+            "supplier-completion-missing-id",
+        )
+        no = created["order"]["no"]
+        # Simulate a stale/corrupt processing row: status alone must never authorize settlement.
+        for key in ("topreach:all_orders", "topreach:pending_orders"):
+            rows = self._list(key)
+            rows[0]["status"] = "processing"
+            rows[0].pop("supplier_order_id", None)
+            rows[0]["supplier_status"] = "Completed"
+            self.client.set(key, json.dumps(rows))
+        blocked = bot.settle_order_atomic(no, "completed", actual_cost=0.25)
+        self.assertFalse(blocked["ok"])
+        self.assertEqual(blocked["code"], "supplier_completion_unconfirmed")
+        self.assertEqual(self._user()["wallets"]["USD"]["held"], 1.0)
+
+
 if __name__ == "__main__":
     unittest.main()
