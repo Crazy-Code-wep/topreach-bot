@@ -352,6 +352,23 @@ class AtomicWalletTransactionTests(unittest.TestCase):
         self.assertFalse(repeated["ok"])
         self.assertEqual(self._user()["wallets"]["USD"]["available"], 14.25)
 
+    def test_topup_retry_ignores_created_at_timestamp(self):
+        topup = {
+            "uid": self.uid, "amount": 2.50, "currency": "USD",
+            "method": "Binance", "network": "TestNet",
+            "transaction_id": "test-tx-retry-time-123", "status": "pending",
+            "created_at": 1000,
+        }
+        first = bot.create_topup_atomic(topup, "retry-time-key", "binance:retry-time")
+        self.assertTrue(first["ok"])
+        retried = bot.create_topup_atomic(
+            dict(topup, created_at=2000), "retry-time-key", "binance:retry-time"
+        )
+        self.assertTrue(retried["ok"])
+        self.assertTrue(retried.get("duplicate"))
+        self.assertEqual(retried["topup"]["no"], first["topup"]["no"])
+        self.assertEqual(len(self._list("topreach:pending_topup")), 1)
+
     def test_topup_idempotency_key_reuse_with_different_payload_is_rejected(self):
         topup = {
             "uid": self.uid,
