@@ -1013,6 +1013,14 @@ if target.status == 'completed' or target.status == 'refunded' or target.status 
 end
 local action = ARGV[3]
 if action == 'completed' and target.status ~= 'processing' then return cjson.encode({ok=false,code='not_processing'}) end
+-- Provider orders may only be financially completed after SMMXServer confirms completion.
+if action == 'completed' and tostring(target.supplier or '') == 'smmxserver' then
+  local supplier_id = tostring(target.supplier_order_id or '')
+  local supplier_status = string.lower(tostring(target.supplier_status or ''))
+  if supplier_id == '' or (supplier_status ~= 'completed' and supplier_status ~= 'complete') then
+    return cjson.encode({ok=false,code='supplier_completion_unconfirmed'})
+  end
+end
 if action == 'refunded_service_removed' and target.status ~= 'pending' then return cjson.encode({ok=false,code='not_untouched_pending'}) end
 if action == 'refunded' and tostring(target.supplier or '') == 'smmxserver' then
   local supplier_id = tostring(target.supplier_order_id or '')
