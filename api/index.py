@@ -1025,7 +1025,7 @@ if action == 'refunded_service_removed' and target.status ~= 'pending' then retu
 if action == 'refunded' and tostring(target.supplier or '') == 'smmxserver' then
   local supplier_id = tostring(target.supplier_order_id or '')
   local status = string.lower(tostring(target.supplier_status or ''))
-  if target.status == 'waiting_supplier' and supplier_id == '' then
+  if (target.status == 'waiting_supplier' or target.status == 'processing') and supplier_id == '' then
     return cjson.encode({ok=false,code='supplier_submission_ambiguous'})
   end
   if supplier_id ~= '' and status ~= 'canceled' and status ~= 'cancelled'
