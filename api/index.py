@@ -1179,11 +1179,16 @@ end
 if not target or target.status ~= 'pending' then
   return cjson.encode({ok=false, code='already_processed'})
 end
+local pending_target = nil
 for _, item in ipairs(pending) do
-  if tostring(item.no) == ARGV[1] then uid = tostring(item.uid or ''); break end
+  if tostring(item.no) == ARGV[1] then pending_target = item; uid = tostring(item.uid or ''); break end
 end
-if uid == nil or uid == '' or uid ~= tostring(target.uid or '') then
+if not pending_target or uid == nil or uid == '' or uid ~= tostring(target.uid or '') then
   return cjson.encode({ok=false, code='pending_record_missing'})
+end
+if math.abs((tonumber(pending_target.amount) or 0) - (tonumber(target.amount) or 0)) > 0.000001
+   or tostring(pending_target.currency or 'EGP') ~= tostring(target.currency or 'EGP') then
+  return cjson.encode({ok=false, code='topup_records_mismatch'})
 end
 local user_raw = redis.call('GET', KEYS[1])
 local user = user_raw and cjson.decode(user_raw) or {id=uid, topup=0, held=0, orders={}}
@@ -4257,13 +4262,12 @@ def handle_cb(uid, cid, mid, data):
             cur=x.get("currency","EGP")
             if x.get("method")=="Binance":
                 details.append(f"\n🟡 #{x.get('no')} | {esc(x.get('amount'))} {cur} | UID {esc(x.get('uid'))}\nNetwork: {esc(x.get('network'))}\nTxID: <code>{esc(x.get('transaction_id'))}</code>")
-            kb.append([{"text": f"✅ {esc(x['amount'])} {cur} - {esc(x['uid'])} - #{x.get('no')}", "callback_data": f"at_ok:{i}"}, {"text": "❌", "callback_data": f"at_no:{i}"}])
+            kb.append([{"text": f"✅ {esc(x['amount'])} {cur} - {esc(x['uid'])} - #{x.get('no')}", "callback_data": f"at_ok:{x.get('no')}"}, {"text": "❌", "callback_data": f"at_no:{x.get('no')}"}])
         edit(cid, mid, "⏳ <b>شحن معلق:</b>" + "".join(details) + "\n\nتحقق من وصول التحويل فعليًا على Binance قبل الموافقة.", kb)
     elif data.startswith("at_ok:"):
         try:
-            i = int(data[6:]); lst = get_list("topreach:pending_topup")
-            if i < 0 or i >= len(lst): edit(cid, mid, "طلب الشحن غير موجود أو تمت معالجته."); return
-            no = lst[i].get("no")
+            no = data.split(":", 1)[1].strip()
+            if not no.isdigit(): edit(cid, mid, "رقم طلب الشحن غير صالح."); return
             result = process_topup_admin(no, "done")
             if not result.get("ok"):
                 edit(cid, mid, "تمت معالجة طلب الشحن مسبقًا أو تعذر العثور عليه. لم يتم إضافة أي رصيد."); return
@@ -4276,9 +4280,8 @@ def handle_cb(uid, cid, mid, data):
             edit(cid, mid, "تعذر اعتماد الشحن بسبب مشكلة في قاعدة البيانات. لم يتم تأكيد العملية؛ راجع الطلب قبل إعادة المحاولة.")
     elif data.startswith("at_no:"):
         try:
-            i = int(data[6:]); lst = get_list("topreach:pending_topup")
-            if i < 0 or i >= len(lst): edit(cid, mid, "طلب الشحن غير موجود أو تمت معالجته."); return
-            no = lst[i].get("no")
+            no = data.split(":", 1)[1].strip()
+            if not no.isdigit(): edit(cid, mid, "رقم طلب الشحن غير صالح."); return
             result = process_topup_admin(no, "rejected")
             if not result.get("ok"):
                 edit(cid, mid, "تمت معالجة طلب الشحن مسبقًا أو تعذر العثور عليه."); return
