@@ -21,6 +21,7 @@ class AdminCallbackPermissionTests(unittest.TestCase):
         for callback in callbacks:
             with self.subTest(callback=callback), \
                  patch.object(bot, "is_admin", return_value=False), \
+                 patch.object(bot, "has_verified_wallet_country", return_value=True), \
                  patch.object(bot, "edit") as edit, \
                  patch.object(bot, "save_state") as save_state, \
                  patch.object(bot, "supplier_request") as supplier_request:
@@ -34,6 +35,8 @@ class AdminCallbackPermissionTests(unittest.TestCase):
         with patch.object(bot, "is_admin", return_value=False), \
              patch.object(bot, "has_verified_wallet_country", return_value=True), \
              patch.object(bot, "get_user", return_value={"id": "123456789"}), \
+             patch.object(bot, "user_api_text", return_value="API settings"), \
+             patch.object(bot, "user_api_kb", return_value=[]), \
              patch.object(bot, "edit") as edit:
             bot.handle_cb("123456789", "123456789", 1, "api_show")
             self.assertTrue(edit.called)
