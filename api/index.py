@@ -3936,6 +3936,11 @@ def handle_cb(uid, cid, mid, data):
         return
     adm = ("admin_", "ao_filter:", "cat_view:", "cat_toggle:", "cat_del:", "cat_rename:", "cat_emoji:", "cat_add_new", "ao_ok:", "ao_no:", "mplat:", "mserv:", "mdel:", "medit_", "at_ok:", "at_no:", "del:", "sub_toggle:", "svc_toggle:", "svc_input:", "mod_", "admin_mods", "ao_view:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_profit", "admin_api", "api_", "admin_api_users", "admin_payments", "payment_set_binance_uid", "api_user_toggle:", "db_backup", "db_restore_start", "db_restore_confirm", "db_restore_cancel")
     if data.startswith(adm) and data not in ("api_status", "api_generate"):
+        # Supplier API credentials, FX settings, imports, and provider mode are owner-only.
+        # Keep customer-facing API key callbacks available to the account owner.
+        customer_api_callbacks = ("api_show", "api_hide", "api_rotate_confirm", "api_rotate_yes", "api_rotate_no")
+        if data.startswith("api_") and data not in customer_api_callbacks and not is_admin(uid):
+            edit(cid, mid, "❌ إعدادات المورد متاحة لمالك البوت فقط."); return
         if data.startswith(("mod_", "admin_mods", "admin_wipe", "admin_cleanup", "admin_profit", "admin_api", "admin_payments", "payment_set_binance_uid", "api_user_toggle:", "db_backup", "db_restore_start", "db_restore_confirm", "db_restore_cancel")) and not is_admin(uid):
             edit(cid, mid, "❌ انت مش أدمن."); return
         if data.startswith(("ao_ok:", "ao_no:", "ao_view:", "ao_filter:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_orders")) and not has_perm(uid, "orders"):
