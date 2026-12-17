@@ -1,6 +1,7 @@
 import json
 import os
 import unittest
+from unittest.mock import ANY, patch
 from concurrent.futures import ThreadPoolExecutor
 
 import redis as redis_lib
@@ -764,7 +765,7 @@ class AtomicWalletTransactionTests(unittest.TestCase):
             "amount": 6.75,
             "currency": "USD",
         })
-        with unittest.mock.patch.object(bot, "check_rate", return_value=True), \
+        with patch.object(bot, "check_rate", return_value=True), \
              unittest.mock.patch.object(bot, "send") as send, \
              unittest.mock.patch.object(bot, "tg") as tg:
             bot.handle({
@@ -788,7 +789,7 @@ class AtomicWalletTransactionTests(unittest.TestCase):
         self.assertEqual(self._user()["wallets"]["USD"]["held"], 0.0)
         tg.assert_any_call(
             "sendPhoto",
-            unittest.mock.ANY,
+            ANY,
         )
         photo_call = next(call for call in tg.call_args_list if call.args[0] == "sendPhoto")
         self.assertEqual(str(photo_call.args[1]["chat_id"]), str(bot.ADMIN_ID))
