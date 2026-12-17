@@ -2271,6 +2271,19 @@ def unmatched_local_services():
         and not str(z.get("supplier_service_id") or "").strip()
     ]
 
+def refund_pending_orders_before_service_removal(service_records):
+    """Refund untouched SMMXServer orders before their service records disappear."""
+    removed_provider_ids = {
+        str(item.get("supplier_service_id") or "").strip()
+        for item in service_records
+        if isinstance(item, dict)
+        and str(item.get("supplier") or "").strip().lower() == "smmxserver"
+        and str(item.get("supplier_service_id") or "").strip()
+    }
+    if not removed_provider_ids:
+        return 0
+    return refund_pending_orders_for_removed_services(removed_provider_ids)
+
 def refund_pending_orders_for_removed_services(removed_service_ids):
     """Atomically refund only untouched pending orders for removed provider services."""
     removed_ids = {str(x).strip() for x in removed_service_ids if str(x).strip()}
@@ -4133,7 +4146,16 @@ def handle_cb(uid, cid, mid, data):
         else: hid.append(p)
         save_hidden(hid); edit(cid, mid, f"✅ تم {'إخفاء' if p in hid else 'إظهار'} {esc(p)}", [[{"text": "⬅ المنصات", "callback_data": "admin_cats"}]])
     elif data.startswith("cat_del:"):
-        p = data[8:]; save_services([x for x in get_services() if x["platform"] != p])
+        p = data[8:]
+        current_services = get_services()
+        removed_services = [x for x in current_services if x.get("platform") == p]
+        try:
+            refund_pending_orders_before_service_removal(removed_services)
+        except Exception as exc:
+            print("[CATEGORY_SERVICE_REFUND_BLOCKED] {} {}".format(p, type(exc).__name__), flush=True)
+            edit(cid, mid, "⚠️ لم يتم حذف المنصة؛ تعذر إتمام مراجعة/استرداد الطلبات المعلقة بأمان.")
+            return
+        save_services([x for x in current_services if x.get("platform") != p])
         cc = get_custom()
         if p in cc: del cc[p]; save_custom(cc)
         hid = get_hidden()
@@ -4217,7 +4239,21 @@ def handle_cb(uid, cid, mid, data):
         s = next((x for x in get_services() if str(x.get("id")) == str(sid)), None)
         if not s: edit(cid, mid, "الخدمة مش موجودة."); return
         edit(cid, mid, f"✅ تم {'إخفاء' if now_hidden else 'إظهار'} الخدمة: {esc(s['name'])}", [[{"text": "⬅ رجوع للخدمة", "callback_data": f"mserv:{sid}"}]])
-    elif data.startswith("mdel:"): save_services([x for x in get_services() if x["id"] != data[5:]]); edit(cid, mid, "✅ اتحذفت.")
+    elif data.startswith("mdel:"):
+        sid = data[5:]
+        current_services = get_services()
+        target_service = next((x for x in current_services if str(x.get("id")) == sid), None)
+        if not target_service:
+            edit(cid, mid, "الخدمة مش موجودة.")
+            return
+        try:
+            refund_pending_orders_before_service_removal([target_service])
+        except Exception as exc:
+            print("[SERVICE_REFUND_BLOCKED] {} {}".format(sid, type(exc).__name__), flush=True)
+            edit(cid, mid, "⚠️ لم يتم حذف الخدمة؛ تعذر إتمام مراجعة/استرداد الطلبات المعلقة بأمان.")
+            return
+        save_services([x for x in current_services if str(x.get("id")) != sid])
+        edit(cid, mid, "✅ اتحذفت.")
     elif data.startswith("medit_price:"): save_state(uid, {"step": "edit_price", "sid": data[12:]}); edit(cid, mid, "ابعت السعر الجديد لكل 1000:")
     elif data.startswith("medit_cost:"): save_state(uid, {"step": "edit_cost", "sid": data[11:]}); edit(cid, mid, "💸 ابعت تكلفة المورد لكل 1000 بالجنيه (اكتب 0 لو غير محددة):")
     elif data.startswith("medit_desc:"): save_state(uid, {"step": "edit_desc", "sid": data[11:]}); edit(cid, mid, "📝 ابعت وصف الإدارة الذي تريد عرضه للعملاء (حد أقصى 500 حرف).\nلمسح وصف الإدارة والعودة لوصف المورد/النص البديل، ابعت علامة - فقط:")
