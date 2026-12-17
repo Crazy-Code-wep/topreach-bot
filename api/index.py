@@ -837,11 +837,11 @@ BINANCE_QR_B64 = "iVBORw0KGgoAAAANSUhEUgAAAWgAAAFoAQAAAABSnlx4AAACNElEQVR42u2aS2
 def send_binance_qr(chat_id, cfg, currency):
     try:
         image_bytes = base64.b64decode(BINANCE_QR_B64, validate=True)
-        caption = ("🟡 <b>Binance Pay</b>\\n"
-                   "امسح الكود من تطبيق Binance لإتمام الدفع.\\n"
-                   "👤 الحساب: <code>HAMED_ANANY</code>\\n"
-                   f"🔑 UID: <code>{esc(cfg.get('binance_uid') or '443417596')}</code>\\n"
-                   f"💱 عملة محفظتك: <b>{esc(currency)}</b>\\n\\n"
+        caption = ("🟡 <b>Binance Pay</b>\n"
+                   "امسح الكود من تطبيق Binance لإتمام الدفع.\n"
+                   "👤 الحساب: <code>HAMED_ANANY</code>\n"
+                   f"🔑 UID: <code>{esc(cfg.get('binance_uid') or '443417596')}</code>\n"
+                   f"💱 عملة محفظتك: <b>{esc(currency)}</b>\n\n"
                    "تأكد من بيانات الدفع والمبلغ داخل تطبيق Binance قبل التأكيد.")
         response = TG_SESSION.post(
             API + "/sendPhoto",
