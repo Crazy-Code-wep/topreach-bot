@@ -1347,7 +1347,7 @@ if previous then
     return cjson.encode({ok=false,code='idempotency_conflict'})
   end
   for key, value in pairs(requested) do
-    if key ~= 'no' and prior[key] ~= value then
+    if key ~= 'no' and key ~= 'created_at' and prior[key] ~= value then
       return cjson.encode({ok=false,code='idempotency_conflict'})
     end
   end
