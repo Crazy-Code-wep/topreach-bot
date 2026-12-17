@@ -4656,12 +4656,15 @@ def handle_text(uid, cid, text):
         amt=valid_amount(text)
         if amt is None: send(cid,"❌ اكتب مبلغًا صحيحًا أكبر من صفر."); return
         st=get_state(uid)
-        if st.get("currency") not in ("EGP","USD"):
-            clear_state(uid); send(cid,"❌ عملة المحفظة غير محددة. أعد التحقق من الدولة أولًا."); return
+        if not has_verified_wallet_country(uid) or st.get("currency") != user_currency(uid):
+            clear_state(uid); send(cid,"❌ تحقق الدولة غير صالح أو انتهت صلاحيته. أعد التحقق قبل الشحن."); return
         st.update({"amount":round(float(amt),2),"step":"binance_network"}); save_state(uid,st)
         send(cid,f"المبلغ: {amt:.2f} {st['currency']}\nابعت اسم شبكة التحويل كما تظهر في Binance.")
         return
     if get_state(uid).get("step") == "binance_network":
+        st=get_state(uid)
+        if not has_verified_wallet_country(uid) or st.get("currency") != user_currency(uid):
+            clear_state(uid); send(cid,"❌ تحقق الدولة غير صالح. أعد التحقق قبل الشحن."); return
         network=text.strip()
         if len(network)<2 or len(network)>40: send(cid,"❌ اكتب اسم الشبكة بشكل صحيح."); return
         st=get_state(uid); st.update({"network":network,"step":"binance_txid"}); save_state(uid,st)
@@ -4671,7 +4674,9 @@ def handle_text(uid, cid, text):
         txid=text.strip()
         if len(txid)<8 or len(txid)>180: send(cid,"❌ رقم المعاملة غير صالح. ابعت TxID كاملًا."); return
         st=get_state(uid)
-        tobj={"uid":uid,"amount":round(float(st["amount"]),2),"currency":st.get("currency","USD"),"method":"Binance","network":st["network"],"transaction_id":txid,"status":"pending","created_at":int(time.time())}
+        if not has_verified_wallet_country(uid) or st.get("currency") != user_currency(uid):
+            clear_state(uid); send(cid,"❌ تحقق الدولة غير صالح. أعد التحقق قبل الشحن."); return
+        tobj={"uid":uid,"amount":round(float(st["amount"]),2),"currency":st["currency"],"method":"Binance","network":st["network"],"transaction_id":txid,"status":"pending","created_at":int(time.time())}
         txid_key=__import__("hashlib").sha256(txid.lower().encode("utf-8")).hexdigest()
         created=create_topup_atomic(tobj, "binance:"+uid+":"+txid_key, unique_reference="binance:"+txid_key)
         if not created.get("ok"):
@@ -4961,8 +4966,13 @@ def handle_text(uid, cid, text):
         if amt is None: send(cid, "اكتب مبلغ أكبر من صفر"); return
         st["amount"] = amt; st["step"] = "topup_proof"; save_state(uid, st); num = VOD if st["method"] == "فودافون كاش" else ETS; send(cid, f"حول {esc(amt)} جنيه مصري (EGP) على الرقم ده:\n{num}\n\nبعد ما تحول، هتجيلك رسالة فيها رقم العملية، انسخه وابعته هنا:")
     elif step == "topup_proof":
-        tobj = {"uid": uid, "amount": st["amount"], "currency":"EGP", "method": st["method"], "proof": text[:100], "status": "pending"}
-        proof_key=__import__("hashlib").sha256((str(st["method"]).lower()+"|"+text.strip().lower()).encode("utf-8")).hexdigest()
+        if not is_verified_egyptian(uid):
+            clear_state(uid); send(cid, "❌ " + egypt_topup_unavailable_text()); return
+        proof = text.strip()
+        if len(proof) < 5 or len(proof) > 100:
+            send(cid, "❌ ابعت رقم العملية بشكل صحيح (من 5 إلى 100 حرف)."); return
+        tobj = {"uid": uid, "amount": st["amount"], "currency":"EGP", "method": st["method"], "proof": proof, "status": "pending"}
+        proof_key=__import__("hashlib").sha256((str(st["method"]).lower()+"|"+proof.lower()).encode("utf-8")).hexdigest()
         created=create_topup_atomic(tobj, "local:"+uid+":"+proof_key, unique_reference="local:"+proof_key)
         if not created.get("ok"):
             send(cid,"❌ رقم العملية مسجل بالفعل أو تعذر تسجيل طلب الشحن. لم يتم إنشاء طلب مكرر."); return
