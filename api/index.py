@@ -1515,7 +1515,12 @@ if not pending_target or uid == nil or uid == '' or uid ~= tostring(target.uid o
   return cjson.encode({ok=false, code='pending_record_missing'})
 end
 if math.abs((tonumber(pending_target.amount) or 0) - (tonumber(target.amount) or 0)) > 0.000001
-   or tostring(pending_target.currency or 'EGP') ~= tostring(target.currency or 'EGP') then
+   or tostring(pending_target.currency or 'EGP') ~= tostring(target.currency or 'EGP')
+   or tostring(pending_target.uid or '') ~= tostring(target.uid or '')
+   or tostring(pending_target.method or '') ~= tostring(target.method or '')
+   or tostring(pending_target.network or '') ~= tostring(target.network or '')
+   or tostring(pending_target.transaction_id or '') ~= tostring(target.transaction_id or '')
+   or tostring(pending_target.proof or '') ~= tostring(target.proof or '') then
   return cjson.encode({ok=false, code='topup_records_mismatch'})
 end
 local user_raw = redis.call('GET', KEYS[1])
@@ -1529,6 +1534,19 @@ if ARGV[2] == 'done' then
   local currency = tostring(target.currency or 'EGP')
   if not amount or amount <= 0 or (currency ~= 'EGP' and currency ~= 'USD') then
     return cjson.encode({ok=false, code='invalid_amount_or_currency'})
+  end
+  local method = tostring(target.method or '')
+  if method == 'Binance' then
+    if currency == '' or #tostring(target.network or '') < 2 or #tostring(target.network or '') > 40
+       or #tostring(target.transaction_id or '') < 8 or #tostring(target.transaction_id or '') > 180 then
+      return cjson.encode({ok=false,code='invalid_binance_reference'})
+    end
+  elseif method == 'فودافون كاش' or method == 'اتصالات كاش' then
+    if currency ~= 'EGP' or #tostring(target.proof or '') < 5 or #tostring(target.proof or '') > 100 then
+      return cjson.encode({ok=false,code='invalid_local_payment_reference'})
+    end
+  else
+    return cjson.encode({ok=false,code='unsupported_topup_method'})
   end
   if tonumber(user.wallet_schema_version or 0) < 1 or type(user.wallets) ~= 'table' then
     local old_available = math.max(0, tonumber(user.topup or 0) or 0)
