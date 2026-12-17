@@ -388,5 +388,36 @@ class AtomicWalletTransactionTests(unittest.TestCase):
         self.assertEqual(self._list("topreach:all_topups")[0]["status"], "rejected")
 
 
+    def test_supplier_status_updates_both_queues_and_preserves_missing_charge(self):
+        created = bot.create_order_atomic(
+            self.uid,
+            self._order(1.0, supplier="smmxserver", status="pending"),
+            "supplier-status-update",
+        )
+        no = created["order"]["no"]
+        attached = bot.update_supplier_submission_atomic(
+            no, self.uid, "attached", supplier_order_id="provider-status-1", actual_cost=23.75
+        )
+        self.assertTrue(attached["ok"])
+
+        updated = bot.update_supplier_status_atomic(
+            no, self.uid, "In progress", actual_cost=None, remains="25"
+        )
+        self.assertTrue(updated["ok"])
+        for row in (self._list("topreach:all_orders")[0], self._list("topreach:pending_orders")[0]):
+            self.assertEqual(row["supplier_status"], "In progress")
+            self.assertEqual(row["actual_cost"], 23.75)
+            self.assertEqual(row["supplier_remains"], "25")
+
+        partial = bot.update_supplier_status_atomic(
+            no, self.uid, "Partial", remains="10", partial_notice_sent=True
+        )
+        self.assertTrue(partial["ok"])
+        for row in (self._list("topreach:all_orders")[0], self._list("topreach:pending_orders")[0]):
+            self.assertEqual(row["supplier_status"], "Partial")
+            self.assertTrue(row["partial_notice_sent"])
+            self.assertEqual(row["actual_cost"], 23.75)
+
+
 if __name__ == "__main__":
     unittest.main()
