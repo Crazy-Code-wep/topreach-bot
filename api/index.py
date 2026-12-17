@@ -1900,7 +1900,7 @@ def refund_pending_orders_for_removed_services(removed_service_ids):
         wallet_currency = str(settled.get("wallet_currency", order.get("wallet_currency", "EGP")))
         refunded += 1
         try:
-            send(uid, "⚠️ تم إلغاء طلبك #{} لأن الخدمة حُذفت من المورد.\\n↩️ تم فك حجز المبلغ وإرجاع {} إلى رصيدك في TopReach.".format(no, wallet_money(wallet_amount, wallet_currency)))
+            send(uid, "⚠️ تم إلغاء طلبك #{} لأن الخدمة حُذفت من المورد.\n↩️ تم فك حجز المبلغ وإرجاع {} إلى رصيدك في TopReach.".format(no, wallet_money(wallet_amount, wallet_currency)))
         except Exception as exc:
             print("[SERVICE_REMOVED_REFUND_NOTIFY_ERROR] {} {}".format(no, type(exc).__name__), flush=True)
     return refunded
@@ -2769,7 +2769,7 @@ def customer_service_search_page(uid, cid, query, page=0, edit_mid=None):
     kb.append([{"text": "🔎 بحث جديد" if user_lang(uid) != "en" else "🔎 New search", "callback_data": "usrsearch_start"}])
     kb.append([{"text": "⬅ القائمة الرئيسية" if user_lang(uid) != "en" else "⬅ Main menu", "callback_data": "menu_home"}])
     if services:
-        body = f"🔎 <b>نتائج البحث عن:</b> {esc(query)}\\nعدد النتائج: {len(services)}\\nالصفحة: {page+1}/{total_pages}" if user_lang(uid) != "en" else f"🔎 <b>Search results for:</b> {esc(query)}\\nResults: {len(services)}\\nPage: {page+1}/{total_pages}"
+        body = f"🔎 <b>نتائج البحث عن:</b> {esc(query)}\nعدد النتائج: {len(services)}\nالصفحة: {page+1}/{total_pages}" if user_lang(uid) != "en" else f"🔎 <b>Search results for:</b> {esc(query)}\nResults: {len(services)}\nPage: {page+1}/{total_pages}"
     else:
         body = f"❌ مفيش خدمات مطابقة لـ <b>{esc(query)}</b>." if user_lang(uid) != "en" else f"❌ No services matched <b>{esc(query)}</b>."
     if edit_mid is None:
@@ -3428,8 +3428,8 @@ def handle_cb(uid, cid, mid, data):
             edit(cid, mid, "❌ إعدادات الدفع متاحة للأدمن الرئيسي فقط."); return
         cfg = payment_cfg()
         edit(cid, mid,
-             "💳 <b>إعدادات وسائل الدفع</b>\\n\\n"
-             f"🟡 Binance UID الحالي: <code>{esc(cfg.get('binance_uid') or 'غير محدد')}</code>\\n\\n"
+             "💳 <b>إعدادات وسائل الدفع</b>\n\n"
+             f"🟡 Binance UID الحالي: <code>{esc(cfg.get('binance_uid') or 'غير محدد')}</code>\n\n"
              "معرّف الاستقبال محفوظ في إعدادات الدفع ويمكن تغييره لاحقًا. اعتماد أي شحن سيظل يدويًا بعد التحقق من وصول الأموال.",
              [[{"text":"✏️ تغيير Binance UID","callback_data":"payment_set_binance_uid"}],
               [{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}]])
@@ -3840,7 +3840,7 @@ def handle_cb(uid, cid, mid, data):
                     return
                 settled_order = settled["order"]
                 send(str(x["uid"]),f"✅ اكتمل طلبك #{no} بنجاح! شكرًا لثقتك في TopReach.")
-                edit(cid,mid,f"✅ اكتمل الطلب #{no} بنجاح.\\nحالة التنفيذ: {esc(supplier_status)}\\nتكلفة المورد: {actual:.2f}\\nالربح: {float(settled_order.get('profit',0)):.2f}",[[{"text":"⬅ سجل الطلبات","callback_data":"admin_orders"}]])
+                edit(cid,mid,f"✅ اكتمل الطلب #{no} بنجاح.\nحالة التنفيذ: {esc(supplier_status)}\nتكلفة المورد: {actual:.2f}\nالربح: {float(settled_order.get('profit',0)):.2f}",[[{"text":"⬅ سجل الطلبات","callback_data":"admin_orders"}]])
                 return
             if supplier_status.strip().lower() == "partial" and not x.get("partial_notice_sent"):
                 send(str(x["uid"]),f"⚠️ تم تنفيذ جزء من طلبك #{no}. جارٍ مراجعة الكمية المنفذة وتسوية الرصيد المتبقي.")
@@ -4451,7 +4451,7 @@ def handle_cb(uid, cid, mid, data):
             if created.get("code") == "insufficient_funds":
                 avail = float(created.get("available", 0) or 0)
                 display_available = avail if cur == "EGP" else avail * currency_fx_rate()
-                edit(cid, mid, f"❌ رصيدك مش كافي.\\nالمتاح: {esc(wallet_money(avail, cur))}\\nالمطلوب: {esc(wallet_money(wallet_total, cur))}"); return
+                edit(cid, mid, f"❌ رصيدك مش كافي.\nالمتاح: {esc(wallet_money(avail, cur))}\nالمطلوب: {esc(wallet_money(wallet_total, cur))}"); return
             edit(cid, mid, "⚠️ لم يتم إنشاء الطلب أو حجز الرصيد. قاعدة البيانات رفضت العملية لحماية رصيدك. حاول مرة أخرى.")
             return
         if created.get("duplicate"):
@@ -4459,7 +4459,7 @@ def handle_cb(uid, cid, mid, data):
             return
         ord_obj = created["order"]
         no = ord_obj["no"]
-        clear_state(uid); edit(cid, mid, f"⏳ <b>تم استلام طلبك #{no} بنجاح، وجارٍ تجهيز طلبك.</b>\\n\\n🛒 {esc(s['name'])}\\n🔗 {esc(st['link'])}\\n📊 الكمية: {esc(st['qty'])}\\n💰 المبلغ المحجوز: {esc(wallet_money(wallet_total, cur))}")
+        clear_state(uid); edit(cid, mid, f"⏳ <b>تم استلام طلبك #{no} بنجاح، وجارٍ تجهيز طلبك.</b>\n\n🛒 {esc(s['name'])}\n🔗 {esc(st['link'])}\n📊 الكمية: {esc(st['qty'])}\n💰 المبلغ المحجوز: {esc(wallet_money(wallet_total, cur))}")
         cfg=supplier_cfg()
         if cfg.get("mode")=="automatic" and s.get("supplier")=="smmxserver" and s.get("api_enabled") and s.get("supplier_service_id") and service_provider_kind(s) in ("default", "custom_comments"):
             try:
@@ -4579,10 +4579,10 @@ def ai_support_reply(uid, cid, user_text):
                 return "0.00"
 
         customer_context = (
-            "\\n\\nبيانات موثوقة للعميل الحالي فقط (للقراءة فقط):" +
-            "\\nالرصيد المتاح: " + display_balance(wallet_balance(account, currency, "available")) + " " + str(currency) +
-            "\\nالرصيد المحجوز: " + display_balance(wallet_balance(account, currency, "held")) + " " + str(currency) +
-            "\\nطلبات العميل الأخيرة:\\n" + ("\\n".join(order_lines) if order_lines else "لا توجد طلبات مسجلة في السجلات المتاحة.")
+            "\n\nبيانات موثوقة للعميل الحالي فقط (للقراءة فقط):" +
+            "\nالرصيد المتاح: " + display_balance(wallet_balance(account, currency, "available")) + " " + str(currency) +
+            "\nالرصيد المحجوز: " + display_balance(wallet_balance(account, currency, "held")) + " " + str(currency) +
+            "\nطلبات العميل الأخيرة:\n" + ("\n".join(order_lines) if order_lines else "لا توجد طلبات مسجلة في السجلات المتاحة.")
         )
         system_prompt += customer_context
     except Exception:
@@ -4947,7 +4947,7 @@ def handle_text(uid, cid, text):
             clear_state(uid); send(cid,"⚠️ لم يتم إكمال التسوية المالية. لم يتم تغيير حالة الطلب أو فك الحجز (" + esc(settled.get("code","error")) + ")."); return
         settled_order = settled["order"]
         clear_state(uid); send(str(x["uid"]),f"✅ اكتمل طلبك #{no} بنجاح! شكرًا لثقتك في TopReach.")
-        send(cid,f"✅ اكتمل الطلب #{no}\\nالمبيعات: {x['total']}\\nتكلفة المورد: {actual:.2f}\\nالربح: {float(settled_order.get('profit',0)):.2f}")
+        send(cid,f"✅ اكتمل الطلب #{no}\nالمبيعات: {x['total']}\nتكلفة المورد: {actual:.2f}\nالربح: {float(settled_order.get('profit',0)):.2f}")
         return
     if step == "topup_amount":
         if not is_verified_egyptian(uid):
@@ -5003,8 +5003,8 @@ def handle_text(uid, cid, text):
         total, wallet_total, _unit_price = order_amounts(s, qty, st["currency"], api=False)
         shown_total = wallet_money(wallet_total, st["currency"])
         preview = "\n".join(f"• {esc(c)}" for c in comments[:10])
-        if len(comments) > 10: preview += f"\\n… وعدد {len(comments)-10} تعليقات أخرى"
-        send(cid, f"📋 <b>تأكيد طلب التعليقات</b>\\n\\n🛒 {esc(s['name'])}\\n🔗 الرابط: {esc(st['link'])}\\n💬 عدد التعليقات: {qty}\\n📝 التعليقات:\\n{preview}\\n\\n💰 الإجمالي: {esc(shown_total)}", [[{"text": "✅ تأكيد", "callback_data": "confirm_order"}, {"text": "❌ إلغاء", "callback_data": "cancel_order"}]])
+        if len(comments) > 10: preview += f"\n… وعدد {len(comments)-10} تعليقات أخرى"
+        send(cid, f"📋 <b>تأكيد طلب التعليقات</b>\n\n🛒 {esc(s['name'])}\n🔗 الرابط: {esc(st['link'])}\n💬 عدد التعليقات: {qty}\n📝 التعليقات:\n{preview}\n\n💰 الإجمالي: {esc(shown_total)}", [[{"text": "✅ تأكيد", "callback_data": "confirm_order"}, {"text": "❌ إلغاء", "callback_data": "cancel_order"}]])
     elif step == "order_qty":
         try: qty = int(float(text.strip()))
         except: send(cid, "اكتب رقم صحيح للكمية"); return
