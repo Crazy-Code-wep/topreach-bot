@@ -4308,7 +4308,7 @@ def handle_cb(uid, cid, mid, data):
         users = db_get("topreach:users", [])
         txt = f"👥 <b>المستخدمين: {len(users)}</b>\n\n"
         for u2 in users[:20]:
-            uu = get_user(u2); txt += f"🆔 {esc(u2)} | 💰 {esc(uu['topup'])} ج\n"
+            uu = get_user(u2); txt += f"🆔 {esc(u2)} | EGP {wallet_balance(uu, 'EGP'):.2f} | USD {wallet_balance(uu, 'USD'):.2f}\n"
         edit(cid, mid, txt, [[{"text": "⬅ لوحة الأدمن", "callback_data": "admin_back"}]])
     elif data == "admin_add": save_state(uid, {"step": "add_name"}); edit(cid, mid, "➕ ابعت اسم الخدمة:")
     elif data == "usrsearch_start":
@@ -4898,7 +4898,7 @@ def handle_text(uid, cid, text):
         save_services(servs); clear_state(uid); send(cid, f"✅ اتعدلت: {esc(s['name'])}" + ("\nتم حذف وصف الإدارة والعودة لوصف المورد/النص البديل." if step == "edit_desc" and text.strip() in ("-", "مسح الوصف", "حذف الوصف") else "")); return
     if step == "search_user":
         target = text.strip(); u = get_user(target) if target.isdigit() else None; clear_state(uid)
-        if u: send(cid, f"👤 <b>مستخدم {esc(target)}</b>\n💰 رصيده: {esc(u['topup'])} ج")
+        if u: send(cid, f"👤 <b>مستخدم {esc(target)}</b>\n💰 EGP: {esc(wallet_money(wallet_balance(u, 'EGP'), 'EGP'))}\n💵 USD: {esc(wallet_money(wallet_balance(u, 'USD'), 'USD'))}")
         else: send(cid, f"مفيش مستخدم {esc(target)}")
         return
     if step == "api_key":
