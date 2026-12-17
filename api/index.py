@@ -2177,9 +2177,9 @@ def service_search_matches(query, service):
         ar = normalize_service_search(arabic)
         for variant in list(variants):
             if en in variant.split():
-                variants.add(re.sub(r"\\b" + re.escape(en) + r"\\b", ar, variant))
+                variants.add(variant.replace(en, ar))
             if ar in variant.split():
-                variants.add(re.sub(re.escape(ar), en, variant))
+                variants.add(variant.replace(ar, en))
     if any(variant and variant in haystack for variant in variants):
         return True
     return False
