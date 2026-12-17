@@ -66,6 +66,31 @@ class AdminCallbackPermissionTests(unittest.TestCase):
                     edit.assert_called_once()
                     self.assertIn("صلاحية", str(edit.call_args))
 
+    def test_owner_only_financial_and_database_callbacks_reject_non_admins(self):
+        callbacks = (
+            "admin_payments", "payment_set_binance_uid", "admin_api",
+            "db_backup", "db_restore_start", "db_restore_confirm",
+            "db_restore_cancel", "broadcast_start", "broadcast_confirm",
+            "broadcast_next", "broadcast_cancel",
+        )
+        for callback in callbacks:
+            with self.subTest(callback=callback), \
+                 patch.object(bot, "is_admin", return_value=False), \
+                 patch.object(bot, "has_perm", return_value=True), \
+                 patch.object(bot, "has_verified_wallet_country", return_value=True), \
+                 patch.object(bot, "edit") as edit, \
+                 patch.object(bot, "execute_database_restore") as restore, \
+                 patch.object(bot, "broadcast_send_batch") as broadcast:
+                bot.handle_cb("123456789", "123456789", 1, callback)
+                edit.assert_called_once()
+                self.assertTrue(
+                    any(word in str(edit.call_args).lower()
+                        for word in ("الأدمن", "مالك البوت", "admin")),
+                    msg="Callback did not return an owner-only denial: " + callback,
+                )
+                restore.assert_not_called()
+                broadcast.assert_not_called()
+
     def test_admin_back_requires_admin_access(self):
         with patch.object(bot, "is_admin", return_value=False), \
              patch.object(bot, "can_admin", return_value=False), \
