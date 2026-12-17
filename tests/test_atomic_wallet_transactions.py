@@ -826,6 +826,41 @@ class AtomicWalletTransactionTests(unittest.TestCase):
         self.assertTrue(approved["ok"])
         self.assertEqual(self._user()["wallets"]["USD"]["available"], 14.50)
 
+    def test_legacy_wallet_migration_reloads_after_compare_and_set_conflict(self):
+        legacy = {
+            "id": self.uid,
+            "topup": 10.0,
+            "held": 0.0,
+            "orders": [],
+            "_record_version": 0,
+        }
+        key = f"topreach:user:{self.uid}"
+        self.client.set(key, json.dumps(legacy))
+        bot.MEM.pop(key, None)
+        bot.MEM_TS.pop(key, None)
+        original_save_user = bot.save_user
+        calls = {"count": 0}
+
+        def simulate_concurrent_wallet_update(user):
+            calls["count"] += 1
+            if calls["count"] == 1:
+                latest = json.loads(self.client.get(key))
+                latest["topup"] = 15.0
+                latest["_record_version"] = 1
+                self.client.set(key, json.dumps(latest))
+                raise ValueError("User record changed concurrently; reload before retrying.")
+            return original_save_user(user)
+
+        with patch.object(bot, "save_user", side_effect=simulate_concurrent_wallet_update):
+            migrated = bot.get_user(self.uid)
+
+        self.assertEqual(calls["count"], 2)
+        self.assertEqual(migrated["wallets"]["EGP"]["available"], 15.0)
+        self.assertEqual(migrated["_record_version"], 2)
+        stored = json.loads(self.client.get(key))
+        self.assertEqual(stored["wallets"]["EGP"]["available"], 15.0)
+        self.assertEqual(stored["_record_version"], 2)
+
     def test_storefront_wipe_refuses_to_orphan_open_orders(self):
         self.client.set("topreach:services", json.dumps([{"id": "1"}]))
         self.client.set("topreach:pending_orders", json.dumps([{
