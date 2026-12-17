@@ -2717,24 +2717,15 @@ def verify_telegram_webapp_init_data(init_data, max_age=600):
     except Exception:
         return None
 
-def vercel_client_ip():
-    raw = request.headers.get("x-vercel-forwarded-for", "").split(",")[0].strip()
-    try:
-        ip = ipaddress.ip_address(raw)
-        return str(ip) if ip.is_global else None
-    except ValueError:
-        return None
+def vercel_client_country():
+    # Vercel injects this country code from the visitor IP at its edge.
+    # Never accept a country code sent by the Mini App client.
+    country = request.headers.get("x-vercel-ip-country", "").strip().upper()
+    return country if re.fullmatch(r"[A-Z]{2}", country) else None
 
-def lookup_ip_country(ip):
-    if not ip:
-        return None
-    try:
-        response = TG_SESSION.get(f"https://ipapi.co/{ip}/json/", timeout=(3, 5))
-        data = response.json() if response is not None and response.ok else {}
-        country = str(data.get("country_code", "")).upper()
-        return country if not data.get("error") and re.fullmatch(r"[A-Z]{2}", country) else None
-    except Exception:
-        return None
+def lookup_ip_country(country):
+    # Kept as a small validator for the platform-provided ISO country code.
+    return country if isinstance(country, str) and re.fullmatch(r"[A-Z]{2}", country) else None
 
 WALLET_COUNTRY_MINI_APP_HTML = """<!doctype html><html lang="ar" dir="rtl"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -2755,7 +2746,7 @@ def wallet_country_mini_app():
     user = get_user(uid)
     if user.get("wallet_country_verified") and user.get("wallet_country") and user.get("wallet_currency") in ("EGP","USD"):
         return jsonify({"ok":True,"country":user["wallet_country"],"currency":user["wallet_currency"],"already_verified":True})
-    country = lookup_ip_country(vercel_client_ip())
+    country = lookup_ip_country(vercel_client_country())
     if not country:
         return jsonify({"ok":False,"message":"تعذر تحديد الدولة من اتصال موثوق. لم يتم تغيير عملة محفظتك؛ حاول مرة أخرى."}), 503
     currency = "EGP" if country == "EG" else "USD"
