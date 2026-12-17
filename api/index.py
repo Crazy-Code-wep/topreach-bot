@@ -3220,13 +3220,15 @@ def customer_smm_api():
                 return api_json_error("A valid https URL is required")
         elif len(link) > 200 or "://" in link or any(ch.isspace() for ch in link):
             return api_json_error("Send a username or ID without spaces or URL scheme")
-        client_ref = str(payload.get("client_order_id", "")).strip()[:100]
-        if client_ref:
-            old = next((x for x in get_list("topreach:all_orders")
-                        if str(x.get("uid")) == uid and x.get("api_source")
-                        and str(x.get("api_client_order_id", "")) == client_ref), None)
-            if old:
-                return jsonify({"order": old.get("no"), "status": old.get("status"), "duplicate": True})
+        payload_client_ref = str(payload.get("client_order_id", "")).strip()
+        header_client_ref = str(request.headers.get("Idempotency-Key", "")).strip()
+        if len(payload_client_ref) > 100 or len(header_client_ref) > 100:
+            return api_json_error("client_order_id / Idempotency-Key must be at most 100 characters")
+        if payload_client_ref and header_client_ref and payload_client_ref != header_client_ref:
+            return api_json_error("client_order_id and Idempotency-Key must match when both are supplied")
+        client_ref = payload_client_ref or header_client_ref
+        if client_ref and not re.fullmatch(r"[A-Za-z0-9._:-]{1,100}", client_ref):
+            return api_json_error("client_order_id / Idempotency-Key contains unsupported characters")
         total, total_currency, unit_price = order_amounts(item, qty, wallet_cur, api=True)
         if total_currency <= 0:
             return api_json_error("Order amount is invalid", 409)
@@ -3242,6 +3244,8 @@ def customer_smm_api():
             "api_unit_price_per_1000": unit_price, "currency": wallet_cur, "wallet_currency": wallet_cur,
             "wallet_total": total_currency, "api_total_currency": total_currency, "pricing_tier": "api_fixed_markup_usd_0_05" if wallet_cur == "USD" else "api_fixed_markup_egp_2"
         }
+        # A caller-supplied idempotency reference makes network retries safe.
+        # Without one, preserve the legacy behavior and treat each call as a new request.
         idem = "api:" + client_ref if client_ref else "api-call:" + str(time.time_ns())
         created = create_order_atomic(uid, order, idem)
         if not created.get("ok"):
