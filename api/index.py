@@ -4117,7 +4117,6 @@ def handle_cb(uid, cid, mid, data):
             info = result if isinstance(result, dict) and "status" in result else (result.get(str(x.get("supplier_order_id")), {}) if isinstance(result, dict) else {})
             if not isinstance(info,dict) or info.get("error"): raise ValueError(info.get("error","استجابة حالة غير مفهومة") if isinstance(info,dict) else "استجابة غير مفهومة")
             supplier_status=str(info.get("status","Unknown")); x["supplier_status"]=supplier_status
-            try:
             if isinstance(info, dict) and info.get("charge") is not None:
                 try:
                     supplier_charge_usd = float(info.get("charge"))
