@@ -4708,7 +4708,7 @@ def handle_text(uid, cid, text):
         txt = ""
         if po: txt += "⏳ <b>طلبات معلقة:</b>\n" + "\n".join([f"- #{esc(x.get('no'))} {esc(x.get('name','خدمة'))} - {esc(wallet_money(x.get('wallet_total', x.get('total',0)), x.get('wallet_currency', x.get('currency','EGP'))))} (محجوز)" for x in po]) + "\n\n"
         if not u.get("orders") and not po: txt = "📦 مفيش طلبات."
-        elif u.get("orders"): txt += "✅ <b>طلبات مكتملة:</b>\n" + "\n".join([f"- #{esc(o.get('no'))} {esc(o.get('name','خدمة'))} - {esc(money(o.get('total',0), o.get('currency','EGP')))}" for o in u.get("orders", [])])
+        elif u.get("orders"): txt += "✅ <b>طلبات مكتملة:</b>\n" + "\n".join([f"- #{esc(o.get('no'))} {esc(o.get('name','خدمة'))} - {esc(wallet_money(o.get('total',0), o.get('currency','EGP')))}" for o in u.get("orders", [])])
         send(cid, txt, [[{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
     if text in ("🌐 تابعنا", "تابعنا", "🌐 Follow us", "Follow us"):
         send(cid, "🌐 <b>تابع TopReach على منصاتنا الرسمية:</b>\n\nاختر المنصة لفتح صفحتنا الرسمية.", [[{"text": "✈️ قناة Telegram الرسمية", "url": "https://t.me/TopReachPanel"}], [{"text": "📘 صفحة Facebook الرسمية", "url": "https://www.facebook.com/TopReachPanel"}]])
