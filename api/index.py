@@ -5264,8 +5264,14 @@ def handle_text(uid, cid, text):
             return
         if text.startswith("/start"): send(cid, "👋 أهلاً بيك في TopReach", bottom=True); return
         if text.startswith("/wipe") or text.startswith("/reset"):
-            if is_admin(uid): wipe_all(); send(cid, "✅ اتمسح كل حاجة.")
-            else: send(cid, "❌ انت مش أدمن.")
+            if is_admin(uid):
+                try:
+                    wipe_all()
+                    send(cid, "✅ تم مسح بيانات المتجر فقط. أرصدة العملاء وسجل الطلبات والشحنات محفوظة.")
+                except Exception as exc:
+                    send(cid, "⚠️ لم يتم مسح المتجر: " + esc(str(exc)))
+            else:
+                send(cid, "❌ انت مش أدمن.")
             return
     if get_state(uid).get("step") == "payment_binance_uid":
         if not is_admin(uid):
