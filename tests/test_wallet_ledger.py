@@ -11,6 +11,29 @@ class WalletLedgerTests(unittest.TestCase):
         self.assertEqual(user["wallets"]["USD"], {"available": 0.0, "held": 0.0})
         self.assertFalse(user["wallet_country_verified"])
 
+    def test_incomplete_versioned_wallet_schema_is_repaired(self):
+        user = {
+            "id": "7",
+            "wallet_schema_version": 1,
+            "wallets": {"EGP": {"available": 4.5}},
+        }
+        self.assertTrue(bot.ensure_wallet_schema(user))
+        self.assertEqual(user["wallets"]["EGP"], {"available": 4.5, "held": 0.0})
+        self.assertEqual(user["wallets"]["USD"], {"available": 0.0, "held": 0.0})
+
+    def test_corrupted_negative_or_non_finite_wallet_is_rejected(self):
+        for value in (-1, float("nan"), float("inf")):
+            user = {
+                "id": "8",
+                "wallet_schema_version": 1,
+                "wallets": {
+                    "EGP": {"available": value, "held": 0},
+                    "USD": {"available": 0, "held": 0},
+                },
+            }
+            with self.assertRaises(ValueError):
+                bot.wallet_balance(user, "EGP")
+
     def test_currency_ledgers_are_isolated(self):
         user = {"id": "2", "topup": 0, "held": 0}
         bot.ensure_wallet_schema(user)
