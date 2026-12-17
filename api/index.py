@@ -1034,9 +1034,10 @@ user.held = math.floor((tonumber(user.wallets.EGP.held or 0) or 0) * 100 + 0.5) 
 user._record_version = (tonumber(user._record_version or 0) or 0) + 1
 local new_pending = {}
 for _, item in ipairs(pending) do if tostring(item.no) ~= ARGV[1] then table.insert(new_pending, item) end end
+local pending_json = (#new_pending == 0) and '[]' or cjson.encode(new_pending)
 redis.call('SET', KEYS[1], cjson.encode(user))
 redis.call('SET', KEYS[2], cjson.encode(all))
-redis.call('SET', KEYS[3], cjson.encode(new_pending))
+redis.call('SET', KEYS[3], pending_json)
 return cjson.encode({ok=true,order=target,uid=ARGV[2],wallet_currency=currency,wallet_total=amount})
 '''
     try:
@@ -1198,7 +1199,9 @@ def process_topup_admin(no, action):
     if isinstance(pending_raw, bytes):
         pending_raw = pending_raw.decode("utf-8")
     pending_snapshot = json.loads(pending_raw) if pending_raw else []
-    request_row = next((row for row in pending_snapshot if str(row.get("no")) == str(no)), None)
+    if not isinstance(pending_snapshot, list):
+        pending_snapshot = []
+    request_row = next((row for row in pending_snapshot if isinstance(row, dict) and str(row.get("no")) == str(no)), None)
     if not isinstance(request_row, dict) or not request_row.get("uid"):
         return {"ok": False, "code": "pending_record_missing"}
     uid = str(request_row["uid"])
@@ -1261,7 +1264,8 @@ local updated_pending = {}
 for _, item in ipairs(pending) do
   if tostring(item.no) ~= ARGV[1] then table.insert(updated_pending, item) end
 end
-redis.call('SET', KEYS[2], cjson.encode(updated_pending))
+local pending_json = (#updated_pending == 0) and '[]' or cjson.encode(updated_pending)
+redis.call('SET', KEYS[2], pending_json)
 redis.call('SET', KEYS[3], cjson.encode(all))
 if ARGV[2] == 'done' then redis.call('SET', KEYS[1], cjson.encode(user)) end
 return cjson.encode({ok=true, topup=target, uid=uid})
