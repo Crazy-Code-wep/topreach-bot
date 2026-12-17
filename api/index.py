@@ -1278,7 +1278,7 @@ if ARGV[3] == 'attached' then
     if existing_id == ARGV[4] then return cjson.encode({ok=true,duplicate=true,order=target}) end
     return cjson.encode({ok=false,code='supplier_id_conflict'})
   end
-  if target.status ~= 'pending' and target.status ~= 'waiting_supplier' then
+  if target.status ~= 'pending' and target.status ~= 'waiting_supplier' and target.status ~= 'processing' then
     return cjson.encode({ok=false,code='invalid_order_status'})
   end
   target.supplier_order_id = ARGV[4]
@@ -5374,7 +5374,16 @@ def handle_text(uid, cid, text):
     if step == "order_supplier_id":
         no=str(st.get("order_no")); orders=get_list("topreach:all_orders"); x=next((z for z in orders if str(z.get("no"))==no),None)
         if not x or x.get("status") != "processing": clear_state(uid); send(cid,"الطلب غير موجود أو تمت معالجته."); return
-        x["supplier_order_id"]=text.strip()[:100]; save_list("topreach:all_orders",orders); clear_state(uid); send(cid,f"✅ تم حفظ رقم طلب المورد للطلب #{no}."); return
+        supplier_id = text.strip()
+        if not supplier_id or len(supplier_id) > 120:
+            send(cid, "❌ رقم طلب المورد غير صحيح."); return
+        try:
+            attached = update_supplier_submission_atomic(no, x.get("uid"), "attached", supplier_order_id=supplier_id)
+        except Exception:
+            send(cid, "⚠️ تعذر حفظ رقم المورد في قاعدة البيانات. لم يتم تأكيد التحديث."); return
+        if not attached.get("ok"):
+            send(cid, "⚠️ لم يتم حفظ رقم المورد (" + esc(attached.get("code", "error")) + ")."); return
+        clear_state(uid); send(cid,f"✅ تم حفظ رقم طلب المورد للطلب #{no} وتحديث سجل الطلبات."); return
     if step == "order_actual_cost":
         try: actual=float(text.strip())
         except: send(cid,"اكتب تكلفة صحيحة بالجنيه."); return
