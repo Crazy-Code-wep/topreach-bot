@@ -205,6 +205,29 @@ class AtomicWalletTransactionTests(unittest.TestCase):
         self.assertEqual(self._user()["wallets"]["USD"]["available"], -1.0)
         self.assertEqual(self._list("topreach:all_orders"), [])
 
+    def test_settlement_rejects_pending_archive_financial_mismatch(self):
+        created = bot.create_order_atomic(self.uid, self._order(2.5), "settlement-mismatch")
+        no = created["order"]["no"]
+        pending = self._list("topreach:pending_orders")
+        pending[0]["wallet_total"] = 1.0
+        self.client.set("topreach:pending_orders", json.dumps(pending))
+
+        result = bot.settle_order_atomic(no, "refunded", reason="tampered-pending")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["code"], "order_records_mismatch")
+        self.assertEqual(self._user()["wallets"]["USD"], {"available": 7.5, "held": 2.5})
+        self.assertEqual(self._list("topreach:all_orders")[0]["status"], "pending")
+
+    def test_settlement_rejects_missing_pending_mirror(self):
+        created = bot.create_order_atomic(self.uid, self._order(1.5), "settlement-missing-pending")
+        no = created["order"]["no"]
+        self.client.set("topreach:pending_orders", "[]")
+
+        result = bot.settle_order_atomic(no, "refunded", reason="missing-pending")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["code"], "order_records_mismatch")
+        self.assertEqual(self._user()["wallets"]["USD"], {"available": 8.5, "held": 1.5})
+
     def test_refund_restores_exact_currency_once(self):
         created = bot.create_order_atomic(self.uid, self._order(2.5), "refund-order")
         no = created["order"]["no"]
