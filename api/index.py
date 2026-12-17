@@ -700,14 +700,21 @@ def wallet_balance(user, currency="EGP", bucket="available"):
     ensure_wallet_schema(user)
     return round(float(user["wallets"][currency][bucket] or 0), 2)
 
+def wallet_sync_legacy_fields(user):
+    # Compatibility fields are a read-only mirror of the EGP ledger.
+    ensure_wallet_schema(user)
+    user["topup"] = wallet_balance(user, "EGP", "available")
+    user["held"] = wallet_balance(user, "EGP", "held")
+
 def wallet_credit(user, amount, currency):
     if currency not in ("EGP", "USD"):
         raise ValueError("Unsupported wallet currency")
-    amount = float(amount)
+    amount = round(float(amount), 2)
     if amount <= 0:
         raise ValueError("Credit amount must be positive")
     ensure_wallet_schema(user)
     user["wallets"][currency]["available"] = round(wallet_balance(user, currency) + amount, 2)
+    wallet_sync_legacy_fields(user)
 
 def wallet_reserve(user, amount, currency):
     if currency not in ("EGP", "USD"):
@@ -717,6 +724,7 @@ def wallet_reserve(user, amount, currency):
         return False
     user["wallets"][currency]["available"] = round(wallet_balance(user, currency) - amount, 2)
     user["wallets"][currency]["held"] = round(wallet_balance(user, currency, "held") + amount, 2)
+    wallet_sync_legacy_fields(user)
     return True
 
 def wallet_release(user, amount, currency, refund=False):
@@ -732,6 +740,8 @@ def wallet_release(user, amount, currency, refund=False):
     user["wallets"][currency]["held"] = round(max(0.0, held - amount), 2)
     if refund:
         wallet_credit(user, amount, currency)
+    else:
+        wallet_sync_legacy_fields(user)
 
 def get_user(uid):
     u = db_get(f"topreach:user:{uid}", None)
