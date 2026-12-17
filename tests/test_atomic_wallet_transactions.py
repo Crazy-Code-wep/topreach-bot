@@ -147,6 +147,16 @@ class AtomicWalletTransactionTests(unittest.TestCase):
         self.assertEqual(user["wallets"]["USD"]["held"], 7.0)
         self.assertEqual(len(self._list("topreach:all_orders")), 1)
 
+    def test_corrupted_wallet_balance_blocks_atomic_order_creation(self):
+        user = self._user()
+        user["wallets"]["USD"]["available"] = -1.0
+        self.client.set(f"topreach:user:{self.uid}", json.dumps(user))
+        result = bot.create_order_atomic(self.uid, self._order(1.0), "corrupt-wallet")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["code"], "invalid_wallet_balance")
+        self.assertEqual(self._user()["wallets"]["USD"]["available"], -1.0)
+        self.assertEqual(self._list("topreach:all_orders"), [])
+
     def test_refund_restores_exact_currency_once(self):
         created = bot.create_order_atomic(self.uid, self._order(2.5), "refund-order")
         no = created["order"]["no"]
