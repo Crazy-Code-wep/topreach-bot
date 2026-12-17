@@ -965,7 +965,9 @@ def refresh_usd_egp(force=False):
     if not force and cfg.get("usd_egp_auto") and cfg.get("usd_egp") and now < next_update:
         # Even when today's FX rate is still fresh, repair any supplier costs
         # left stale by an earlier run that skipped catalog repricing.
-        cached_rate = float(cfg.get("usd_egp_market_rate") or cfg.get("usd_egp") or 0)
+        # usd_egp is the rate shown in supplier settings and is the single
+        # canonical value used for all automatic supplier conversions.
+        cached_rate = float(cfg.get("usd_egp") or cfg.get("usd_egp_market_rate") or 0)
         if cached_rate > 0:
             recalculate_smmxserver_service_costs(cached_rate)
         return True, None
@@ -997,7 +999,7 @@ def recalculate_smmxserver_service_costs(rate=None):
     """Repair stored SMMXServer costs from their original USD rates."""
     cfg = supplier_cfg()
     if rate is None:
-        rate = cfg.get("usd_egp_market_rate") if cfg.get("usd_egp_auto") else cfg.get("usd_egp")
+        rate = cfg.get("usd_egp") or cfg.get("usd_egp_market_rate")
     try:
         fx = float(rate or 0)
     except (TypeError, ValueError):
@@ -1017,13 +1019,23 @@ def recalculate_smmxserver_service_costs(rate=None):
             rate_usd = float(item.get("supplier_rate_usd") or 0)
             if rate_usd <= 0:
                 continue
+            old_cost = float(item.get("cost", 0) or 0)
+            old_price = float(item.get("price", 0) or 0)
             cost = round(rate_usd * fx, 4)
-            if abs(float(item.get("cost", 0) or 0) - cost) > 0.00001:
+            if abs(old_cost - cost) > 0.00001:
                 item["cost"] = cost
                 changed = True
-            if item.get("supplier_price_mode") != "manual":
+            # Preserve genuinely manual prices. If the stored price still
+            # equals the old automatic cost + 3 EGP, it was never a distinct
+            # manual override; move it with the recalculated supplier cost.
+            old_auto_price = round(old_cost + 3.0, 2)
+            is_auto_price = (
+                item.get("supplier_price_mode") != "manual"
+                or abs(old_price - old_auto_price) < 0.011
+            )
+            if is_auto_price:
                 price = supplier_sale_price(cost, minimum_profit=3.0)
-                if abs(float(item.get("price", 0) or 0) - price) > 0.00001:
+                if abs(old_price - price) > 0.00001:
                     item["price"] = price
                     changed = True
                 item["supplier_price_mode"] = "auto"
@@ -1036,7 +1048,7 @@ def recalculate_smmxserver_service_costs(rate=None):
 
 def supplier_rate_egp(rate):
     cfg = supplier_cfg()
-    fx_value = cfg.get("usd_egp_market_rate") if cfg.get("usd_egp_auto") else cfg.get("usd_egp")
+    fx_value = cfg.get("usd_egp") or cfg.get("usd_egp_market_rate")
     try:
         fx = float(fx_value or cfg.get("usd_egp", 0) or 0)
         supplier_usd_rate = float(rate or 0)
