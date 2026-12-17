@@ -852,6 +852,7 @@ def create_order_atomic(uid, order_data, idempotency_key):
     idem_key = "topreach:order_confirm:" + uid + ":" + str(idempotency_key)
     payload = json.dumps(order_data, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
     script = r'''
+local uid = tostring(ARGV[2])
 local previous = redis.call('GET', KEYS[5])
 if previous then
   local decoded = cjson.decode(previous)
@@ -907,7 +908,7 @@ redis.call('SET', KEYS[5], cjson.encode(result), 'EX', 86400)
 return cjson.encode(result)
 '''
     try:
-        raw = redis.eval(script, keys=[f"topreach:user:{uid}", "topreach:pending_orders", "topreach:all_orders", "topreach:counter", idem_key], args=[payload])
+        raw = redis.eval(script, keys=[f"topreach:user:{uid}", "topreach:pending_orders", "topreach:all_orders", "topreach:counter", idem_key], args=[payload, uid])
         if isinstance(raw, bytes): raw = raw.decode("utf-8")
         result = json.loads(raw) if isinstance(raw, str) else raw
         if not isinstance(result, dict) or not result.get("ok"):
