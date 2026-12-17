@@ -872,7 +872,8 @@ if tonumber(user.wallet_schema_version or 0) < 1 or type(user.wallets) ~= 'table
   user.wallet_currency = 'EGP'
   user.wallet_country_verified = false
 end
-if type(user.wallets[currency]) ~= 'table' then user.wallets[currency] = {available=0,held=0} end
+if type(user.wallets.EGP) ~= 'table' then user.wallets.EGP = {available=0,held=0} end
+if type(user.wallets.USD) ~= 'table' then user.wallets.USD = {available=0,held=0} end
 local available = tonumber(user.wallets[currency].available or 0) or 0
 if available + 0.000001 < amount then
   return cjson.encode({ok=false, code='insufficient_funds', available=available})
@@ -959,7 +960,8 @@ if tonumber(user.wallet_schema_version or 0) < 1 or type(user.wallets) ~= 'table
   user.wallets = {EGP={available=old_available,held=old_held},USD={available=0,held=0}}
   user.wallet_schema_version = 1
 end
-if type(user.wallets[currency]) ~= 'table' then user.wallets[currency] = {available=0,held=0} end
+if type(user.wallets.EGP) ~= 'table' then user.wallets.EGP = {available=0,held=0} end
+if type(user.wallets.USD) ~= 'table' then user.wallets.USD = {available=0,held=0} end
 local held = tonumber(user.wallets[currency].held or 0) or 0
 if held + 0.000001 < amount then return cjson.encode({ok=false,code='insufficient_held_balance',held=held,required=amount}) end
 user.wallets[currency].held = math.floor(math.max(0, held - amount) * 100 + 0.5) / 100
@@ -3718,7 +3720,7 @@ def handle_cb(uid, cid, mid, data):
         status_labels = {
             "pending": "⏳ انتظار", "waiting_supplier": "⏳ انتظار",
             "processing": "🔄 تنفيذ", "completed": "✅ مكتمل",
-            "refunded": "↩️ مسترد", "cancelled": "❌ ملغى",
+            "refunded": "↩️ مسترد", "refunded_service_removed": "↩️ مسترد لحذف الخدمة", "cancelled": "❌ ملغى",
             "canceled": "❌ ملغى", "rejected": "❌ مرفوض", "failed": "❌ فشل",
         }
         for x in selected:
