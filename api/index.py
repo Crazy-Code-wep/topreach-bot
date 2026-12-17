@@ -756,6 +756,21 @@ def tg(m, d):
 
 # --- SMMXServer API integration (manual by default) ---
 SMMXServer_URL = "https://smmxserver.com/api/v2"
+
+# Payment configuration is kept separate from provider credentials and is editable by the main admin.
+def payment_cfg():
+    cfg = db_get("topreach:payments:config", {})
+    if not isinstance(cfg, dict):
+        cfg = {}
+    if "binance_uid" not in cfg:
+        cfg["binance_uid"] = "443417596"
+        db_set("topreach:payments:config", cfg)
+    return cfg
+
+def save_payment_cfg(cfg):
+    if not isinstance(cfg, dict):
+        raise ValueError("Invalid payment configuration")
+    db_set("topreach:payments:config", cfg)
 def supplier_cfg():
     v = db_get("topreach:supplier:smmxserver", None)
     if isinstance(v, dict):
@@ -2694,6 +2709,7 @@ def admin_panel(cid):
     if has_perm(uid, "orders"): kb.append([{"text": f"📦 إدارة الطلبات ({len(po)})", "callback_data": "admin_orders"}])
     if is_admin(uid):
         kb.append([{"text": "🔌 إدارة المورد و API", "callback_data": "admin_api"}])
+        kb.append([{"text": "💳 إعدادات الدفع", "callback_data": "admin_payments"}])
         kb.append([{"text": "🔑 مستخدمو API", "callback_data": "admin_api_users"}])
         kb.append([{"text": "📊 الأرباح والتقارير", "callback_data": "admin_profit"}])
     if is_admin(uid):
@@ -2792,6 +2808,23 @@ def handle_cb(uid, cid, mid, data):
             else:
                 edit(cid, mid, "❌ تم إلغاء الرسالة الجماعية قبل إرسالها.")
             return
+    if data == "admin_payments":
+        if not is_admin(uid):
+            edit(cid, mid, "❌ إعدادات الدفع متاحة للأدمن الرئيسي فقط."); return
+        cfg = payment_cfg()
+        edit(cid, mid,
+             "💳 <b>إعدادات وسائل الدفع</b>\\n\\n"
+             f"🟡 Binance UID الحالي: <code>{esc(cfg.get('binance_uid') or 'غير محدد')}</code>\\n\\n"
+             "معرّف الاستقبال محفوظ في إعدادات الدفع ويمكن تغييره لاحقًا. اعتماد أي شحن سيظل يدويًا بعد التحقق من وصول الأموال.",
+             [[{"text":"✏️ تغيير Binance UID","callback_data":"payment_set_binance_uid"}],
+              [{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}]])
+        return
+    if data == "payment_set_binance_uid":
+        if not is_admin(uid):
+            edit(cid, mid, "❌ الإعداد متاح للأدمن الرئيسي فقط."); return
+        save_state(uid, {"step":"payment_binance_uid"})
+        edit(cid, mid, "ابعت Binance UID الجديد (أرقام فقط). لن يتم تفعيله كوسيلة شحن تلقائي قبل استكمال نظام المحافظ والتحقق من الدفع.")
+        return
     if data == "currency_menu":
         edit(cid, mid, currency_menu_text(uid), currency_menu_kb(uid)); return
     if data.startswith("currency_set:"):
@@ -2822,9 +2855,9 @@ def handle_cb(uid, cid, mid, data):
         # Refresh the persistent reply keyboard in the selected language.
         send(cid, "🌐 اللغة / Language", bottom=True)
         return
-    adm = ("admin_", "ao_filter:", "cat_view:", "cat_toggle:", "cat_del:", "cat_rename:", "cat_emoji:", "cat_add_new", "ao_ok:", "ao_no:", "mplat:", "mserv:", "mdel:", "medit_", "at_ok:", "at_no:", "del:", "sub_toggle:", "svc_toggle:", "svc_input:", "mod_", "admin_mods", "ao_view:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_profit", "admin_api", "api_", "admin_api_users", "api_user_toggle:", "db_backup", "db_restore_start", "db_restore_confirm", "db_restore_cancel")
+    adm = ("admin_", "ao_filter:", "cat_view:", "cat_toggle:", "cat_del:", "cat_rename:", "cat_emoji:", "cat_add_new", "ao_ok:", "ao_no:", "mplat:", "mserv:", "mdel:", "medit_", "at_ok:", "at_no:", "del:", "sub_toggle:", "svc_toggle:", "svc_input:", "mod_", "admin_mods", "ao_view:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_profit", "admin_api", "api_", "admin_api_users", "admin_payments", "payment_set_binance_uid", "api_user_toggle:", "db_backup", "db_restore_start", "db_restore_confirm", "db_restore_cancel")
     if data.startswith(adm) and data not in ("api_status", "api_generate"):
-        if data.startswith(("mod_", "admin_mods", "admin_wipe", "admin_cleanup", "admin_profit", "admin_api", "api_user_toggle:", "db_backup", "db_restore_start", "db_restore_confirm", "db_restore_cancel")) and not is_admin(uid):
+        if data.startswith(("mod_", "admin_mods", "admin_wipe", "admin_cleanup", "admin_profit", "admin_api", "admin_payments", "payment_set_binance_uid", "api_user_toggle:", "db_backup", "db_restore_start", "db_restore_confirm", "db_restore_cancel")) and not is_admin(uid):
             edit(cid, mid, "❌ انت مش أدمن."); return
         if data.startswith(("ao_ok:", "ao_no:", "ao_view:", "ao_filter:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_orders")) and not has_perm(uid, "orders"):
             edit(cid, mid, "❌ ماعندكش صلاحية الطلبات."); return
@@ -3916,6 +3949,19 @@ def handle_text(uid, cid, text):
             if is_admin(uid): wipe_all(); send(cid, "✅ اتمسح كل حاجة.")
             else: send(cid, "❌ انت مش أدمن.")
             return
+    if get_state(uid).get("step") == "payment_binance_uid":
+        if not is_admin(uid):
+            clear_state(uid); send(cid, "❌ الإعداد متاح للأدمن الرئيسي فقط."); return
+        value = text.strip()
+        if not re.fullmatch(r"[0-9]{5,20}", value):
+            send(cid, "❌ Binance UID غير صالح. ابعت أرقامًا فقط (من 5 إلى 20 رقمًا)."); return
+        cfg = payment_cfg()
+        cfg["binance_uid"] = value
+        cfg["binance_uid_updated_at"] = int(time.time())
+        save_payment_cfg(cfg)
+        clear_state(uid)
+        send(cid, "✅ تم حفظ Binance UID في إعدادات الدفع. لم يتم تفعيل استقبال الشحن بعد؛ سيتم ربطه بتدفق الإيداع بعد استكمال المحافظ والتحقق من التحويل.", [[{"text":"💳 إعدادات الدفع","callback_data":"admin_payments"}]])
+        return
     if get_state(uid).get("step") == "ai_support":
         ai_support_reply(uid, cid, text)
         return
