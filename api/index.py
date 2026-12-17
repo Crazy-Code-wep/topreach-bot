@@ -1636,6 +1636,8 @@ def service_unit_price(item, currency="EGP", api=False):
         # Preserve the provider's native USD rate for international customers.
         if cost_egp <= 0:
             cost_egp = supplier_rate_egp(supplier_usd)
+        if cost_egp <= 0:
+            raise ValueError("EGP supplier conversion is unavailable.")
         cost_usd = supplier_usd
     elif cost_egp > 0:
         if fx <= 0:
