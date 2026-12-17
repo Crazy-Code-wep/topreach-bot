@@ -904,7 +904,7 @@ redis.call('SET', KEYS[1], cjson.encode(user))
 redis.call('SET', KEYS[2], cjson.encode(pending))
 redis.call('SET', KEYS[3], cjson.encode(all))
 local result = {ok=true, order=order, available=user.wallets[currency].available, held=user.wallets[currency].held}
-redis.call('SET', KEYS[5], cjson.encode(result), 'EX', 86400)
+redis.call('SET', KEYS[5], cjson.encode(result))
 return cjson.encode(result)
 '''
     try:
@@ -1195,7 +1195,8 @@ if math.abs((tonumber(pending_target.amount) or 0) - (tonumber(target.amount) or
   return cjson.encode({ok=false, code='topup_records_mismatch'})
 end
 local user_raw = redis.call('GET', KEYS[1])
-local user = user_raw and cjson.decode(user_raw) or {id=uid, topup=0, held=0, orders={}}
+if not user_raw then return cjson.encode({ok=false,code='user_missing'}) end
+local user = cjson.decode(user_raw)
 if tostring(user.id or uid) ~= uid then
   return cjson.encode({ok=false, code='user_mismatch'})
 end
