@@ -49,6 +49,11 @@ class AdminCallbackPermissionTests(unittest.TestCase):
             "cats": ("admin_cats", "cat_view:1", "cat_toggle:1", "cat_del:1", "cat_rename:1", "cat_emoji:1", "cat_add_new"),
             "users": ("admin_users",),
             "search": ("admin_search", "admin_search_order"),
+            "orders": (
+                "admin_orders", "ao_filter:processing", "ao_view:123",
+                "ao_proc:123", "ao_done:123", "ao_refund:123",
+                "ao_supplierid:123", "ao_api_status:123",
+            ),
         }
         for permission, callbacks in cases.items():
             for callback in callbacks:
