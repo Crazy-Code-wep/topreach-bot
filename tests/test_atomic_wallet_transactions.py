@@ -177,6 +177,24 @@ class AtomicWalletTransactionTests(unittest.TestCase):
         self.assertEqual(user["wallets"]["USD"]["held"], 7.0)
         self.assertEqual(len(self._list("topreach:all_orders")), 1)
 
+    def test_legacy_wallet_schema_cannot_create_order_using_stale_verified_currency(self):
+        user = self._user()
+        user.pop("wallet_schema_version", None)
+        user.pop("wallets", None)
+        user["topup"] = 25.0
+        user["held"] = 0.0
+        user["wallet_country_verified"] = True
+        user["wallet_currency"] = "USD"
+        self.client.set(f"topreach:user:{self.uid}", json.dumps(user))
+        result = bot.create_order_atomic(self.uid, self._order(1.0), "legacy-wallet-stale-country")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["code"], "wallet_schema_migrated_reverify_country")
+        migrated = self._user()
+        self.assertFalse(migrated["wallet_country_verified"])
+        self.assertEqual(migrated["wallet_currency"], "EGP")
+        self.assertEqual(migrated["wallets"]["USD"]["available"], 0.0)
+        self.assertEqual(self._list("topreach:all_orders"), [])
+
     def test_corrupted_wallet_balance_blocks_atomic_order_creation(self):
         user = self._user()
         user["wallets"]["USD"]["available"] = -1.0
