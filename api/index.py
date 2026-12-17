@@ -4301,10 +4301,20 @@ def handle_cb(uid, cid, mid, data):
     elif data == "admin_profit":
         orders=get_list("topreach:all_orders")
         done=[x for x in orders if x.get("status")=="completed"]
-        sales=sum(float(x.get("total",0)) for x in done); costs=sum(float(x.get("actual_cost",0)) for x in done); profit=sum(float(x.get("profit",0)) for x in done)
-        reserved=sum(float(x.get("total",0)) for x in orders if x.get("status") in ("pending","waiting_supplier","processing"))
-        refunded=sum(float(x.get("total",0)) for x in orders if x.get("status") in ("refunded", "refunded_service_removed"))
-        edit(cid,mid,f"📊 <b>تقارير TopReach</b>\n\n✅ الطلبات المكتملة: {len(done)}\n💰 إجمالي المبيعات المكتملة: {sales:.2f} ج\n💸 إجمالي تكاليف الموردين: {costs:.2f} ج\n📈 الربح الإجمالي المحقق: {profit:.2f} ج\n🔒 مبالغ محجوزة لطلبات مفتوحة: {reserved:.2f} ج\n↩️ مبالغ مستردة: {refunded:.2f} ج\n\n⚠️ الأرباح قبل رسوم الدفع والتشغيل.",[[{"text":"⬅ لوحة الأدمن", "callback_data":"admin_back"}]])
+        open_orders=[x for x in orders if x.get("status") in ("pending","waiting_supplier","processing")]
+        refunded_orders=[x for x in orders if x.get("status") in ("refunded", "refunded_service_removed")]
+        def wallet_sum(rows, currency):
+            return sum(float(x.get("wallet_total", x.get("total", 0)) or 0) for x in rows
+                       if str(x.get("wallet_currency", x.get("currency", "EGP"))).upper() == currency)
+        sales_egp=wallet_sum(done,"EGP"); sales_usd=wallet_sum(done,"USD")
+        reserved_egp=wallet_sum(open_orders,"EGP"); reserved_usd=wallet_sum(open_orders,"USD")
+        refunded_egp=wallet_sum(refunded_orders,"EGP"); refunded_usd=wallet_sum(refunded_orders,"USD")
+        sales_egp_equiv=sum(float(x.get("total",0) or 0) for x in done)
+        reserved_egp_equiv=sum(float(x.get("total",0) or 0) for x in open_orders)
+        refunded_egp_equiv=sum(float(x.get("total",0) or 0) for x in refunded_orders)
+        costs=sum(float(x.get("actual_cost",0) or 0) for x in done)
+        profit=sum(float(x.get("profit",0) or 0) for x in done)
+        edit(cid,mid,f"📊 <b>تقارير TopReach</b>\n\n✅ الطلبات المكتملة: {len(done)}\n💰 المبيعات: {sales_egp:.2f} EGP + {sales_usd:.2f} USD\n↔️ ما يعادلها بالجنيه وقت تسجيل الطلبات: {sales_egp_equiv:.2f} EGP\n💸 تكاليف الموردين: {costs:.2f} EGP\n📈 الربح المحقق: {profit:.2f} EGP\n\n🔒 المحجوز: {reserved_egp:.2f} EGP + {reserved_usd:.2f} USD\n↔️ ما يعادله بالجنيه: {reserved_egp_equiv:.2f} EGP\n↩️ المسترد: {refunded_egp:.2f} EGP + {refunded_usd:.2f} USD\n↔️ ما يعادله بالجنيه: {refunded_egp_equiv:.2f} EGP\n\n⚠️ الأرباح قبل رسوم الدفع والتشغيل.",[[{"text":"⬅ لوحة الأدمن", "callback_data":"admin_back"}]])
     elif data == "admin_topup":
         lst = get_list("topreach:pending_topup")
         if not lst: edit(cid, mid, "مفيش شحن معلق."); return
