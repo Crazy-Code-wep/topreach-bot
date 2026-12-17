@@ -71,5 +71,25 @@ class AdminCallbackPermissionTests(unittest.TestCase):
             self.assertIn("مش أدمن", str(edit.call_args))
 
 
+    def test_service_removal_refund_helper_only_targets_smmx_provider_services(self):
+        records = [
+            {"supplier": "smmxserver", "supplier_service_id": "101"},
+            {"supplier": "manual", "supplier_service_id": "202"},
+            {"supplier": "smmxserver", "supplier_service_id": ""},
+            {"supplier": "SMMXServer", "supplier_service_id": "303"},
+        ]
+        with patch.object(bot, "refund_pending_orders_for_removed_services", return_value=2) as refund:
+            result = bot.refund_pending_orders_before_service_removal(records)
+        self.assertEqual(result, 2)
+        refund.assert_called_once_with({"101", "303"})
+
+    def test_service_removal_refund_helper_skips_non_provider_services(self):
+        with patch.object(bot, "refund_pending_orders_for_removed_services") as refund:
+            result = bot.refund_pending_orders_before_service_removal([
+                {"supplier": "manual", "supplier_service_id": "local-1"}
+            ])
+        self.assertEqual(result, 0)
+        refund.assert_not_called()
+
 if __name__ == "__main__":
     unittest.main()
