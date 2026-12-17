@@ -1642,11 +1642,11 @@ def service_unit_price(item, currency="EGP", api=False):
         if currency == "USD":
             if fx <= 0:
                 raise ValueError("USD exchange rate is unavailable.")
-            return round(configured_egp / fx, 4)
+            return configured_egp / fx
         return round(configured_egp, 2)
     if currency == "USD":
-        return round(cost_usd + (0.05 if api else 0.08), 4)
-    return round(cost_egp + (2.0 if api else 3.0), 2)
+        return cost_usd + (0.05 if api else 0.08)
+    return cost_egp + (2.0 if api else 3.0)
 
 def api_reseller_unit_price(item, currency="EGP"):
     """API wholesale rate per 1,000: EGP +2 or USD +0.05."""
