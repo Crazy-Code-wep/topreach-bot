@@ -3589,7 +3589,7 @@ def handle_cb(uid, cid, mid, data):
         if not account.get("orders") and not pending:
             txt = "📦 مفيش طلبات."
         elif account.get("orders"):
-            txt += "✅ <b>طلبات مكتملة:</b>\n" + "\n".join([f"- #{esc(o.get('no'))} {esc(o.get('name','خدمة'))} - {esc(wallet_money(o.get('total',0), o.get('currency','EGP')))}" for o in account.get("orders", [])])
+            txt += "✅ <b>طلبات مكتملة:</b>\n" + "\n".join([f"- #{esc(o.get('no'))} {esc(o.get('name','خدمة'))} - {esc(wallet_wallet_money(o.get('total',0), o.get('currency','EGP')))}" for o in account.get("orders", [])])
         edit(cid, mid, txt, [[{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
     if data == "account_back":
         account = get_user(uid)
@@ -4706,7 +4706,7 @@ def handle_text(uid, cid, text):
     if text in ("📋 طلباتي", "طلباتي", "📋 My Orders", "My Orders"):
         u = get_user(uid); po = [x for x in get_list("topreach:pending_orders") if str(x.get("uid")) == str(uid)]
         txt = ""
-        if po: txt += "⏳ <b>طلبات معلقة:</b>\n" + "\n".join([f"- #{esc(x.get('no'))} {esc(x.get('name','خدمة'))} - {esc(money(x.get('total',0), x.get('currency','EGP')))} (محجوز)" for x in po]) + "\n\n"
+        if po: txt += "⏳ <b>طلبات معلقة:</b>\n" + "\n".join([f"- #{esc(x.get('no'))} {esc(x.get('name','خدمة'))} - {esc(wallet_money(x.get('wallet_total', x.get('total',0)), x.get('wallet_currency', x.get('currency','EGP'))))} (محجوز)" for x in po]) + "\n\n"
         if not u.get("orders") and not po: txt = "📦 مفيش طلبات."
         elif u.get("orders"): txt += "✅ <b>طلبات مكتملة:</b>\n" + "\n".join([f"- #{esc(o.get('no'))} {esc(o.get('name','خدمة'))} - {esc(money(o.get('total',0), o.get('currency','EGP')))}" for o in u.get("orders", [])])
         send(cid, txt, [[{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
