@@ -1209,9 +1209,8 @@ if ARGV[2] == 'done' then
     user.wallet_currency = 'EGP'
     user.wallet_country_verified = false
   end
-  if type(user.wallets[currency]) ~= 'table' then
-    user.wallets[currency] = {available=0, held=0}
-  end
+  if type(user.wallets.EGP) ~= 'table' then user.wallets.EGP = {available=0, held=0} end
+  if type(user.wallets.USD) ~= 'table' then user.wallets.USD = {available=0, held=0} end
   local current = tonumber(user.wallets[currency].available or 0) or 0
   user.wallets[currency].available = math.floor((current + amount) * 100 + 0.5) / 100
   user.topup = math.floor((tonumber(user.wallets.EGP.available or 0) or 0) * 100 + 0.5) / 100
