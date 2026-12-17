@@ -3515,7 +3515,7 @@ def handle_cb(uid, cid, mid, data):
         for user_id in users[-40:][::-1]:
             account = get_user(str(user_id))
             if account.get("api_key_hash"):
-                rows.append([{"text":f"{'🟢' if account.get('api_enabled', True) else '🔴'} {user_id} — رصيد {float(account.get('topup',0) or 0):.2f} ج","callback_data":f"api_user_toggle:{user_id}"}])
+                rows.append([{"text":f"{'🟢' if account.get('api_enabled', True) else '🔴'} {user_id} — EGP {wallet_balance(account, 'EGP'):.2f} / USD {wallet_balance(account, 'USD'):.2f}","callback_data":f"api_user_toggle:{user_id}"}])
         rows.append([{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}])
         edit(cid,mid,"🔑 <b>مستخدمو API</b>\nاضغط على المستخدم لتفعيل أو إيقاف مفتاحه.",rows); return
     if data.startswith("api_user_toggle:"):
