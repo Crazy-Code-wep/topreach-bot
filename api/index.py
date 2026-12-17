@@ -1008,6 +1008,9 @@ local pending = pending_raw and cjson.decode(pending_raw) or {}
 local target = nil
 for _, item in ipairs(all) do if tostring(item.no) == ARGV[1] then target = item; break end end
 if not target or tostring(target.uid or '') ~= ARGV[2] then return cjson.encode({ok=false,code='order_missing'}) end
+if target.status == 'completed' or target.status == 'refunded' or target.status == 'refunded_service_removed' then
+  return cjson.encode({ok=false,code='already_settled',order=target})
+end
 -- The active order must also exist in the pending queue with matching financial identity.
 -- Refuse settlement on split-brain records instead of releasing/returning funds from stale data.
 local pending_target = nil
@@ -1019,9 +1022,6 @@ if not pending_target or tostring(pending_target.uid or '') ~= ARGV[2]
    or math.abs((tonumber(pending_target.wallet_total or pending_target.total) or 0) - (tonumber(target.wallet_total or target.total) or 0)) > 0.000001
    or tostring(pending_target.status or '') ~= tostring(target.status or '') then
   return cjson.encode({ok=false,code='order_records_mismatch'})
-end
-if target.status == 'completed' or target.status == 'refunded' or target.status == 'refunded_service_removed' then
-  return cjson.encode({ok=false,code='already_settled',order=target})
 end
 local action = ARGV[3]
 if action == 'completed' and target.status ~= 'processing' then return cjson.encode({ok=false,code='not_processing'}) end
