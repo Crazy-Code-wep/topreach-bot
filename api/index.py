@@ -1296,32 +1296,15 @@ def purge_legacy_supplier_data():
     legacy_orders = [x for x in all_orders + pending if isinstance(x, dict) and str(x.get("supplier", "")).strip().lower() == "jtsmmpanel"]
     unique_orders = {}
     for order in legacy_orders:
-        unique_orders[str(order.get("no") or id(order))] = order
-    legacy_orders = list(unique_orders.values())
-    legacy_nos = {str(x.get("no")) for x in legacy_orders if x.get("no") is not None}
-    refunded_count = 0
-    for order in legacy_orders:
         uid = str(order.get("uid", "")).strip()
-        if not uid:
+        no = str(order.get("no", "")).strip()
+        status = str(order.get("status", "")).strip().lower()
+        if not uid or not no or status in ("completed", "refunded", "refunded_service_removed"):
             continue
-        try:
-            user = get_user(uid)
-            status = str(order.get("status", "")).strip().lower()
-            if status not in ("completed", "refunded"):
-                amount = max(0.0, float(order.get("total", 0) or 0))
-                held = max(0.0, float(user.get("held", 0) or 0))
-                if amount > 0:
-                    try:
-                        wallet_release(user, amount, order.get("wallet_currency", "EGP"), refund=True)
-                    except ValueError:
-                        continue
-                    refunded_count += 1
-            rows = user.get("orders", [])
-            if isinstance(rows, list):
-                user["orders"] = [row for row in rows if not (isinstance(row, dict) and str(row.get("no")) in legacy_nos)]
-            save_user(user)
-        except (TypeError, ValueError):
-            continue
+        settled = settle_order_atomic(no, "refunded", reason="legacy_supplier_removed")
+        if not settled.get("ok"):
+            raise RuntimeError("تعذر استرداد الطلب القديم #{} ذريًا: {}. أوقفنا تنظيف بيانات المورد لحماية الأرصدة.".format(no, settled.get("code", "unknown")))
+        refunded_count += 1
     save_list("topreach:all_orders", [x for x in all_orders if not (isinstance(x, dict) and str(x.get("supplier", "")).strip().lower() == "jtsmmpanel")])
     save_list("topreach:pending_orders", [x for x in pending if not (isinstance(x, dict) and (str(x.get("supplier", "")).strip().lower() == "jtsmmpanel" or str(x.get("no")) in legacy_nos))])
     services = get_services()
@@ -2870,15 +2853,10 @@ def customer_smm_api():
         total_currency = round(amount_from_egp(total, wallet_cur), 2)
         if total <= 0:
             return api_json_error("Order amount is invalid", 409)
-        current = get_user(uid)
-        if not wallet_reserve(current, total_currency, wallet_cur):
-            return api_json_error("Not enough balance", 402)
-        save_user(current)
-        no = next_no()
         order = {
-            "no": no, "uid": uid, "sid": sid, "name": item.get("name", ""),
+            "uid": uid, "sid": sid, "name": item.get("name", ""),
             "link": link, "qty": qty, "total": total,
-            **({"comments": "\n".join(comments)} if is_custom_comments else {}),
+            **({"comments": "\\n".join(comments)} if is_custom_comments else {}),
             "estimated_cost": round(float(item.get("cost", 0) or 0) * qty / 1000, 2),
             "actual_cost": None, "profit": None, "supplier": item.get("supplier", "manual"),
             "supplier_service_id": item.get("supplier_service_id", ""),
@@ -2887,10 +2865,17 @@ def customer_smm_api():
             "api_unit_price_per_1000": unit_price, "currency": wallet_cur, "wallet_currency": wallet_cur,
             "wallet_total": total_currency, "api_total_currency": total_currency, "pricing_tier": "reseller_25pct_min_1_5"
         }
-        pending = get_list("topreach:pending_orders")
-        pending.append(order)
-        save_list("topreach:pending_orders", pending)
-        save_all_order(dict(order))
+        idem = "api:" + client_ref if client_ref else "api-call:" + str(time.time_ns())
+        created = create_order_atomic(uid, order, idem)
+        if not created.get("ok"):
+            if created.get("code") == "insufficient_funds":
+                return api_json_error("Not enough balance", 402)
+            return api_json_error("Could not safely create order; no balance was reserved", 503)
+        if created.get("duplicate"):
+            existing = created.get("order", {})
+            return jsonify({"order": existing.get("no"), "status": existing.get("status"), "duplicate": True}), 200
+        order = created["order"]
+        no = order["no"]
 
         cfg = supplier_cfg()
         if cfg.get("mode") == "automatic" and item.get("supplier") == "smmxserver" and item.get("api_enabled") and item.get("supplier_service_id") and service_provider_kind(item) in ("default", "custom_comments"):
