@@ -91,5 +91,37 @@ class AdminCallbackPermissionTests(unittest.TestCase):
         self.assertEqual(result, 0)
         refund.assert_not_called()
 
+    def test_removed_service_refund_skips_supplier_id_present_only_in_pending_copy(self):
+        pending = [{
+            "no": 77, "uid": "123456789", "supplier": "SMMXServer",
+            "supplier_service_id": "101", "supplier_order_id": "provider-900",
+            "status": "pending", "total": 10,
+        }]
+        all_orders = [{
+            "no": 77, "uid": "123456789", "supplier": "smmxserver",
+            "supplier_service_id": "101", "status": "pending", "total": 10,
+        }]
+        with patch.object(bot, "get_list", side_effect=[pending, all_orders]), \
+             patch.object(bot, "settle_order_atomic") as settle:
+            result = bot.refund_pending_orders_for_removed_services({"101"})
+        self.assertEqual(result, 0)
+        settle.assert_not_called()
+
+    def test_removed_service_refund_requires_both_order_copies_pending(self):
+        pending = [{
+            "no": 78, "uid": "123456789", "supplier": "smmxserver",
+            "supplier_service_id": "102", "status": "processing", "total": 10,
+        }]
+        all_orders = [{
+            "no": 78, "uid": "123456789", "supplier": "smmxserver",
+            "supplier_service_id": "102", "status": "pending", "total": 10,
+        }]
+        with patch.object(bot, "get_list", side_effect=[pending, all_orders]), \
+             patch.object(bot, "settle_order_atomic") as settle:
+            result = bot.refund_pending_orders_for_removed_services({"102"})
+        self.assertEqual(result, 0)
+        settle.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
