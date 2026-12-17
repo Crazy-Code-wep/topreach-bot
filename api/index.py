@@ -2692,7 +2692,7 @@ def customer_smm_api():
     return api_json_error("Unknown action")
 
 # --- Secure Telegram Mini App country verification ---
-WALLET_COUNTRY_APP_URL = os.environ.get("WALLET_COUNTRY_APP_URL", "").strip()
+WALLET_COUNTRY_APP_URL = (os.environ.get("WALLET_COUNTRY_APP_URL", "").strip() or (("https://" + os.environ.get("VERCEL_PROJECT_PRODUCTION_URL", "").strip().strip("/") + "/wallet-country") if os.environ.get("VERCEL_PROJECT_PRODUCTION_URL", "").strip() else ""))
 
 def verify_telegram_webapp_init_data(init_data, max_age=600):
     if not BOT_TOKEN or not isinstance(init_data, str) or len(init_data) > 8192:
