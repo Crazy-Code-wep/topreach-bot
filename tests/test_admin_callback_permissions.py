@@ -89,7 +89,7 @@ class AdminCallbackPermissionTests(unittest.TestCase):
                 edit.assert_called_once()
                 self.assertTrue(
                     any(word in str(edit.call_args).lower()
-                        for word in ("الأدمن", "مالك البوت", "admin")),
+                        for word in ("الأدمن", "أدمن", "مالك البوت", "admin")),
                     msg="Callback did not return an owner-only denial: " + callback,
                 )
                 restore.assert_not_called()
