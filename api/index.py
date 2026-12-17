@@ -827,7 +827,9 @@ def fmt_full_order(x):
     comments_line = f"\n💬 التعليقات المخصصة:\n{esc(comments[:3000])}" if comments else ""
     return f"📦 <b>طلب #{x.get('no')}</b>\n🛒 {esc(x.get('name'))}\n🔗 {esc(x.get('link'))}\n📊 الكمية: {esc(x.get('qty'))}{comments_line}\n💰 سعر العميل: {esc(x.get('total'))} ج\n🔑 كود الخدمة لدى المزود: <code>{esc(x.get('supplier_service_id') or 'غير مربوط')}</code>\n💸 تكلفة المورد: {esc(x.get('actual_cost', x.get('supplier_cost', 0)))} ج\n🧾 رقم طلب المورد: {esc(x.get('supplier_order_id', '—'))}\n🆔 العميل: <code>{esc(x.get('uid'))}</code>\n📌 الحالة: {esc(x.get('status'))}\n📈 الربح المحقق: {esc(x.get('profit', 'لم يُحسب بعد'))} ج"
 def fmt_full_topup(x):
-    return f"💳 <b>شحن #{x.get('no')}</b>\n🆔 العميل: <code>{esc(x.get('uid'))}</code>\n💰 المبلغ: {esc(x.get('amount'))} ج\n💳 الطريقة: {esc(x.get('method'))}\n🔑 إثبات: {esc(x.get('proof'))}\n📌 الحالة: {esc(x.get('status'))}"
+    cur=x.get("currency","EGP")
+    extra=f"\n🌐 الشبكة: {esc(x.get('network'))}\n🧾 Transaction ID: <code>{esc(x.get('transaction_id'))}</code>" if x.get("method")=="Binance" else f"\n🔑 إثبات: {esc(x.get('proof'))}"
+    return f"💳 <b>شحن #{x.get('no')}</b>\n🆔 العميل: <code>{esc(x.get('uid'))}</code>\n💰 المبلغ: {esc(x.get('amount'))} {cur}\n💳 الطريقة: {esc(x.get('method'))}{extra}\n📌 الحالة: {esc(x.get('status'))}"
 TG_SESSION = requests.Session()
 
 @log_slow("telegram_api")
@@ -3040,6 +3042,14 @@ def handle_cb(uid, cid, mid, data):
         edit(cid, mid, "💰 <b>شحن رصيد</b>\nاختار وسيلة الشحن:", rows); return
     if data == "topup_local_info":
         edit(cid, mid, egypt_topup_unavailable_text(), [[{"text":"⬅ رجوع","callback_data":"menu_topup"}]]); return
+    if data.startswith("binance_cur:"):
+        cur=data.split(":",1)[1]
+        if cur not in ("USD","EGP"): edit(cid,mid,"عملة غير مدعومة."); return
+        st=get_state(uid)
+        if st.get("step")!="binance_currency": edit(cid,mid,"انتهت جلسة الإيداع. ابدأ من جديد."); return
+        st.update({"currency":cur,"step":"binance_network"}); save_state(uid,st)
+        edit(cid,mid,f"تم اختيار {cur}.\nابعت اسم شبكة التحويل التي استخدمتها كما تظهر في Binance.")
+        return
     if data == "binance_deposit":
         cfg=payment_cfg(); save_state(uid,{"step":"binance_amount"})
         edit(cid,mid,f"🟡 <b>شحن عبر Binance</b>\nمتاح للجميع. UID الاستقبال: <code>{esc(cfg.get('binance_uid') or '443417596')}</code>\n\nابعت مبلغ الإيداع. بعده هنطلب العملة والشبكة وTransaction ID. لا تحول قبل التأكد من تفاصيل الاستقبال داخل Binance.",[[{"text":"⬅ إلغاء","callback_data":"menu_topup"}]]); return
@@ -4105,6 +4115,30 @@ def handle_text(uid, cid, text):
         clear_state(uid)
         send(cid, "✅ تم حفظ Binance UID في إعدادات الدفع. لم يتم تفعيل استقبال الشحن بعد؛ سيتم ربطه بتدفق الإيداع بعد استكمال المحافظ والتحقق من التحويل.", [[{"text":"💳 إعدادات الدفع","callback_data":"admin_payments"}]])
         return
+    if get_state(uid).get("step") == "binance_amount":
+        amt=valid_amount(text)
+        if amt is None: send(cid,"❌ اكتب مبلغًا صحيحًا أكبر من صفر."); return
+        st=get_state(uid); st.update({"amount":amt,"step":"binance_currency"}); save_state(uid,st)
+        send(cid,"اختار عملة الإيداع:",[[{"text":"USD","callback_data":"binance_cur:USD"},{"text":"EGP","callback_data":"binance_cur:EGP"}],[{"text":"إلغاء","callback_data":"menu_topup"}]])
+        return
+    if get_state(uid).get("step") == "binance_network":
+        network=text.strip()
+        if len(network)<2 or len(network)>40: send(cid,"❌ اكتب اسم الشبكة بشكل صحيح."); return
+        st=get_state(uid); st.update({"network":network,"step":"binance_txid"}); save_state(uid,st)
+        send(cid,"ابعت Transaction ID / TxID للتحويل. لا تستخدم رقمًا تجريبيًا؛ سيتم منع تكرار نفس المعاملة.")
+        return
+    if get_state(uid).get("step") == "binance_txid":
+        txid=text.strip()
+        if len(txid)<8 or len(txid)>180: send(cid,"❌ رقم المعاملة غير صالح. ابعت TxID كاملًا."); return
+        all_topups=get_list("topreach:all_topups")
+        if any(str(z.get("transaction_id","")).lower()==txid.lower() and str(z.get("transaction_id","")) for z in all_topups):
+            send(cid,"❌ رقم المعاملة مسجل بالفعل ولا يمكن استخدامه مرة أخرى."); return
+        st=get_state(uid); no=next_no()
+        tobj={"no":no,"uid":uid,"amount":round(float(st["amount"]),2),"currency":st.get("currency","USD"),"method":"Binance","network":st["network"],"transaction_id":txid,"status":"pending","created_at":int(time.time())}
+        pend=get_list("topreach:pending_topup"); pend.append(tobj); save_list("topreach:pending_topup",pend); save_all_topup(dict(tobj)); clear_state(uid)
+        send(cid,f"⏳ تم تسجيل طلب Binance رقم #{no}.\nالمبلغ: {tobj['amount']:.2f} {tobj['currency']}\nالشبكة: {esc(tobj['network'])}\nرقم المعاملة: <code>{esc(txid)}</code>\n\nلن تتم إضافة الرصيد إلا بعد تحقق الإدارة من وصول التحويل فعليًا.")
+        send(ADMIN_ID,"🟡 <b>طلب Binance جديد</b>\n"+fmt_full_topup(tobj),[[{"text":"فتح طلبات الشحن","callback_data":"admin_topup"}]])
+        return
     if get_state(uid).get("step") == "ai_support":
         ai_support_reply(uid, cid, text)
         return
@@ -4383,7 +4417,7 @@ def handle_text(uid, cid, text):
         st["amount"] = amt; st["step"] = "topup_proof"; save_state(uid, st); num = VOD if st["method"] == "فودافون كاش" else ETS; send(cid, f"حول {esc(amt)} جنيه مصري (EGP) على الرقم ده:\n{num}\n\nبعد ما تحول، هتجيلك رسالة فيها رقم العملية، انسخه وابعته هنا:")
     elif step == "topup_proof":
         no = next_no()
-        tobj = {"no": no, "uid": uid, "amount": st["amount"], "method": st["method"], "proof": text[:100], "status": "pending"}
+        tobj = {"no": no, "uid": uid, "amount": st["amount"], "currency":"EGP", "method": st["method"], "proof": text[:100], "status": "pending"}
         lst = get_list("topreach:pending_topup"); lst.append(tobj); save_list("topreach:pending_topup", lst); save_all_topup(dict(tobj)); clear_state(uid); send(cid, f"⏳ تم استلام بيانات عملية الدفع بنجاح!\n\nجاري مراجعة التحويل والتأكد من استلام المبلغ.\n\nسيتم تنفيذ طلبك بعد تأكيد الدفع من فريق TopReach.\n\nشكراً لثقتك بنا 💜\nلأي استفسار، تواصل مع {support_link()}."); send(ADMIN_ID, f"💰 شحن جديد #{no}\nمن: {esc(uid)}\nالمبلغ: {esc(st['amount'])} ج\nالطريقة: {esc(st['method'])}\nإثبات: {esc(text[:100])}")
     elif step == "order_link":
         s = next((x for x in get_services() if x["id"] == st.get("sid")), None)
