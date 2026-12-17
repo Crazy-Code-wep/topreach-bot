@@ -2663,9 +2663,15 @@ def edit(cid, mid, text, kb=None):
 
 # --- Customer language support (Arabic / English) ---
 def user_lang(uid):
-    # Respect the saved language for every account, including admins/moderators.
-    # Accounts without a preference continue to use Arabic by default.
-    return "en" if get_user(str(uid)).get("language") == "en" else "ar"
+    # A saved choice always wins. Otherwise use the verified IP country as the
+    # first-visit default; before secure country verification, keep Arabic.
+    user = get_user(str(uid))
+    chosen = user.get("language")
+    if chosen in ("ar", "en"):
+        return chosen
+    if user.get("wallet_country_verified") and user.get("wallet_country"):
+        return "ar" if str(user.get("wallet_country")).upper() == "EG" else "en"
+    return "ar"
 
 def tr_text(value, lang):
     if lang != "en" or not isinstance(value, str):
@@ -3565,6 +3571,9 @@ def wallet_country_mini_app():
     user["wallet_country"] = country
     user["wallet_country_verified"] = True
     user["wallet_currency"] = currency
+    # Set the IP-based language only once; never overwrite a user's saved choice.
+    if user.get("language") not in ("ar", "en"):
+        user["language"] = "ar" if country == "EG" else "en"
     user["wallet_country_verified_at"] = int(time.time())
     user["wallet_country_source"] = "vercel_ip_geoip"
     save_user(user)
