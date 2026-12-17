@@ -171,6 +171,18 @@ class AtomicWalletTransactionTests(unittest.TestCase):
         self.assertEqual(again["code"], "already_settled")
         self.assertEqual(self._user()["wallets"]["USD"], {"available": 10.0, "held": 0.0})
 
+    def test_deleted_service_refunds_only_untouched_pending_order(self):
+        created = bot.create_order_atomic(self.uid, self._order(1.75), "deleted-service")
+        no = created["order"]["no"]
+        result = bot.settle_order_atomic(no, "refunded_service_removed", reason="service_deleted")
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["order"]["status"], "refunded_service_removed")
+        self.assertEqual(self._user()["wallets"]["USD"], {"available": 10.0, "held": 0.0})
+        self.assertEqual(self._list("topreach:pending_orders"), [])
+        repeated = bot.settle_order_atomic(no, "refunded_service_removed", reason="duplicate")
+        self.assertFalse(repeated["ok"])
+        self.assertEqual(self._user()["wallets"]["USD"], {"available": 10.0, "held": 0.0})
+
     def test_completion_releases_held_without_crediting_wallet(self):
         created = bot.create_order_atomic(self.uid, self._order(2.0), "complete-order")
         no = created["order"]["no"]
