@@ -2025,6 +2025,14 @@ def service_unit_price(item, currency="EGP", api=False):
         return cost_usd + (0.05 if api else 0.08)
     return cost_egp + (2.0 if api else 3.0)
 
+def service_catalog_sort_key(item, currency="EGP"):
+    """Sort customer catalog entries by the displayed retail unit price, low to high."""
+    try:
+        price = round(float(service_unit_price(item, currency, api=False)), 2)
+    except (TypeError, ValueError, OverflowError):
+        price = float("inf")
+    return (price, str(item.get("name", "")).casefold(), str(item.get("id", "")))
+
 def api_reseller_unit_price(item, currency="EGP"):
     """API wholesale rate per 1,000: EGP +2 or USD +0.05."""
     return service_unit_price(item, currency, api=True)
@@ -4860,6 +4868,10 @@ def handle_cb(uid, cid, mid, data):
             pl, sub = data[4:].split("|", 1)
         if is_sub_hidden(pl, sub): edit(cid, mid, "القسم ده مخفي."); return
         servs = keyed_services if keyed_services is not None else [x for x in services if x["platform"] == pl and x.get("sub") == sub and not x.get("hidden")]
+        # Each subsection is ordered by the actual retail price shown to this
+        # customer (EGP or USD), never by provider cost or insertion order.
+        catalog_currency = user_currency(uid)
+        servs = sorted(servs, key=lambda item: service_catalog_sort_key(item, catalog_currency))
         size = 8
         total_pages = max(1, (len(servs) + size - 1) // size)
         page = max(0, min(page, total_pages - 1))
