@@ -1378,10 +1378,17 @@ def purge_legacy_supplier_data():
     legacy_orders = [x for x in all_orders + pending if isinstance(x, dict) and str(x.get("supplier", "")).strip().lower() == "jtsmmpanel"]
     unique_orders = {}
     for order in legacy_orders:
-        uid = str(order.get("uid", "")).strip()
         no = str(order.get("no", "")).strip()
+        if no:
+            unique_orders[no] = order
+    legacy_nos = set(unique_orders)
+    refunded_count = 0
+    for no, order in unique_orders.items():
+        uid = str(order.get("uid", "")).strip()
         status = str(order.get("status", "")).strip().lower()
-        if not uid or not no or status in ("completed", "refunded", "refunded_service_removed"):
+        if not uid:
+            raise RuntimeError("تعذر تنظيف الطلب القديم #{}: لا يوجد معرف عميل محفوظ؛ أوقفنا العملية لحماية الأرصدة.".format(no))
+        if status in ("completed", "refunded", "refunded_service_removed"):
             continue
         settled = settle_order_atomic(no, "refunded", reason="legacy_supplier_removed")
         if not settled.get("ok"):
