@@ -645,6 +645,13 @@ def user_currency(uid):
     if user.get("wallet_country_verified") and user.get("wallet_currency") in ("EGP", "USD"):
         return user["wallet_currency"]
     return "EGP"
+
+def is_verified_egyptian(uid):
+    user = get_user(str(uid))
+    return bool(user.get("wallet_country_verified") and str(user.get("wallet_country") or "").upper() == "EG" and user.get("wallet_currency") == "EGP")
+
+def egypt_topup_unavailable_text():
+    return "وسائل Vodafone Cash وEtisalat Cash متاحة للحسابات المصرية بعد التحقق من الدولة. افتح إعداد الدولة أولًا؛ لن نعرض وسائل دفع محلية لحساب غير موثّق."
 def currency_fx_rate():
     cfg = supplier_cfg()
     # Customer currency conversion uses the unmarked market rate.
@@ -3026,6 +3033,8 @@ def handle_cb(uid, cid, mid, data):
         if not kb: edit(cid, mid, "🛒 <b>المتجر فاضي</b>"); return
         edit(cid, mid, "🏠 <b>القائمة - اختر المنصة:</b>", kb); return
     if data == "menu_topup":
+        if not is_verified_egyptian(uid):
+            edit(cid, mid, "💰 <b>شحن الرصيد</b>\n" + egypt_topup_unavailable_text(), [[{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
         edit(cid, mid, "💰 <b>شحن رصيد</b>\nاختار وسيلة الشحن:", [[{"text": "🟣 فودافون كاش", "callback_data": "topup_vod"}, {"text": "🟢 اتصالات كاش", "callback_data": "topup_ets"}], [{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
     if data == "menu_orders":
         account = get_user(uid)
@@ -3866,8 +3875,14 @@ def handle_cb(uid, cid, mid, data):
         save_state(uid, {"step": "order_link", "sid": sid})
         tg("deleteMessage", {"chat_id": cid, "message_id": mid})
         send(cid, f"🛒 <b>{esc(s['name'])}</b>\n\n{service_input_prompt(s)}")
-    elif data == "menu_topup": edit(cid, mid, "💰 <b>شحن رصيد</b>\nوسائل الشحن الحالية تستقبل الجنيه المصري؛ سيظهر رصيدك بعد الإضافة بعملة حسابك المختارة.", [[{"text": "🟣 فودافون كاش", "callback_data": "topup_vod"}, {"text": "🟢 اتصالات كاش", "callback_data": "topup_ets"}]])
+    elif data == "menu_topup":
+        if not is_verified_egyptian(uid):
+            edit(cid, mid, "💰 <b>شحن الرصيد</b>\n" + egypt_topup_unavailable_text(), [[{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]])
+        else:
+            edit(cid, mid, "💰 <b>شحن رصيد</b>\nاختار وسيلة الشحن:", [[{"text": "🟣 فودافون كاش", "callback_data": "topup_vod"}, {"text": "🟢 اتصالات كاش", "callback_data": "topup_ets"}]])
     elif data in ("topup_vod", "topup_ets"):
+        if not is_verified_egyptian(uid):
+            edit(cid, mid, "❌ " + egypt_topup_unavailable_text(), [[{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
         method = "فودافون كاش" if data == "topup_vod" else "اتصالات كاش"; save_state(uid, {"step": "topup_amount", "method": method}); edit(cid, mid, f"حول على الرقم ده:\n{VOD if data == 'topup_vod' else ETS}\n\nاكتب مبلغ التحويل بالجنيه المصري (EGP) بـ {method}:")
     elif data == "confirm_order":
         st = get_state(uid)
@@ -4090,7 +4105,10 @@ def handle_text(uid, cid, text):
         kb = customer_plats_page(0)
         if not kb: send(cid, "🛒 <b>المتجر فاضي</b>"); return
         send(cid, "🚀 <b>خدمات التزويد - اختر المنصة:</b>", kb); return
-    if text in ("💰 شحن رصيد", "شحن رصيد", "💰 Add Funds", "Add Funds"): send(cid, "💰 <b>شحن رصيد</b>\nوسائل الشحن الحالية تستقبل الجنيه المصري؛ سيظهر رصيدك بعد الإضافة بعملة حسابك المختارة.", [[{"text": "🟣 فودافون كاش", "callback_data": "topup_vod"}, {"text": "🟢 اتصالات كاش", "callback_data": "topup_ets"}], [{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
+    if text in ("💰 شحن رصيد", "شحن رصيد", "💰 Add Funds", "Add Funds"):
+        if not is_verified_egyptian(uid):
+            send(cid, "💰 <b>شحن الرصيد</b>\n" + egypt_topup_unavailable_text()); return
+        send(cid, "💰 <b>شحن رصيد</b>\nاختار وسيلة الشحن:", [[{"text": "🟣 فودافون كاش", "callback_data": "topup_vod"}, {"text": "🟢 اتصالات كاش", "callback_data": "topup_ets"}], [{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
     if text in ("👤 حسابي", "حسابي", "👤 My Account", "My Account"):
         u = get_user(uid); cur = user_currency(uid); send(cid, f"👤 <b>حسابك</b>\n🆔 <code>{esc(uid)}</code>\n💱 العملة: {cur}\n💰 <b>رصيدك:</b> {esc(money(u.get('topup', 0), cur))}\n\nتقدر تشتري بيه أي خدمة من خدمات التزويد", [[{"text":"🔌 قسم API","callback_data":"menu_api"}], [{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]]); return
     if text in ("📋 طلباتي", "طلباتي", "📋 My Orders", "My Orders"):
@@ -4342,6 +4360,8 @@ def handle_text(uid, cid, text):
         send(cid,f"✅ اكتمل الطلب #{no}\nالمبيعات: {x['total']} ج\nتكلفة المورد: {actual:.2f} ج\nالربح: {x['profit']:.2f} ج")
         return
     if step == "topup_amount":
+        if not is_verified_egyptian(uid):
+            clear_state(uid); send(cid, "❌ " + egypt_topup_unavailable_text()); return
         amt = valid_amount(text)
         if amt is None: send(cid, "اكتب مبلغ أكبر من صفر"); return
         st["amount"] = amt; st["step"] = "topup_proof"; save_state(uid, st); num = VOD if st["method"] == "فودافون كاش" else ETS; send(cid, f"حول {esc(amt)} جنيه مصري (EGP) على الرقم ده:\n{num}\n\nبعد ما تحول، هتجيلك رسالة فيها رقم العملية، انسخه وابعته هنا:")
