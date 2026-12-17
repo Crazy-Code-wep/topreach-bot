@@ -818,8 +818,12 @@ return 1
 """
     try:
         result = redis.eval(script, keys=[key], args=[str(expected), raw])
+        if int(result) == 0:
+            # A CAS conflict means another valid write won; it is not a Redis outage.
+            # Keep the caller's stale object rejected, but allow fresh reads/retries.
+            raise ValueError("User record changed concurrently; reload before retrying.")
         if int(result) != 1:
-            raise RuntimeError("User record changed concurrently; stale wallet update rejected.")
+            raise RuntimeError("User record compare-and-set failed.")
         stored = _db_backend_get(key)
         if isinstance(stored, bytes):
             stored = stored.decode("utf-8")
@@ -828,6 +832,8 @@ return 1
         u["_record_version"] = expected + 1
         MEM[key] = u
         MEM_TS[key] = time.monotonic()
+    except ValueError:
+        raise
     except Exception:
         REDIS_DOWN = True
         raise
