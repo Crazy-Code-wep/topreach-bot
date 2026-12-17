@@ -4334,7 +4334,7 @@ def handle_text(uid, cid, text):
         if not x or x.get("status") != "processing": clear_state(uid); send(cid,"الطلب غير موجود أو تمت معالجته."); return
         x["actual_cost"]=round(actual,2); x["profit"]=round(float(x.get("total",0))-actual,2); x["status"]="completed"; x["completed_at"]=int(time.time()); save_list("topreach:all_orders",orders)
         pend=get_list("topreach:pending_orders"); pend=[z for z in pend if str(z.get("no"))!=no]; save_list("topreach:pending_orders",pend)
-u=get_user(str(x["uid"]))
+        u=get_user(str(x["uid"]))
         wallet_release(u, float(x.get("wallet_total",x.get("total",0)) or 0), x.get("wallet_currency","EGP"), refund=False)
         u.setdefault("orders",[]).append({"name":x["name"],"total":float(x.get("wallet_total",x.get("total",0)) or 0),"status":"completed","no":x.get("no"),"profit":x["profit"],"currency":x.get("wallet_currency","EGP")})
         save_user(u)
