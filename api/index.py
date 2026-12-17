@@ -921,6 +921,7 @@ if tonumber(user.wallet_schema_version or 0) < 1 or type(user.wallets) ~= 'table
   user.wallet_schema_version = 1
   user.wallet_currency = 'EGP'
   user.wallet_country_verified = false
+  return cjson.encode({ok=false, code='wallet_schema_migrated_reverify_country'})
 end
 if type(user.wallets.EGP) ~= 'table' then user.wallets.EGP = {available=0,held=0} end
 if type(user.wallets.USD) ~= 'table' then user.wallets.USD = {available=0,held=0} end
