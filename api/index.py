@@ -1540,8 +1540,12 @@ if ARGV[2] == 'done' then
   if method == 'Binance' then
     local proof_text = tostring(target.proof or '')
     local proof_photo = tostring(target.proof_file_id or '')
-    if (#proof_text < 5 or #proof_text > 300) and #proof_photo < 10 then
-      return cjson.encode({ok=false,code='missing_binance_proof'})
+    local legacy_network = tostring(target.network or '')
+    local legacy_txid = tostring(target.transaction_id or '')
+    local has_proof = (#proof_text >= 5 and #proof_text <= 300) or #proof_photo >= 10
+    local has_legacy_reference = #legacy_network >= 2 and #legacy_network <= 40 and #legacy_txid >= 8 and #legacy_txid <= 180
+    if not has_proof and not has_legacy_reference then
+      return cjson.encode({ok=false,code='invalid_binance_reference'})
     end
   elseif method == 'فودافون كاش' or method == 'اتصالات كاش' then
     if currency ~= 'EGP' or #tostring(target.proof or '') < 5 or #tostring(target.proof or '') > 100 then
