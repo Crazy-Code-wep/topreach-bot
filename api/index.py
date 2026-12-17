@@ -3579,11 +3579,11 @@ def handle_cb(uid, cid, mid, data):
         pending = [x for x in get_list("topreach:pending_orders") if str(x.get("uid")) == str(uid)]
         txt = ""
         if pending:
-            txt += "⏳ <b>طلبات معلقة:</b>\n" + "\n".join([f"- #{esc(x.get('no'))} {esc(x.get('name','خدمة'))} - {esc(money(x.get('total',0), x.get('currency','EGP')))} (محجوز)" for x in pending]) + "\n\n"
+            txt += "⏳ <b>طلبات معلقة:</b>\n" + "\n".join([f"- #{esc(x.get('no'))} {esc(x.get('name','خدمة'))} - {esc(wallet_money(x.get('wallet_total', x.get('total',0)), x.get('wallet_currency', x.get('currency','EGP'))))} (محجوز)" for x in pending]) + "\n\n"
         if not account.get("orders") and not pending:
             txt = "📦 مفيش طلبات."
         elif account.get("orders"):
-            txt += "✅ <b>طلبات مكتملة:</b>\n" + "\n".join([f"- #{esc(o.get('no'))} {esc(o.get('name','خدمة'))} - {esc(money(o.get('total',0), o.get('currency','EGP')))}" for o in account.get("orders", [])])
+            txt += "✅ <b>طلبات مكتملة:</b>\n" + "\n".join([f"- #{esc(o.get('no'))} {esc(o.get('name','خدمة'))} - {esc(wallet_money(o.get('total',0), o.get('currency','EGP')))}" for o in account.get("orders", [])])
         edit(cid, mid, txt, [[{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
     if data == "account_back":
         account = get_user(uid)
@@ -4479,7 +4479,7 @@ def handle_cb(uid, cid, mid, data):
                     for z in pend:
                         if int(z.get("no",-1))==int(no): z["status"]="processing"
                     save_list("topreach:pending_orders",pend)
-                    edit(cid,mid,f"🔄 <b>طلبك #{no} قيد التنفيذ الآن.</b>\n\n🛒 {esc(s['name'])}\n💰 المبلغ المحجوز: {esc(money(total, cur))}")
+                    edit(cid,mid,f"🔄 <b>طلبك #{no} قيد التنفيذ الآن.</b>\n\n🛒 {esc(s['name'])}\n💰 المبلغ المحجوز: {esc(wallet_money(wallet_total, cur))}")
                     send(ADMIN_ID,f"🤖 طلب تلقائي #{no} أُرسل إلى SMMXServer.\nمعرف المورد: {esc(result.get('order'))}\nالخدمة: {esc(s['name'])}\nالكمية: {esc(st['qty'])}")
                 else:
                     raise ValueError(str(result.get("error","استجابة المورد لم تتضمن رقم الطلب.")) if isinstance(result,dict) else "استجابة غير متوقعة من المورد.")
