@@ -3901,8 +3901,11 @@ def handle_cb(uid, cid, mid, data):
     elif data == "topup_local_info":
         edit(cid,mid,egypt_topup_unavailable_text(),[[{"text":"⬅ رجوع","callback_data":"menu_topup"}]])
     elif data == "binance_deposit":
-        cfg=payment_cfg(); save_state(uid,{"step":"binance_amount"})
-        edit(cid,mid,f"🟡 <b>شحن عبر Binance</b>\nمتاح للجميع. UID الاستقبال: <code>{esc(cfg.get('binance_uid') or '443417596')}</code>\n\nابعت مبلغ الإيداع. بعده هنطلب العملة والشبكة وTransaction ID. لا تحول قبل التأكد من تفاصيل الاستقبال داخل Binance.",[[{"text":"⬅ إلغاء","callback_data":"menu_topup"}]])
+        user=get_user(uid)
+        if not user.get("wallet_country_verified") or user.get("wallet_currency") not in ("EGP","USD"):
+            edit(cid,mid,"🟡 <b>شحن عبر Binance</b>\nBinance متاح للجميع، لكن يجب التحقق من دولة الحساب أولًا لتحديد عملة المحفظة الصحيحة.",[[{"text":"⬅ رجوع","callback_data":"menu_topup"}]]); return
+        cfg=payment_cfg(); cur=user_currency(uid); save_state(uid,{"step":"binance_amount","currency":cur})
+        edit(cid,mid,f"🟡 <b>شحن عبر Binance</b>\nعملة محفظتك: <b>{cur}</b>\nUID الاستقبال: <code>{esc(cfg.get('binance_uid') or '443417596')}</code>\n\nابعت مبلغ الإيداع بعملة {cur}. بعده هنطلب الشبكة وTransaction ID. لا تحول قبل التأكد من تفاصيل الاستقبال داخل Binance.",[[{"text":"⬅ إلغاء","callback_data":"menu_topup"}]])
     elif data in ("topup_vod", "topup_ets"):
         if not is_verified_egyptian(uid):
             edit(cid, mid, "❌ " + egypt_topup_unavailable_text(), [[{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
@@ -4111,7 +4114,7 @@ def handle_text(uid, cid, text):
         cfg["binance_uid_updated_at"] = int(time.time())
         save_payment_cfg(cfg)
         clear_state(uid)
-        send(cid, "✅ تم حفظ Binance UID في إعدادات الدفع. لم يتم تفعيل استقبال الشحن بعد؛ سيتم ربطه بتدفق الإيداع بعد استكمال المحافظ والتحقق من التحويل.", [[{"text":"💳 إعدادات الدفع","callback_data":"admin_payments"}]])
+        send(cid, "✅ تم حفظ Binance UID في إعدادات الدفع. يظهر الآن في شاشة شحن الرصيد؛ لا تعتمد أي طلب قبل التحقق من وصول التحويل فعليًا.", [[{"text":"💳 إعدادات الدفع","callback_data":"admin_payments"}]])
         return
     if get_state(uid).get("step") == "binance_amount":
         amt=valid_amount(text)
