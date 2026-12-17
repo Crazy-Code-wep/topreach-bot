@@ -2299,9 +2299,19 @@ def refund_pending_orders_for_removed_services(removed_service_ids):
         no = str(queued.get("no") or "").strip()
         order = all_by_no.get(no, queued)
         sid = str(order.get("supplier_service_id") or queued.get("supplier_service_id") or "").strip()
-        status = str(order.get("status") or queued.get("status") or "").strip().lower()
-        if (not no or sid not in removed_ids or order.get("supplier") != "smmxserver"
-                or status != "pending" or str(order.get("supplier_order_id") or "").strip()):
+        supplier = str(order.get("supplier") or queued.get("supplier") or "").strip().lower()
+        order_status = str(order.get("status") or "").strip().lower()
+        queued_status = str(queued.get("status") or "").strip().lower()
+        # Both persisted order copies must agree that this is an untouched
+        # provider order. A supplier ID in either copy means it may have
+        # reached the provider and must never be auto-refunded here.
+        has_supplier_order_id = bool(
+            str(order.get("supplier_order_id") or "").strip()
+            or str(queued.get("supplier_order_id") or "").strip()
+        )
+        if (not no or sid not in removed_ids or supplier != "smmxserver"
+                or order_status != "pending" or queued_status != "pending"
+                or has_supplier_order_id):
             continue
         uid = str(order.get("uid") or queued.get("uid") or "").strip()
         if not uid:
