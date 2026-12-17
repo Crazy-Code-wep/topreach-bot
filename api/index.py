@@ -3820,9 +3820,15 @@ def handle_cb(uid, cid, mid, data):
         no = data[8:]; x = next((z for z in get_list("topreach:all_orders") if str(z.get('no')) == no), None)
         if not x: edit(cid, mid, "الطلب غير موجود."); return
         kb = []
-        if x.get("status") in ("pending", "waiting_supplier"):
+        if x.get("status") == "pending":
             kb.append([{"text":"📨 تم إرسال الطلب للمورد / قيد التنفيذ", "callback_data":f"ao_proc:{no}"}])
             kb.append([{"text":"❌ إلغاء + رد الرصيد", "callback_data":f"ao_refund:{no}"}])
+        elif x.get("status") == "waiting_supplier":
+            if x.get("supplier") == "smmxserver" and not x.get("supplier_order_id"):
+                kb.append([{"text":"🔎 راجع حالة الطلب لدى المورد قبل أي إجراء مالي","callback_data":"admin_orders"}])
+            else:
+                kb.append([{"text":"📨 تأكيد بدء التنفيذ", "callback_data":f"ao_proc:{no}"}])
+                kb.append([{"text":"❌ إلغاء + رد الرصيد", "callback_data":f"ao_refund:{no}"}])
         elif x.get("status") == "processing":
             is_supplier_order=x.get("supplier") == "smmxserver" and x.get("supplier_order_id")
             if is_supplier_order:
@@ -3837,8 +3843,8 @@ def handle_cb(uid, cid, mid, data):
         edit(cid, mid, fmt_full_order(x), kb)
     elif data.startswith("ao_proc:"):
         no=data[8:]; orders=get_list("topreach:all_orders"); x=next((z for z in orders if str(z.get('no'))==no),None)
-        if not x or x.get("status") not in ("pending", "waiting_supplier"):
-            edit(cid,mid,"لا يمكن تغيير حالة الطلب."); return
+        if not x or x.get("status") != "pending":
+            edit(cid,mid,"لا يمكن تغيير حالة الطلب. الطلبات ذات إرسال المورد غير المؤكد تظل محجوزة حتى مراجعة المورد."); return
         x["status"]="processing"; x["sent_to_supplier_at"]=int(time.time()); save_list("topreach:all_orders",orders)
         pend=get_list("topreach:pending_orders")
         for po in pend:
@@ -3888,8 +3894,10 @@ def handle_cb(uid, cid, mid, data):
         save_state(uid,{"step":"order_actual_cost","order_no":no}); edit(cid,mid,f"💸 ابعت التكلفة الفعلية التي دفعتها للمورد للطلب #{no} بالجنيه.\nاكتب 0 إذا لم تدفع تكلفة.")
     elif data.startswith("ao_refund:"):
         no=data[10:]; orders=get_list("topreach:all_orders"); x=next((z for z in orders if str(z.get('no'))==no),None)
-        if not x or x.get("status") in ("completed", "refunded"):
+        if not x or x.get("status") in ("completed", "refunded", "refunded_service_removed"):
             edit(cid,mid,"الطلب غير قابل للاسترداد أو تمت معالجته."); return
+        if x.get("supplier") == "smmxserver" and x.get("status") == "waiting_supplier" and not x.get("supplier_order_id"):
+            edit(cid,mid,"⚠️ لا يمكن رد الرصيد الآن؛ نتيجة الإرسال للمورد غير مؤكدة وقد يكون الطلب وصل بالفعل. راجع سجل SMMXServer أولًا وسجّل نتيجة مؤكدة قبل أي استرداد."); return
         if x.get("supplier") == "smmxserver" and x.get("supplier_order_id") and str(x.get("supplier_status","")).strip().lower() not in ("canceled","cancelled","refunded","failed"):
             edit(cid,mid,"⚠️ لا يمكن رد رصيد العميل الآن: طلب المورد ما زال قائمًا، والتوثيق الذي أرسلته لا يحتوي على عملية إلغاء للطلب. استعلم عن الحالة أولًا أو راجع المورد يدويًا."); return
         amount=float(x.get("total",0))
