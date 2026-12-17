@@ -642,5 +642,57 @@ class AtomicWalletTransactionTests(unittest.TestCase):
                 self.assertEqual(self._list("topreach:pending_topup")[0]["status"], "pending")
 
 
+    def test_topup_creation_is_idempotent_and_rejects_changed_payload(self):
+        topup = {
+            "uid": self.uid, "amount": 5.0, "currency": "USD",
+            "method": "Binance", "network": "BEP20",
+            "transaction_id": "same-reference-transaction-123",
+            "status": "pending",
+        }
+        first = bot.create_topup_atomic(topup, "binance-idem-key", "binance-unique-ref")
+        self.assertTrue(first["ok"])
+        duplicate = bot.create_topup_atomic(topup, "binance-idem-key", "binance-unique-ref")
+        self.assertTrue(duplicate["ok"])
+        self.assertTrue(duplicate["duplicate"])
+        self.assertEqual(len(self._list("topreach:pending_topup")), 1)
+        self.assertEqual(len(self._list("topreach:all_topups")), 1)
+
+        changed = dict(topup, amount=6.0)
+        conflict = bot.create_topup_atomic(changed, "binance-idem-key", "binance-unique-ref")
+        self.assertFalse(conflict["ok"])
+        self.assertEqual(conflict["code"], "idempotency_conflict")
+        self.assertEqual(len(self._list("topreach:pending_topup")), 1)
+
+    def test_topup_creation_rejects_reused_payment_reference(self):
+        first = {
+            "uid": self.uid, "amount": 5.0, "currency": "USD",
+            "method": "Binance", "network": "BEP20",
+            "transaction_id": "unique-payment-reference-123",
+            "status": "pending",
+        }
+        created = bot.create_topup_atomic(first, "first-idem", "same-payment-reference")
+        self.assertTrue(created["ok"])
+        second = dict(first, transaction_id="different-payment-reference-456")
+        duplicate = bot.create_topup_atomic(second, "second-idem", "same-payment-reference")
+        self.assertFalse(duplicate["ok"])
+        self.assertEqual(duplicate["code"], "duplicate_reference")
+        self.assertEqual(len(self._list("topreach:pending_topup")), 1)
+
+    def test_local_cash_topup_cannot_be_approved_in_usd_wallet(self):
+        self._write_user(10.0)
+        topup = {
+            "uid": self.uid, "amount": 50.0, "currency": "USD",
+            "method": "فودافون كاش", "proof": "LOCAL-123456",
+            "status": "pending",
+        }
+        created = bot.create_topup_atomic(topup, "local-usd-idem", "local-usd-ref")
+        self.assertTrue(created["ok"])
+        result = bot.process_topup_admin(created["topup"]["no"], "done")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["code"], "invalid_local_payment_reference")
+        self.assertEqual(self._user()["wallets"]["USD"]["available"], 10.0)
+        self.assertEqual(self._list("topreach:pending_topup")[0]["status"], "pending")
+
+
 if __name__ == "__main__":
     unittest.main()
