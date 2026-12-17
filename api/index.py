@@ -4873,9 +4873,14 @@ def handle_cb(uid, cid, mid, data):
             method=str(x.get("method") or "غير محدد")
             if method == "Binance":
                 proof_label = "📷 صورة إثبات مرفقة" if x.get("proof_file_id") else f"🧾 إثبات: {esc(x.get('proof') or 'غير مرفق')}"
-                details.append(f"\n🟡 <b>Binance | شحن #{x.get('no')}</b>\n👤 العميل: <code>{esc(x.get('uid'))}</code>\n💰 المبلغ: {esc(x.get('amount'))} {cur}\n{proof_label}")
+                proof_caption = str(x.get("proof_caption") or "").strip()
+                caption_line = f"\n📝 تعليق العميل: {esc(proof_caption)}" if proof_caption else ""
+                details.append(f"\n🟡 <b>Binance | شحن #{x.get('no')}</b>\n👤 العميل: <code>{esc(x.get('uid'))}</code>\n💰 المبلغ: {esc(x.get('amount'))} {cur}\n{proof_label}{caption_line}")
                 if x.get("proof_file_id"):
-                    tg("sendPhoto",{"chat_id":str(cid),"photo":x.get("proof_file_id"),"caption":f"إثبات تحويل Binance لطلب #{x.get('no')} | العميل {x.get('uid')} | {x.get('amount')} {cur}"})
+                    photo_caption = f"إثبات تحويل Binance لطلب #{x.get('no')} | العميل {x.get('uid')} | {x.get('amount')} {cur}"
+                    if proof_caption:
+                        photo_caption += "\\nتعليق العميل: " + proof_caption[:250]
+                    tg("sendPhoto",{"chat_id":str(cid),"photo":x.get("proof_file_id"),"caption":photo_caption})
             else:
                 details.append(f"\n📱 <b>{esc(method)} | شحن #{x.get('no')}</b>\n👤 العميل: <code>{esc(x.get('uid'))}</code>\n💰 المبلغ: {esc(x.get('amount'))} {cur}\n🔑 كود العملية: <code>{esc(x.get('proof'))}</code>")
             kb.append([{"text": f"✅ اعتماد #{x.get('no')} - {esc(x.get('amount'))} {cur}", "callback_data": f"at_ok:{x.get('no')}"}, {"text": f"❌ رفض #{x.get('no')}", "callback_data": f"at_no:{x.get('no')}"}])
