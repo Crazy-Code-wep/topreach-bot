@@ -2169,11 +2169,19 @@ def service_search_matches(query, service):
     haystack = normalize_service_search(" ".join(str(x or "") for x in fields))
     if q in haystack:
         return True
+    # Expand individual English/Arabic keywords so mixed searches such as
+    # "Instagram followers" also match catalog names stored in Arabic.
+    variants = {q}
     for english, arabic in _SERVICE_SEARCH_ALIASES:
-        if q == normalize_service_search(english) and normalize_service_search(arabic) in haystack:
-            return True
-        if q == normalize_service_search(arabic) and normalize_service_search(english) in haystack:
-            return True
+        en = normalize_service_search(english)
+        ar = normalize_service_search(arabic)
+        for variant in list(variants):
+            if en in variant.split():
+                variants.add(re.sub(r"\\b" + re.escape(en) + r"\\b", ar, variant))
+            if ar in variant.split():
+                variants.add(re.sub(re.escape(ar), en, variant))
+    if any(variant and variant in haystack for variant in variants):
+        return True
     return False
 
 def customer_service_search_page(uid, cid, query, page=0, edit_mid=None):
