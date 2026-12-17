@@ -352,6 +352,26 @@ class AtomicWalletTransactionTests(unittest.TestCase):
         self.assertFalse(repeated["ok"])
         self.assertEqual(self._user()["wallets"]["USD"]["available"], 14.25)
 
+    def test_topup_idempotency_key_reuse_with_different_payload_is_rejected(self):
+        topup = {
+            "uid": self.uid,
+            "amount": 4.25,
+            "currency": "USD",
+            "method": "Binance",
+            "network": "TestNet",
+            "transaction_id": "test-tx-idem-12345678",
+            "status": "pending",
+        }
+        first = bot.create_topup_atomic(topup, "same-idempotency-key", "binance:idem-original")
+        self.assertTrue(first["ok"])
+        repeated = bot.create_topup_atomic(
+            dict(topup, amount=9.75), "same-idempotency-key", "binance:idem-original"
+        )
+        self.assertFalse(repeated["ok"])
+        self.assertEqual(repeated["code"], "idempotency_conflict")
+        self.assertEqual(len(self._list("topreach:pending_topup")), 1)
+        self.assertEqual(self._list("topreach:pending_topup")[0]["amount"], 4.25)
+
     def test_topup_rejects_fractional_precision_beyond_cents(self):
         topup = {
             "uid": self.uid,
