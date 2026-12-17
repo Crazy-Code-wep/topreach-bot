@@ -369,8 +369,7 @@ class AtomicWalletTransactionTests(unittest.TestCase):
             "amount": 4.25,
             "currency": "USD",
             "method": "Binance",
-            "network": "TestNet",
-            "transaction_id": "test-tx-12345678",
+            "proof": "Transfer receipt confirmed",
             "status": "pending",
         }
         created = bot.create_topup_atomic(topup, "binance:first", "binance:test-tx-12345678")
@@ -514,8 +513,7 @@ class AtomicWalletTransactionTests(unittest.TestCase):
             "amount": 4.25,
             "currency": "USD",
             "method": "Binance",
-            "network": "TestNet",
-            "transaction_id": "test-tx-reject-123",
+            "proof": "Transfer receipt for manual review",
             "status": "pending",
         }
         created = bot.create_topup_atomic(topup, "binance:reject", "binance:test-tx-reject-123")
@@ -662,7 +660,7 @@ class AtomicWalletTransactionTests(unittest.TestCase):
 
 
     def test_topup_approval_rejects_pending_and_archive_record_mismatches(self):
-        for field in ("method", "network", "transaction_id", "proof"):
+        for field in ("method", "network", "transaction_id", "proof", "proof_caption"):
             with self.subTest(field=field):
                 self._write_user(10.0)
                 topup = {
@@ -685,26 +683,31 @@ class AtomicWalletTransactionTests(unittest.TestCase):
                 self.assertEqual(self._user()["wallets"]["USD"]["available"], 10.0)
                 self.assertEqual(self._list("topreach:pending_topup")[0]["status"], "pending")
 
-    def test_binance_topup_approval_rejects_missing_network_or_transaction_id(self):
-        for field in ("network", "transaction_id"):
-            with self.subTest(field=field):
-                self._write_user(10.0)
-                topup = {
-                    "uid": self.uid, "amount": 5.0, "currency": "USD",
-                    "method": "Binance", "network": "BEP20",
-                    "transaction_id": f"missing-{field}-transaction-123",
-                    "status": "pending",
-                }
-                topup[field] = ""
-                created = bot.create_topup_atomic(
-                    topup, f"missing-idem-{field}", f"missing-ref-{field}"
-                )
-                self.assertTrue(created["ok"])
-                result = bot.process_topup_admin(created["topup"]["no"], "done")
-                self.assertFalse(result["ok"])
-                self.assertEqual(result["code"], "invalid_binance_reference")
-                self.assertEqual(self._user()["wallets"]["USD"]["available"], 10.0)
-                self.assertEqual(self._list("topreach:pending_topup")[0]["status"], "pending")
+    def test_binance_manual_proof_approves_without_network_or_transaction_id(self):
+        topup = {
+            "uid": self.uid, "amount": 5.0, "currency": "USD",
+            "method": "Binance", "proof": "Transfer receipt reference",
+            "status": "pending",
+        }
+        created = bot.create_topup_atomic(topup, "binance-proof-only", "binance-proof-only-ref")
+        self.assertTrue(created["ok"])
+        result = bot.process_topup_admin(created["topup"]["no"], "done")
+        self.assertTrue(result["ok"])
+        self.assertEqual(self._user()["wallets"]["USD"]["available"], 15.0)
+        self.assertEqual(self._list("topreach:pending_topup"), [])
+
+    def test_binance_approval_rejects_missing_manual_proof(self):
+        topup = {
+            "uid": self.uid, "amount": 5.0, "currency": "USD",
+            "method": "Binance", "status": "pending",
+        }
+        created = bot.create_topup_atomic(topup, "binance-no-proof", "binance-no-proof-ref")
+        self.assertTrue(created["ok"])
+        result = bot.process_topup_admin(created["topup"]["no"], "done")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["code"], "invalid_binance_proof")
+        self.assertEqual(self._user()["wallets"]["USD"]["available"], 10.0)
+        self.assertEqual(self._list("topreach:pending_topup")[0]["status"], "pending")
 
 
     def test_topup_creation_is_idempotent_and_rejects_changed_payload(self):
