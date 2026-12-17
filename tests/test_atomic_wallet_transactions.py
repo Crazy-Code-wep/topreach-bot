@@ -449,8 +449,8 @@ class AtomicWalletTransactionTests(unittest.TestCase):
     def test_topup_approval_requires_verified_matching_wallet_currency(self):
         topup = {
             "uid": self.uid, "amount": 3.0, "currency": "USD",
-            "method": "Binance", "network": "TestNet",
-            "transaction_id": "test-tx-unverified-123", "status": "pending",
+            "method": "Binance", "proof": "Manual payment proof for test",
+            "status": "pending",
         }
         created = bot.create_topup_atomic(topup, "binance:unverified", "binance:test-tx-unverified-123")
         no = created["topup"]["no"]
@@ -467,8 +467,8 @@ class AtomicWalletTransactionTests(unittest.TestCase):
     def test_topup_approval_rejects_currency_mismatch(self):
         topup = {
             "uid": self.uid, "amount": 3.0, "currency": "USD",
-            "method": "Binance", "network": "TestNet",
-            "transaction_id": "test-tx-currency-mismatch-123", "status": "pending",
+            "method": "Binance", "proof": "Manual payment proof for test",
+            "status": "pending",
         }
         created = bot.create_topup_atomic(topup, "binance:mismatch", "binance:test-tx-currency-mismatch-123")
         no = created["topup"]["no"]
