@@ -801,5 +801,48 @@ class AtomicWalletTransactionTests(unittest.TestCase):
         self.assertEqual(self._user()["wallets"]["USD"]["available"], 16.75)
         self.assertEqual(self._list("topreach:pending_topup"), [])
 
+    def test_storefront_wipe_refuses_to_orphan_open_orders(self):
+        self.client.set("topreach:services", json.dumps([{"id": "1"}]))
+        self.client.set("topreach:pending_orders", json.dumps([{
+            "no": 9, "uid": self.uid, "status": "pending",
+            "wallet_currency": "USD", "wallet_total": 1.0,
+        }]))
+        self.client.set("topreach:all_orders", json.dumps([{
+            "no": 9, "uid": self.uid, "status": "pending",
+            "wallet_currency": "USD", "wallet_total": 1.0,
+        }]))
+        with self.assertRaises(RuntimeError):
+            bot.wipe_all()
+        self.assertEqual(self._list("topreach:services"), [{"id": "1"}])
+        self.assertEqual(len(self._list("topreach:pending_orders")), 1)
+        self.assertEqual(len(self._list("topreach:all_orders")), 1)
+
+    def test_storefront_wipe_preserves_wallet_related_financial_history(self):
+        self.client.set("topreach:services", json.dumps([{"id": "1"}]))
+        self.client.set("topreach:custom_plats", json.dumps({"Instagram": "📸"}))
+        self.client.set("topreach:hidden_plats", json.dumps(["Instagram"]))
+        self.client.set("topreach:hidden_subs", json.dumps(["Instagram|Likes"]))
+        self.client.set("topreach:deleted_plats", json.dumps(["OldPlatform"]))
+        completed_order = {"no": 8, "uid": self.uid, "status": "completed", "total": 1.0}
+        pending_topup = {"no": 7, "uid": self.uid, "status": "pending", "amount": 2.0}
+        self.client.set("topreach:pending_orders", "[]")
+        self.client.set("topreach:all_orders", json.dumps([completed_order]))
+        self.client.set("topreach:pending_topup", json.dumps([pending_topup]))
+        self.client.set("topreach:all_topups", json.dumps([pending_topup]))
+        self.client.set("topreach:counter", "99")
+
+        bot.wipe_all()
+
+        self.assertEqual(self._list("topreach:services"), [])
+        self.assertEqual(self._list("topreach:custom_plats"), {})
+        self.assertEqual(self._list("topreach:hidden_plats"), [])
+        self.assertEqual(self._list("topreach:hidden_subs"), [])
+        self.assertEqual(self._list("topreach:deleted_plats"), [])
+        self.assertEqual(self._list("topreach:all_orders"), [completed_order])
+        self.assertEqual(self._list("topreach:pending_topup"), [pending_topup])
+        self.assertEqual(self._list("topreach:all_topups"), [pending_topup])
+        self.assertEqual(int(self.client.get("topreach:counter")), 99)
+
+
 if __name__ == "__main__":
     unittest.main()
