@@ -3042,17 +3042,12 @@ def handle_cb(uid, cid, mid, data):
         edit(cid, mid, "💰 <b>شحن رصيد</b>\nاختار وسيلة الشحن:", rows); return
     if data == "topup_local_info":
         edit(cid, mid, egypt_topup_unavailable_text(), [[{"text":"⬅ رجوع","callback_data":"menu_topup"}]]); return
-    if data.startswith("binance_cur:"):
-        cur=data.split(":",1)[1]
-        if cur not in ("USD","EGP"): edit(cid,mid,"عملة غير مدعومة."); return
-        st=get_state(uid)
-        if st.get("step")!="binance_currency": edit(cid,mid,"انتهت جلسة الإيداع. ابدأ من جديد."); return
-        st.update({"currency":cur,"step":"binance_network"}); save_state(uid,st)
-        edit(cid,mid,f"تم اختيار {cur}.\nابعت اسم شبكة التحويل التي استخدمتها كما تظهر في Binance.")
-        return
     if data == "binance_deposit":
-        cfg=payment_cfg(); save_state(uid,{"step":"binance_amount"})
-        edit(cid,mid,f"🟡 <b>شحن عبر Binance</b>\nمتاح للجميع. UID الاستقبال: <code>{esc(cfg.get('binance_uid') or '443417596')}</code>\n\nابعت مبلغ الإيداع. بعده هنطلب العملة والشبكة وTransaction ID. لا تحول قبل التأكد من تفاصيل الاستقبال داخل Binance.",[[{"text":"⬅ إلغاء","callback_data":"menu_topup"}]]); return
+        user=get_user(uid)
+        if not user.get("wallet_country_verified") or user.get("wallet_currency") not in ("EGP","USD"):
+            edit(cid,mid,"🟡 <b>شحن عبر Binance</b>\nBinance متاح للمصريين وغير المصريين، لكن لازم نتحقق من دولة حسابك أولًا لتحديد عملة المحفظة الصحيحة وحماية رصيدك. أكمل التحقق من الدولة ثم ارجع للشحن.",[[{"text":"⬅ رجوع","callback_data":"menu_topup"}]]); return
+        cfg=payment_cfg(); cur=user_currency(uid); save_state(uid,{"step":"binance_amount","currency":cur})
+        edit(cid,mid,f"🟡 <b>شحن عبر Binance</b>\nعملة محفظتك: <b>{cur}</b>\nUID الاستقبال: <code>{esc(cfg.get('binance_uid') or '443417596')}</code>\n\nابعت مبلغ الإيداع بعملة {cur}. بعده هنطلب الشبكة وTransaction ID. لا تحول قبل التأكد من تفاصيل الاستقبال داخل Binance.",[[{"text":"⬅ إلغاء","callback_data":"menu_topup"}]]); return
     if data == "menu_orders":
         account = get_user(uid)
         pending = [x for x in get_list("topreach:pending_orders") if str(x.get("uid")) == str(uid)]
@@ -3731,10 +3726,13 @@ def handle_cb(uid, cid, mid, data):
         lst = get_list("topreach:pending_topup")
         if not lst: edit(cid, mid, "مفيش شحن معلق."); return
         kb = []
+        details=[]
         for i, x in enumerate(lst):
             cur=x.get("currency","EGP")
+            if x.get("method")=="Binance":
+                details.append(f"\n🟡 #{x.get('no')} | {esc(x.get('amount'))} {cur} | UID {esc(x.get('uid'))}\nNetwork: {esc(x.get('network'))}\nTxID: <code>{esc(x.get('transaction_id'))}</code>")
             kb.append([{"text": f"✅ {esc(x['amount'])} {cur} - {esc(x['uid'])} - #{x.get('no')}", "callback_data": f"at_ok:{i}"}, {"text": "❌", "callback_data": f"at_no:{i}"}])
-        edit(cid, mid, "⏳ <b>شحن معلق:</b>", kb)
+        edit(cid, mid, "⏳ <b>شحن معلق:</b>" + "".join(details) + "\n\nتحقق من وصول التحويل فعليًا على Binance قبل الموافقة.", kb)
     elif data.startswith("at_ok:"):
         try:
             i = int(data[6:]); lst = get_list("topreach:pending_topup")
@@ -4118,8 +4116,11 @@ def handle_text(uid, cid, text):
     if get_state(uid).get("step") == "binance_amount":
         amt=valid_amount(text)
         if amt is None: send(cid,"❌ اكتب مبلغًا صحيحًا أكبر من صفر."); return
-        st=get_state(uid); st.update({"amount":amt,"step":"binance_currency"}); save_state(uid,st)
-        send(cid,"اختار عملة الإيداع:",[[{"text":"USD","callback_data":"binance_cur:USD"},{"text":"EGP","callback_data":"binance_cur:EGP"}],[{"text":"إلغاء","callback_data":"menu_topup"}]])
+        st=get_state(uid)
+        if st.get("currency") not in ("EGP","USD"):
+            clear_state(uid); send(cid,"❌ عملة المحفظة غير محددة. أعد التحقق من الدولة أولًا."); return
+        st.update({"amount":round(float(amt),2),"step":"binance_network"}); save_state(uid,st)
+        send(cid,f"المبلغ: {amt:.2f} {st['currency']}\nابعت اسم شبكة التحويل كما تظهر في Binance.")
         return
     if get_state(uid).get("step") == "binance_network":
         network=text.strip()
