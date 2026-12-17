@@ -155,6 +155,7 @@ class AtomicWalletTransactionTests(unittest.TestCase):
         self.assertEqual(refunded["wallet_currency"], "USD")
         self.assertEqual(refunded["wallet_total"], 2.5)
         self.assertEqual(self._user()["wallets"]["USD"], {"available": 10.0, "held": 0.0})
+        self.assertEqual(self._list("topreach:pending_orders"), [])
         again = bot.settle_order_atomic(no, "refunded", reason="duplicate")
         self.assertFalse(again["ok"])
         self.assertEqual(again["code"], "already_settled")
@@ -172,6 +173,7 @@ class AtomicWalletTransactionTests(unittest.TestCase):
         result = bot.settle_order_atomic(no, "completed", actual_cost=50.0)
         self.assertTrue(result["ok"])
         self.assertEqual(self._user()["wallets"]["USD"], {"available": 8.0, "held": 0.0})
+        self.assertEqual(self._list("topreach:pending_orders"), [])
         self.assertEqual(result["order"]["profit"], round(result["order"]["total"] - 50.0, 2))
 
     def test_supplier_order_cannot_be_refunded_before_confirmed_cancellation(self):
@@ -253,6 +255,7 @@ class AtomicWalletTransactionTests(unittest.TestCase):
         self.assertTrue(rejected["ok"])
         self.assertEqual(self._user()["wallets"]["USD"]["available"], 10.0)
         self.assertEqual(self._user()["wallets"]["USD"]["held"], 0.0)
+        self.assertEqual(self._list("topreach:pending_topup"), [])
         self.assertEqual(self._list("topreach:all_topups")[0]["status"], "rejected")
 
 
