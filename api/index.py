@@ -1602,16 +1602,56 @@ def supplier_sale_price(cost, margin=None, minimum_profit=None):
     profit = 3.0 if minimum_profit is None else max(0.0, float(minimum_profit))
     return round(cost + profit, 2)
 
-def api_reseller_unit_price(item):
-    """API wholesale rate per 1,000; never changes the retail price."""
+def service_unit_price(item, currency="EGP", api=False):
+    """Return the per-1,000 price in the customer's wallet currency."""
+    if currency not in ("EGP", "USD"):
+        raise ValueError("Unsupported customer currency")
     try:
-        cost = float(item.get("cost", 0) or 0)
+        cost_egp = max(0.0, float(item.get("cost", 0) or 0))
     except (TypeError, ValueError):
-        cost = 0.0
-    if cost > 0:
-        return supplier_sale_price(cost, minimum_profit=2.0)
-    # Without a recorded supplier cost, do not discount an unknown-cost service.
-    return round(float(item.get("price", 0) or 0), 2)
+        cost_egp = 0.0
+    try:
+        supplier_usd = max(0.0, float(item.get("supplier_rate_usd", 0) or 0))
+    except (TypeError, ValueError):
+        supplier_usd = 0.0
+    fx = currency_fx_rate()
+    if supplier_usd > 0:
+        # Preserve the provider's native USD rate for international customers.
+        if cost_egp <= 0:
+            cost_egp = supplier_rate_egp(supplier_usd)
+        cost_usd = supplier_usd
+    elif cost_egp > 0:
+        if fx <= 0:
+            raise ValueError("USD exchange rate is unavailable.")
+        cost_usd = cost_egp / fx
+    else:
+        # Services without a known supplier cost retain their configured sale price.
+        configured_egp = max(0.0, float(item.get("price", 0) or 0))
+        if currency == "USD":
+            if fx <= 0:
+                raise ValueError("USD exchange rate is unavailable.")
+            return round(configured_egp / fx, 4)
+        return round(configured_egp, 2)
+    if currency == "USD":
+        return round(cost_usd + (0.05 if api else 0.08), 4)
+    return round(cost_egp + (2.0 if api else 3.0), 2)
+
+def api_reseller_unit_price(item, currency="EGP"):
+    """API wholesale rate per 1,000: EGP +2 or USD +0.05."""
+    return service_unit_price(item, currency, api=True)
+
+def order_amounts(item, quantity, currency="EGP", api=False):
+    """Calculate final wallet debit and EGP reporting value without FX double-markup."""
+    unit_price = service_unit_price(item, currency, api=api)
+    wallet_total = round(unit_price * float(quantity) / 1000.0, 2)
+    if currency == "USD":
+        fx = currency_fx_rate()
+        if fx <= 0:
+            raise ValueError("USD exchange rate is unavailable.")
+        total_egp = round(wallet_total * fx, 2)
+    else:
+        total_egp = wallet_total
+    return total_egp, wallet_total, unit_price
 def _service_match_key(value):
     value = ar_service_text(value).lower()
     value = re.sub(r"[^\w\u0600-\u06ff]+", " ", value)
@@ -2522,7 +2562,7 @@ def format_average_time(value):
     return " و".join(parts) if parts else "أقل من دقيقة"
 def service_card(s, uid=None):
     currency = user_currency(uid) if uid is not None else "EGP"
-    shown_price = money(s.get("price", 0), currency)
+    shown_price = wallet_money(service_unit_price(s, currency), currency)
     # For SMMXServer, use the supplier's description when present.
     # The TopReach sentence is only a display fallback when the supplier has no description.
     internal_markers = ("خدمة مستوردة", "smmxserver", "زيادة سعر افتراضية", "معرف المورد")
@@ -2703,7 +2743,7 @@ def customer_service_search_page(uid, cid, query, page=0, edit_mid=None):
     save_state(uid, {"step": "service_search_results", "query": str(query)[:100], "page": page})
     kb = []
     for item in services[page * page_size:(page + 1) * page_size]:
-        shown_price = money(item.get("price", 0), user_currency(uid))
+        shown_price = wallet_money(service_unit_price(item, user_currency(uid)), user_currency(uid))
         kb.append([{"text": f"{plat_emoji(item.get('platform', ''))} {str(item.get('name', 'خدمة'))[:45]} - {shown_price}/1000",
                    "callback_data": f"usrsearch_serv:{item.get('id')}"}])
     if total_pages > 1:
@@ -2890,11 +2930,12 @@ def customer_smm_api():
             return api_json_error("A whole-number quantity is required")
         if is_custom_comments and (not comments or len(comments) != qty):
             return api_json_error("For Custom Comments, send one comment per line and quantity must equal the number of comments")
+        wallet_cur = user_currency(uid)
         try:
             minimum, maximum = int(item.get("min", 1)), int(item.get("max", 100000))
-            unit_price = api_reseller_unit_price(item)
+            unit_price = api_reseller_unit_price(item, wallet_cur)
         except (TypeError, ValueError):
-            return api_json_error("Service configuration is invalid", 409)
+            return api_json_error("Service configuration or exchange rate is invalid", 409)
         if qty < minimum or qty > maximum:
             return api_json_error(f"Quantity must be between {minimum} and {maximum}")
         if service_input_type(item) == "link":
@@ -2909,10 +2950,8 @@ def customer_smm_api():
                         and str(x.get("api_client_order_id", "")) == client_ref), None)
             if old:
                 return jsonify({"order": old.get("no"), "status": old.get("status"), "duplicate": True})
-        total = round(unit_price * qty / 1000, 2)
-        wallet_cur = user_currency(uid)
-        total_currency = round(amount_from_egp(total, wallet_cur), 2)
-        if total <= 0:
+        total, total_currency, unit_price = order_amounts(item, qty, wallet_cur, api=True)
+        if total_currency <= 0:
             return api_json_error("Order amount is invalid", 409)
         order = {
             "uid": uid, "sid": sid, "name": item.get("name", ""),
@@ -4381,9 +4420,8 @@ def handle_cb(uid, cid, mid, data):
         if st.get("step") != "order_confirm": edit(cid, mid, "الطلب انتهى."); return
         s = next((x for x in get_services() if x["id"] == st["sid"]), None)
         if not s or s.get("hidden"): edit(cid, mid, "الخدمة مش موجودة."); return
-        total = round(s["price"] * st["qty"] / 1000, 2)
         cur = user_currency(uid)
-        wallet_total = round(amount_from_egp(total, cur), 2)
+        total, wallet_total, _unit_price = order_amounts(s, st["qty"], cur, api=False)
         ord_obj = {"uid": uid, "sid": st["sid"], "name": s["name"], "link": st["link"], "qty": st["qty"], "total": total,
             **({"comments": st.get("comments", "")} if service_provider_kind(s) == "custom_comments" else {}), "estimated_cost": round(float(s.get("cost", 0)) * st["qty"] / 1000, 2), "actual_cost": None, "profit": None, "supplier": s.get("supplier", "manual"), "supplier_service_id": s.get("supplier_service_id", ""), "api_enabled": False, "supplier_order_id": "", "status": "pending", "currency": cur, "wallet_currency": cur, "wallet_total": wallet_total}
         created = create_order_atomic(uid, ord_obj, mid)
@@ -4940,8 +4978,8 @@ def handle_text(uid, cid, text):
         st["step"] = "order_confirm"
         st["currency"] = user_currency(uid)
         save_state(uid, st)
-        total = round(s["price"] * qty / 1000, 2)
-        shown_total = money(total, st["currency"])
+        total, wallet_total, _unit_price = order_amounts(s, qty, st["currency"], api=False)
+        shown_total = wallet_money(wallet_total, st["currency"])
         preview = "\n".join(f"• {esc(c)}" for c in comments[:10])
         if len(comments) > 10: preview += f"\\n… وعدد {len(comments)-10} تعليقات أخرى"
         send(cid, f"📋 <b>تأكيد طلب التعليقات</b>\\n\\n🛒 {esc(s['name'])}\\n🔗 الرابط: {esc(st['link'])}\\n💬 عدد التعليقات: {qty}\\n📝 التعليقات:\\n{preview}\\n\\n💰 الإجمالي: {esc(shown_total)}", [[{"text": "✅ تأكيد", "callback_data": "confirm_order"}, {"text": "❌ إلغاء", "callback_data": "cancel_order"}]])
@@ -4951,8 +4989,9 @@ def handle_text(uid, cid, text):
         s = next((x for x in get_services() if x["id"] == st["sid"]), None)
         if not s or s.get("hidden"): send(cid, "الخدمة مش موجودة."); clear_state(uid); return
         if qty < s.get("min", 1) or qty > s.get("max", 100000): send(cid, f"❌ الكمية لازم تكون من {esc(s.get('min', 1))} لـ {esc(s.get('max', 100000))}"); return
-        total = round(s["price"] * qty / 1000, 2); st["qty"] = qty; st["step"] = "order_confirm"; st["currency"] = user_currency(uid); save_state(uid, st)
-        shown_total = money(total, st["currency"])
+        st["qty"] = qty; st["step"] = "order_confirm"; st["currency"] = user_currency(uid); save_state(uid, st)
+        total, wallet_total, _unit_price = order_amounts(s, qty, st["currency"], api=False)
+        shown_total = wallet_money(wallet_total, st["currency"])
         send(cid, f"📋 <b>تأكيد الطلب</b>\n\n🛒 {esc(s['name'])}\n{'🆔 المعرف' if st.get('input_type') == 'username' else '🔗 الرابط'}: {esc(st['link'])}\n📊 الكمية: {esc(qty)}\n💰 الإجمالي: {esc(shown_total)}", [[{"text": "✅ تأكيد", "callback_data": "confirm_order"}, {"text": "❌ إلغاء", "callback_data": "cancel_order"}]])
     elif step == "add_name": st["name"] = text.strip()[:80]; st["step"] = "add_platform"; save_state(uid, st); send(cid, "ابعت اسم المنصة بالانجليزي؟ مثال: " + "Insta" + "gram")
     elif step == "add_platform":
