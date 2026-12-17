@@ -261,6 +261,22 @@ class AtomicWalletTransactionTests(unittest.TestCase):
         self.assertFalse(repeated["ok"])
         self.assertEqual(self._user()["wallets"]["USD"]["available"], 14.25)
 
+    def test_topup_rejects_fractional_precision_beyond_cents(self):
+        topup = {
+            "uid": self.uid,
+            "amount": 1.001,
+            "currency": "USD",
+            "method": "Binance",
+            "network": "TestNet",
+            "transaction_id": "test-tx-precision-123",
+            "status": "pending",
+        }
+        result = bot.create_topup_atomic(topup, "precision-check", "binance:precision-check")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["code"], "invalid_amount_precision")
+        self.assertEqual(self._list("topreach:pending_topup"), [])
+        self.assertEqual(self._list("topreach:all_topups"), [])
+
     def test_rejected_topup_never_credits_wallet(self):
         topup = {
             "uid": self.uid,
