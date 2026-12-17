@@ -33,6 +33,13 @@ class TelegramWebAppVerificationTests(unittest.TestCase):
         with patch.object(bot, "BOT_TOKEN", token), patch.object(bot.time, "time", return_value=now):
             self.assertIsNone(bot.verify_telegram_webapp_init_data(signed))
 
+    def test_tampered_init_data_is_rejected(self):
+        token = "test-bot-token"
+        now = 1_800_000_000
+        signed = self._signed_init_data(token, 123456789, now - 10).replace("123456789", "987654321")
+        with patch.object(bot, "BOT_TOKEN", token), patch.object(bot.time, "time", return_value=now):
+            self.assertIsNone(bot.verify_telegram_webapp_init_data(signed))
+
     def test_country_is_taken_from_vercel_header_not_client_json(self):
         user = {
             "id": "123456789",
