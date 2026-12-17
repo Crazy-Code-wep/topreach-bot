@@ -716,7 +716,31 @@ def ensure_wallet_schema(user):
     if not isinstance(user, dict):
         raise ValueError("Invalid user record")
     if int(user.get("wallet_schema_version", 0) or 0) >= 1 and isinstance(user.get("wallets"), dict):
-        return False
+        changed = False
+        for currency in ("EGP", "USD"):
+            bucket = user["wallets"].get(currency)
+            if bucket is None:
+                user["wallets"][currency] = {"available": 0.0, "held": 0.0}
+                changed = True
+                continue
+            if not isinstance(bucket, dict):
+                raise ValueError("Wallet currency bucket is corrupted.")
+            for field in ("available", "held"):
+                if field not in bucket:
+                    bucket[field] = 0.0
+                    changed = True
+                    continue
+                try:
+                    value = float(bucket[field] or 0)
+                except (TypeError, ValueError):
+                    raise ValueError("Wallet balance is not numeric.")
+                if value < 0 or value != value or value in (float("inf"), float("-inf")):
+                    raise ValueError("Wallet balance is invalid; financial operation refused.")
+                normalized = round(value, 2)
+                if bucket[field] != normalized:
+                    bucket[field] = normalized
+                    changed = True
+        return changed
     try:
         legacy_available = max(0.0, float(user.get("topup", 0) or 0))
         legacy_held = max(0.0, float(user.get("held", 0) or 0))
