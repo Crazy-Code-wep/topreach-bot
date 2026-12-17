@@ -924,7 +924,11 @@ if tonumber(user.wallet_schema_version or 0) < 1 or type(user.wallets) ~= 'table
 end
 if type(user.wallets.EGP) ~= 'table' then user.wallets.EGP = {available=0,held=0} end
 if type(user.wallets.USD) ~= 'table' then user.wallets.USD = {available=0,held=0} end
-local available = tonumber(user.wallets[currency].available or 0) or 0
+local available = tonumber(user.wallets[currency].available)
+local held = tonumber(user.wallets[currency].held or 0)
+if not available or not held or available < 0 or held < 0 or available ~= available or held ~= held then
+  return cjson.encode({ok=false, code='invalid_wallet_balance'})
+end
 if available + 0.000001 < amount then
   return cjson.encode({ok=false, code='insufficient_funds', available=available})
 end
@@ -936,7 +940,8 @@ if type(pending) ~= 'table' or type(all) ~= 'table' then return cjson.encode({ok
 local no = redis.call('INCR', KEYS[4])
 order.no = no
 user.wallets[currency].available = math.floor((available - amount) * 100 + 0.5) / 100
-local held = tonumber(user.wallets[currency].held or 0) or 0
+local held = tonumber(user.wallets[currency].held)
+if not held or held < 0 or held ~= held then return cjson.encode({ok=false,code='invalid_wallet_balance'}) end
 user.wallets[currency].held = math.floor((held + amount) * 100 + 0.5) / 100
 user.topup = math.floor((tonumber(user.wallets.EGP.available or 0) or 0) * 100 + 0.5) / 100
 user.held = math.floor((tonumber(user.wallets.EGP.held or 0) or 0) * 100 + 0.5) / 100
@@ -1024,7 +1029,11 @@ if tonumber(user.wallet_schema_version or 0) < 1 or type(user.wallets) ~= 'table
 end
 if type(user.wallets.EGP) ~= 'table' then user.wallets.EGP = {available=0,held=0} end
 if type(user.wallets.USD) ~= 'table' then user.wallets.USD = {available=0,held=0} end
-local held = tonumber(user.wallets[currency].held or 0) or 0
+local held = tonumber(user.wallets[currency].held)
+local available = tonumber(user.wallets[currency].available)
+if not held or not available or held < 0 or available < 0 or held ~= held or available ~= available then
+  return cjson.encode({ok=false,code='invalid_wallet_balance'})
+end
 if held + 0.000001 < amount then return cjson.encode({ok=false,code='insufficient_held_balance',held=held,required=amount}) end
 user.wallets[currency].held = math.floor(math.max(0, held - amount) * 100 + 0.5) / 100
 if action ~= 'completed' then
@@ -1273,7 +1282,10 @@ if ARGV[2] == 'done' then
   end
   if type(user.wallets.EGP) ~= 'table' then user.wallets.EGP = {available=0, held=0} end
   if type(user.wallets.USD) ~= 'table' then user.wallets.USD = {available=0, held=0} end
-  local current = tonumber(user.wallets[currency].available or 0) or 0
+  local current = tonumber(user.wallets[currency].available)
+  if not current or current < 0 or current ~= current then
+    return cjson.encode({ok=false,code='invalid_wallet_balance'})
+  end
   user.wallets[currency].available = math.floor((current + amount) * 100 + 0.5) / 100
   user.topup = math.floor((tonumber(user.wallets.EGP.available or 0) or 0) * 100 + 0.5) / 100
   user._record_version = (tonumber(user._record_version or 0) or 0) + 1
