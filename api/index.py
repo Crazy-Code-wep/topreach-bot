@@ -3206,31 +3206,24 @@ def customer_smm_api():
                 result = supplier_request("add", **add_params)
                 if not isinstance(result, dict) or not result.get("order"):
                     raise ValueError(str(result.get("error", "Supplier did not return an order ID")) if isinstance(result, dict) else "Unexpected supplier response")
-                all_orders = get_list("topreach:all_orders")
-                for row in all_orders:
-                    if int(row.get("no", -1)) == int(no):
-                        row["supplier_order_id"] = str(result.get("order"))
-                        row["status"] = "processing"
-                        row["api_submitted_at"] = int(time.time())
-                        charge = result.get("charge")
-                        if charge is not None:
-                            try:
-                                row["actual_cost"] = round(float(charge) * float(cfg.get("usd_egp", 0)), 2)
-                            except (TypeError, ValueError):
-                                pass
-                save_list("topreach:all_orders", all_orders)
-                pending = get_list("topreach:pending_orders")
-                for row in pending:
-                    if int(row.get("no", -1)) == int(no):
-                        row["status"] = "processing"
-                save_list("topreach:pending_orders", pending)
+                charge_egp = None
+                if result.get("charge") is not None:
+                    try:
+                        charge_egp = round(float(result.get("charge")) * float(cfg.get("usd_egp", 0)), 2)
+                    except (TypeError, ValueError, OverflowError):
+                        charge_egp = None
+                attached = update_supplier_submission_atomic(
+                    no, uid, "attached", supplier_order_id=result.get("order"), actual_cost=charge_egp
+                )
+                if not attached.get("ok"):
+                    raise RuntimeError("Supplier accepted the order but TopReach could not atomically save its supplier ID: " + str(attached.get("code", "unknown")))
             except Exception as exc:
-                all_orders = get_list("topreach:all_orders")
-                for row in all_orders:
-                    if int(row.get("no", -1)) == int(no):
-                        row["status"] = "waiting_supplier"
-                        row["api_error"] = str(exc)[:300]
-                save_list("topreach:all_orders", all_orders)
+                try:
+                    uncertain = update_supplier_submission_atomic(no, uid, "uncertain", error=str(exc))
+                    if uncertain.get("attached"):
+                        print("[SUPPLIER_ORDER_ALREADY_ATTACHED] " + str(no), flush=True)
+                except Exception as update_exc:
+                    print("[SUPPLIER_SUBMISSION_STATE_ERROR] {} {}".format(no, type(update_exc).__name__), flush=True)
         send(ADMIN_ID, f"🌐 <b>طلب API جديد #{no}</b>\nالمستخدم: <code>{esc(uid)}</code>\nالخدمة: {esc(item.get('name'))}\nالكمية: {qty}\nالإجمالي: {total:.2f} ج")
         return jsonify({"order": no, "charge": total_currency, "currency": user_currency(uid)}), 200
 
@@ -4692,29 +4685,27 @@ def handle_cb(uid, cid, mid, data):
                     add_params["quantity"] = int(st["qty"])
                 result=supplier_request("add", **add_params)
                 if isinstance(result,dict) and result.get("order"):
-                    orders=get_list("topreach:all_orders")
-                    for z in orders:
-                        if int(z.get("no",-1))==int(no):
-                            z["supplier_order_id"]=str(result.get("order")); z["status"]="processing"; z["api_submitted_at"]=int(time.time())
-                            charge=result.get("charge")
-                            if charge is not None:
-                                try: z["actual_cost"]=round(float(charge)*float(cfg.get("usd_egp",0)),2)
-                                except: pass
-                    save_list("topreach:all_orders",orders)
-                    pend=get_list("topreach:pending_orders")
-                    for z in pend:
-                        if int(z.get("no",-1))==int(no): z["status"]="processing"
-                    save_list("topreach:pending_orders",pend)
+                    charge_egp = None
+                    if result.get("charge") is not None:
+                        try: charge_egp = round(float(result.get("charge")) * float(cfg.get("usd_egp", 0)), 2)
+                        except (TypeError, ValueError, OverflowError): charge_egp = None
+                    attached = update_supplier_submission_atomic(
+                        no, uid, "attached", supplier_order_id=result.get("order"), actual_cost=charge_egp
+                    )
+                    if not attached.get("ok"):
+                        raise RuntimeError("المورد قبل الطلب لكن تعذر حفظ رقم المورد ذريًا: " + str(attached.get("code", "unknown")))
                     edit(cid,mid,f"🔄 <b>طلبك #{no} قيد التنفيذ الآن.</b>\n\n🛒 {esc(s['name'])}\n💰 المبلغ المحجوز: {esc(wallet_money(wallet_total, cur))}")
                     send(ADMIN_ID,f"🤖 طلب تلقائي #{no} أُرسل إلى SMMXServer.\nمعرف المورد: {esc(result.get('order'))}\nالخدمة: {esc(s['name'])}\nالكمية: {esc(st['qty'])}")
                 else:
                     raise ValueError(str(result.get("error","استجابة المورد لم تتضمن رقم الطلب.")) if isinstance(result,dict) else "استجابة غير متوقعة من المورد.")
             except Exception as e:
                 # Keep funds held: network timeouts can be ambiguous; admin must verify supplier orders before retrying.
-                orders=get_list("topreach:all_orders")
-                for z in orders:
-                    if int(z.get("no",-1))==int(no): z["status"]="waiting_supplier"; z["api_error"]=str(e)[:300]
-                save_list("topreach:all_orders",orders)
+                try:
+                    uncertain = update_supplier_submission_atomic(no, uid, "uncertain", error=str(e))
+                    if uncertain.get("attached"):
+                        print("[SUPPLIER_ORDER_ALREADY_ATTACHED] " + str(no), flush=True)
+                except Exception as update_exc:
+                    print("[SUPPLIER_SUBMISSION_STATE_ERROR] {} {}".format(no, type(update_exc).__name__), flush=True)
                 send(cid,f"⏳ تم استلام طلبك #{no}، لكن تعذر تأكيد بدء التنفيذ حاليًا. طلبك قيد المراجعة، ورصيدك ما زال محجوزًا لحين تحديث الحالة.")
                 send(ADMIN_ID,f"⚠️ تعذر تأكيد إرسال الطلب #{no} عبر API.\nالسبب: {esc(str(e)[:300])}\nراجع الطلب في لوحة الأدمن وحالة المورد قبل إعادة الإرسال.")
         else:
