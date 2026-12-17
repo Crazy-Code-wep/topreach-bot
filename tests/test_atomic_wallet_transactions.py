@@ -309,6 +309,23 @@ class AtomicWalletTransactionTests(unittest.TestCase):
             self.assertEqual(row["api_error"], "timeout")
             self.assertFalse(row.get("supplier_order_id"))
 
+    def test_smmxserver_processing_without_supplier_id_cannot_be_refunded(self):
+        created = bot.create_order_atomic(
+            self.uid, self._order(1.0, supplier="smmxserver"), "stale-processing-refund"
+        )
+        no = created["order"]["no"]
+        # Simulate a stale/corrupt processing record without a confirmed provider ID.
+        for key in ("topreach:all_orders", "topreach:pending_orders"):
+            rows = self._list(key)
+            rows[0]["status"] = "processing"
+            self.client.set(key, json.dumps(rows))
+        blocked = bot.settle_order_atomic(no, "refunded", reason="test")
+        self.assertFalse(blocked["ok"])
+        self.assertEqual(blocked["code"], "supplier_submission_ambiguous")
+        self.assertEqual(self._user()["wallets"]["USD"]["available"], 9.0)
+        self.assertEqual(self._user()["wallets"]["USD"]["held"], 1.0)
+        self.assertEqual(self._list("topreach:all_orders")[0]["status"], "processing")
+
     def test_ambiguous_supplier_submission_cannot_be_refunded(self):
         created = bot.create_order_atomic(
             self.uid,
