@@ -832,20 +832,54 @@ def wallet_release(user, amount, currency, refund=False):
         wallet_sync_legacy_fields(user)
 
 def get_user(uid):
-    u = db_get(f"topreach:user:{uid}", None)
-    changed = False
-    if not isinstance(u, dict):
-        u = {"id": str(uid), "topup": 0, "held": 0, "orders": []}
-        changed = True
-        us = db_get("topreach:users", [])
-        if str(uid) not in us: us.append(str(uid)); db_set("topreach:users", us)
-    if "held" not in u: u["held"] = 0; changed = True
-    if "topup" not in u: u["topup"] = 0; changed = True
-    if "orders" not in u: u["orders"] = []; changed = True
-    if ensure_wallet_schema(u): changed = True
-    if changed:
-        db_set(f"topreach:user:{uid}", u)
-    return u
+    key = f"topreach:user:{uid}"
+    for _attempt in range(3):
+        u = db_get(key, None)
+        changed = False
+        if not isinstance(u, dict):
+            u = {"id": str(uid), "topup": 0, "held": 0, "orders": []}
+            changed = True
+            us = db_get("topreach:users", [])
+            if str(uid) not in us:
+                us.append(str(uid))
+                db_set("topreach:users", us)
+        if "held" not in u:
+            u["held"] = 0
+            changed = True
+        if "topup" not in u:
+            u["topup"] = 0
+            changed = True
+        if "orders" not in u:
+            u["orders"] = []
+            changed = True
+        if ensure_wallet_schema(u):
+            changed = True
+        if not changed:
+            return u
+
+        # Legacy schema migration is a user-record write: use the same CAS
+        # protection as normal wallet saves so a stale read cannot overwrite
+        # a concurrent top-up, order reservation, or language update.
+        if not redis or REDIS_DOWN:
+            MEM[key] = u
+            MEM_TS[key] = time.monotonic()
+            return u
+        try:
+            save_user(u)
+            return u
+        except ValueError:
+            # Another request updated this account after our read. Drop the
+            # cached snapshot and rebuild the migration from the latest row.
+            MEM.pop(key, None)
+            MEM_TS.pop(key, None)
+            continue
+        except RuntimeError:
+            if not redis or REDIS_DOWN:
+                MEM[key] = u
+                MEM_TS[key] = time.monotonic()
+                return u
+            raise
+    raise RuntimeError("تعذر تحديث بيانات الحساب بسبب تغييرات متزامنة. حاول مرة أخرى.")
 def save_user(u):
     """Compare-and-set user records to reject stale concurrent wallet writes."""
     global REDIS_DOWN
