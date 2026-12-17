@@ -40,6 +40,10 @@ class TelegramWebAppVerificationTests(unittest.TestCase):
         with patch.object(bot, "BOT_TOKEN", token), patch.object(bot.time, "time", return_value=now):
             self.assertIsNone(bot.verify_telegram_webapp_init_data(signed))
 
+    def test_wallet_country_mini_app_has_https_production_fallback(self):
+        self.assertTrue(bot.WALLET_COUNTRY_APP_URL.startswith("https://"))
+        self.assertTrue(bot.WALLET_COUNTRY_APP_URL.endswith("/wallet-country"))
+
     def test_country_is_taken_from_vercel_header_not_client_json(self):
         user = {
             "id": "123456789",
