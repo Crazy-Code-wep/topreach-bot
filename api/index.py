@@ -3589,7 +3589,7 @@ def handle_cb(uid, cid, mid, data):
         if not account.get("orders") and not pending:
             txt = "📦 مفيش طلبات."
         elif account.get("orders"):
-            txt += "✅ <b>طلبات مكتملة:</b>\n" + "\n".join([f"- #{esc(o.get('no'))} {esc(o.get('name','خدمة'))} - {esc(wallet_wallet_money(o.get('total',0), o.get('currency','EGP')))}" for o in account.get("orders", [])])
+            txt += "✅ <b>طلبات مكتملة:</b>\n" + "\n".join([f"- #{esc(o.get('no'))} {esc(o.get('name','خدمة'))} - {esc(wallet_money(o.get('total',0), o.get('currency','EGP')))}" for o in account.get("orders", [])])
         edit(cid, mid, txt, [[{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
     if data == "account_back":
         account = get_user(uid)
