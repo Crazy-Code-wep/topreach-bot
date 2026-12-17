@@ -3169,6 +3169,8 @@ def wallet_country_mini_app():
     if request.method == "GET":
         return WALLET_COUNTRY_MINI_APP_HTML, 200, {"Content-Type":"text/html; charset=utf-8", "Cache-Control":"no-store"}
     payload = request.get_json(silent=True) or {}
+    if not isinstance(payload, dict):
+        return jsonify({"ok":False,"message":"بيانات الطلب غير صالحة."}), 400
     verified = verify_telegram_webapp_init_data(payload.get("initData", ""))
     if not verified:
         return jsonify({"ok":False,"message":"بيانات Telegram غير صالحة أو انتهت صلاحيتها. افتح الصفحة من البوت مرة أخرى."}), 401
