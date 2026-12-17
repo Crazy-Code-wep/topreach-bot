@@ -1520,7 +1520,8 @@ if math.abs((tonumber(pending_target.amount) or 0) - (tonumber(target.amount) or
    or tostring(pending_target.method or '') ~= tostring(target.method or '')
    or tostring(pending_target.network or '') ~= tostring(target.network or '')
    or tostring(pending_target.transaction_id or '') ~= tostring(target.transaction_id or '')
-   or tostring(pending_target.proof or '') ~= tostring(target.proof or '') then
+   or tostring(pending_target.proof or '') ~= tostring(target.proof or '')
+   or tostring(pending_target.proof_file_id or '') ~= tostring(target.proof_file_id or '') then
   return cjson.encode({ok=false, code='topup_records_mismatch'})
 end
 local user_raw = redis.call('GET', KEYS[1])
@@ -1537,9 +1538,10 @@ if ARGV[2] == 'done' then
   end
   local method = tostring(target.method or '')
   if method == 'Binance' then
-    if currency == '' or #tostring(target.network or '') < 2 or #tostring(target.network or '') > 40
-       or #tostring(target.transaction_id or '') < 8 or #tostring(target.transaction_id or '') > 180 then
-      return cjson.encode({ok=false,code='invalid_binance_reference'})
+    local proof_text = tostring(target.proof or '')
+    local proof_photo = tostring(target.proof_file_id or '')
+    if (#proof_text < 5 or #proof_text > 300) and #proof_photo < 10 then
+      return cjson.encode({ok=false,code='missing_binance_proof'})
     end
   elseif method == 'فودافون كاش' or method == 'اتصالات كاش' then
     if currency ~= 'EGP' or #tostring(target.proof or '') < 5 or #tostring(target.proof or '') > 100 then
@@ -5092,35 +5094,27 @@ def handle_text(uid, cid, text):
         st=get_state(uid)
         if not has_verified_wallet_country(uid) or st.get("currency") != user_currency(uid):
             clear_state(uid); send(cid,"❌ تحقق الدولة غير صالح أو انتهت صلاحيته. أعد التحقق قبل الشحن."); return
-        st.update({"amount":round(float(amt),2),"step":"binance_network"}); save_state(uid,st)
-        send(cid,f"المبلغ: {amt:.2f} {st['currency']}\nابعت اسم شبكة التحويل كما تظهر في Binance.")
+        st.update({"amount":round(float(amt),2),"step":"binance_proof"}); save_state(uid,st)
+        send(cid,f"المبلغ: {amt:.2f} {st['currency']}\nبعد التحويل ابعت صورة إيصال Binance أو اكتب إثبات العملية هنا. الإدارة هتراجع الإثبات وتوافق أو ترفض يدويًا.")
         return
-    if get_state(uid).get("step") == "binance_network":
+    if get_state(uid).get("step") == "binance_proof":
+        proof=text.strip()
+        if len(proof)<5 or len(proof)>300:
+            send(cid,"❌ الإثبات قصير أو طويل جدًا. ابعت صورة التحويل أو إثباتًا مكتوبًا من 5 إلى 300 حرف.")
+            return
         st=get_state(uid)
         if not has_verified_wallet_country(uid) or st.get("currency") != user_currency(uid):
             clear_state(uid); send(cid,"❌ تحقق الدولة غير صالح. أعد التحقق قبل الشحن."); return
-        network=text.strip()
-        if len(network)<2 or len(network)>40: send(cid,"❌ اكتب اسم الشبكة بشكل صحيح."); return
-        st=get_state(uid); st.update({"network":network,"step":"binance_txid"}); save_state(uid,st)
-        send(cid,"ابعت Transaction ID / TxID للتحويل. لا تستخدم رقمًا تجريبيًا؛ سيتم منع تكرار نفس المعاملة.")
-        return
-    if get_state(uid).get("step") == "binance_txid":
-        txid=text.strip()
-        if len(txid)<8 or len(txid)>180: send(cid,"❌ رقم المعاملة غير صالح. ابعت TxID كاملًا."); return
-        st=get_state(uid)
-        if not has_verified_wallet_country(uid) or st.get("currency") != user_currency(uid):
-            clear_state(uid); send(cid,"❌ تحقق الدولة غير صالح. أعد التحقق قبل الشحن."); return
-        tobj={"uid":uid,"amount":round(float(st["amount"]),2),"currency":st["currency"],"method":"Binance","network":st["network"],"transaction_id":txid,"status":"pending","created_at":int(time.time())}
-        txid_key=__import__("hashlib").sha256(txid.lower().encode("utf-8")).hexdigest()
-        created=create_topup_atomic(tobj, "binance:"+uid+":"+txid_key, unique_reference="binance:"+txid_key)
+        proof_key=__import__("hashlib").sha256(proof.lower().encode("utf-8")).hexdigest()
+        tobj={"uid":uid,"amount":round(float(st["amount"]),2),"currency":st["currency"],"method":"Binance","proof":proof,"status":"pending","created_at":int(time.time())}
+        created=create_topup_atomic(tobj,"binance:"+uid+":"+proof_key,unique_reference="binance:"+proof_key)
         if not created.get("ok"):
-            send(cid,"❌ رقم المعاملة مسجل بالفعل أو تعذر تسجيل طلب الشحن. لم يتم إنشاء طلب مكرر."); return
+            send(cid,"❌ الإثبات مسجل بالفعل أو تعذر تسجيل الطلب. لم يتم إنشاء طلب مكرر."); return
         tobj=created["topup"]
-        no=tobj["no"]
         if created.get("duplicate"):
-            send(cid,f"✅ طلب الشحن #{no} مسجل بالفعل ولم يتم إنشاء طلب جديد."); return
+            send(cid,f"✅ طلب الشحن #{tobj['no']} مسجل بالفعل."); return
         clear_state(uid)
-        send(cid,f"⏳ تم تسجيل طلب Binance رقم #{no}.\nالمبلغ: {tobj['amount']:.2f} {tobj['currency']}\nالشبكة: {esc(tobj['network'])}\nرقم المعاملة: <code>{esc(txid)}</code>\n\nلن تتم إضافة الرصيد إلا بعد تحقق الإدارة من وصول التحويل فعليًا.")
+        send(cid,f"⏳ تم استلام طلب Binance رقم #{tobj['no']} بقيمة {tobj['amount']:.2f} {tobj['currency']}. تم إرسال الإثبات للمراجعة اليدوية، ولن يضاف الرصيد قبل موافقة الإدارة.")
         send(ADMIN_ID,"🟡 <b>طلب Binance جديد</b>\n"+fmt_full_topup(tobj),[[{"text":"فتح طلبات الشحن","callback_data":"admin_topup"}]])
         return
     if get_state(uid).get("step") == "ai_support":
