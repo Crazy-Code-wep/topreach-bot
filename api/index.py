@@ -671,16 +671,23 @@ def amount_from_egp(amount, currency):
 def money(amount_egp, currency):
     value = amount_from_egp(amount_egp, currency)
     return f"{value:.2f} {'USD' if currency == 'USD' else 'EGP'}"
+def wallet_money(amount, currency):
+    value = round(float(amount or 0), 2)
+    return f"{value:.2f} {'USD' if currency == 'USD' else 'EGP'}"
+
 def currency_menu_text(uid):
-    cur = user_currency(uid)
-    rate = currency_fx_rate()
-    rate_line = f"\nسعر التحويل الحالي: 1 USD = {rate:.2f} EGP" if rate > 0 else "\nسعر الدولار غير متاح حاليًا."
-    return f"💱 <b>عملة حسابك</b>\nالعملة الحالية: <b>{cur}</b>\n\nاختر العملة التي تريد عرض رصيدك وأسعار الخدمات بها.{rate_line}"
+    user = get_user(str(uid))
+    if user.get("wallet_country_verified") and user.get("wallet_currency") in ("EGP", "USD"):
+        cur = user["wallet_currency"]
+        return f"💱 <b>عملة حسابك</b>\nالدولة المثبتة: <b>{esc(user.get('wallet_country', ''))}</b>\nعملة المحفظة: <b>{cur}</b>\n\n🔒 العملة مرتبطة بدولة الحساب ولا يمكن تغييرها يدويًا."
+    return "💱 <b>تحديد عملة الحساب</b>\nلم يتم التحقق من دولة حسابك بعد. اضغط الزر لتحديد الدولة تلقائيًا من اتصالك وتثبيت عملة المحفظة."
 def currency_menu_kb(uid):
-    cur = user_currency(uid)
-    return [[{"text": ("✅ " if cur == "EGP" else "") + "🇪🇬 الجنيه المصري (EGP)", "callback_data":"currency_set:EGP"}],
-            [{"text": ("✅ " if cur == "USD" else "") + "🇺🇸 الدولار الأمريكي (USD)", "callback_data":"currency_set:USD"}],
-            [{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]]
+    user = get_user(str(uid))
+    rows = []
+    if not user.get("wallet_country_verified"):
+        rows.append([{"text":"🌍 تحقق من دولة الحساب","callback_data":"wallet_country_verify"}])
+    rows.append([{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}])
+    return rows
 def ensure_wallet_schema(user):
     """Create isolated EGP/USD ledgers while preserving legacy balances as EGP."""
     if not isinstance(user, dict):
@@ -2422,7 +2429,7 @@ def user_api_text(uid, show_key=False):
     return (
         "🔌 <b>TopReach API</b>\n\n"
         f"الحالة: {'🟢 مفعّل' if has_key and user.get('api_enabled', True) else '⚪ غير مفعّل'}\n"
-        f"💰 رصيد API: <b>{esc(money(user.get('topup', 0), user_currency(uid)))}</b>\n"
+        f"💰 رصيد API: <b>{esc(wallet_money(wallet_balance(user, user_currency(uid), 'available'), user_currency(uid)))}</b>\n"
         "يتم استخدام نفس رصيد حسابك العادي؛ أي طلب من موقعك يُخصم من محفظتك هنا.\n\n"
         f"🔗 API URL:\n<code>{esc(request.host_url.rstrip('/') + '/api/v2')}</code>\n"
         "🔐 المصادقة: <code>key</code> أو <code>Authorization: Bearer</code>"
@@ -3164,7 +3171,7 @@ def handle_cb(uid, cid, mid, data):
     if data == "account_back":
         account = get_user(uid)
         cur = user_currency(uid)
-        edit(cid,mid,f"👤 <b>حسابك</b>\n🆔 <code>{esc(uid)}</code>\n💱 العملة: {cur}\n💰 <b>رصيدك:</b> {esc(money(account.get('topup',0), cur))}\n🔒 الرصيد المحجوز: {esc(money(account.get('held',0), cur))}",[[{"text":"🔌 قسم API","callback_data":"menu_api"}],[{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]]); return
+        edit(cid,mid,f"👤 <b>حسابك</b>\n🆔 <code>{esc(uid)}</code>\n💱 العملة: {cur}\n💰 <b>رصيدك:</b> {esc(wallet_money(wallet_balance(account, cur, 'available'), cur))}\n🔒 الرصيد المحجوز: {esc(wallet_money(wallet_balance(account, cur, 'held'), cur))}",[[{"text":"🔌 قسم API","callback_data":"menu_api"}],[{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]]); return
     if data == "admin_mods":
         edit(cid, mid, f"👥 <b>المشرفين: {len(get_mods())}</b>\n\nالأدمن فقط يقدر يضيف ويحذف مشرفين.", mods_kb()); return
     if data == "mod_add":
@@ -4272,7 +4279,7 @@ def handle_text(uid, cid, text):
             rows.append([{"text":"ℹ️ وسائل الدفع المحلية للمصريين فقط","callback_data":"topup_local_info"}])
         send(cid,"💰 <b>شحن رصيد</b>\nاختار وسيلة الشحن:",rows); return
     if text in ("👤 حسابي", "حسابي", "👤 My Account", "My Account"):
-        u = get_user(uid); cur = user_currency(uid); send(cid, f"👤 <b>حسابك</b>\n🆔 <code>{esc(uid)}</code>\n💱 العملة: {cur}\n💰 <b>رصيدك:</b> {esc(money(u.get('topup', 0), cur))}\n\nتقدر تشتري بيه أي خدمة من خدمات التزويد", [[{"text":"🔌 قسم API","callback_data":"menu_api"}], [{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]]); return
+        u = get_user(uid); cur = user_currency(uid); send(cid, f"👤 <b>حسابك</b>\n🆔 <code>{esc(uid)}</code>\n💱 العملة: {cur}\n💰 <b>رصيدك:</b> {esc(wallet_money(wallet_balance(u, cur, 'available'), cur))}\n\nتقدر تشتري بيه أي خدمة من خدمات التزويد", [[{"text":"🔌 قسم API","callback_data":"menu_api"}], [{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]]); return
     if text in ("📋 طلباتي", "طلباتي", "📋 My Orders", "My Orders"):
         u = get_user(uid); po = [x for x in get_list("topreach:pending_orders") if str(x.get("uid")) == str(uid)]
         txt = ""
