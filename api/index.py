@@ -2539,6 +2539,7 @@ def admin_panel(cid):
     if has_perm(uid, "products"): kb.append([{"text": "📦 إدارة المنتجات", "callback_data": "admin_products"}])
     if has_perm(uid, "topup"): kb.append([{"text": f"💰 شحن معلق ({len(pt)})", "callback_data": "admin_topup"}])
     if has_perm(uid, "products"): kb.append([{"text": "➕ إضافة خدمة", "callback_data": "admin_add"}])
+    if has_perm(uid, "products"): kb.append([{"text": "🔎 بحث بكود الخدمة", "callback_data": "admin_search_service"}])
     if has_perm(uid, "search"): kb.append([{"text": "🔍 بحث ب ID مستخدم", "callback_data": "admin_search"}])
     if has_perm(uid, "search"): kb.append([{"text": "🔍 بحث برقم الطلب", "callback_data": "admin_search_order"}])
     if has_perm(uid, "users"): kb.append([{"text": "👥 المستخدمين", "callback_data": "admin_users"}])
@@ -2682,7 +2683,7 @@ def handle_cb(uid, cid, mid, data):
             edit(cid, mid, "❌ ماعندكش صلاحية الطلبات."); return
         if data.startswith(("at_ok:", "at_no:", "admin_topup")) and not has_perm(uid, "topup"):
             edit(cid, mid, "❌ ماعندكش صلاحية الشحن."); return
-        if data.startswith(("admin_products", "admin_products_page:", "mplat:", "mserv:", "mdel:", "medit_", "sub_toggle:", "svc_toggle:", "svc_input:", "admin_add")) and not has_perm(uid, "products"):
+        if data.startswith(("admin_products", "admin_products_page:", "mplat:", "mserv:", "mdel:", "medit_", "sub_toggle:", "svc_toggle:", "svc_input:", "admin_add", "admin_search_service")) and not has_perm(uid, "products"):
             edit(cid, mid, "❌ ماعندكش صلاحية المنتجات."); return
         if data.startswith(("cat_view:", "cat_toggle:", "cat_del:", "cat_rename:", "cat_emoji:", "cat_add_new", "admin_cats")) and not has_perm(uid, "cats"):
             edit(cid, mid, "❌ ماعندكش صلاحية المنصات."); return
@@ -2834,6 +2835,7 @@ def handle_cb(uid, cid, mid, data):
         save_services(out); edit(cid, mid, f"✅ اتنضف. بقى {len(out)} خدمة.", [[{"text": "⬅ لوحة الأدمن", "callback_data": "admin_back"}]])
     elif data == "admin_back": clear_state(uid); admin_panel(cid)
     elif data == "admin_search_order": save_state(uid, {"step": "search_order_no"}); edit(cid, mid, "🔍 ابعت رقم الطلب أو رقم الشحن:\nمثال: 5")
+    elif data == "admin_search_service": save_state(uid, {"step": "search_service_code"}); edit(cid, mid, "🔎 ابعت كود الخدمة في المتجر أو كودها لدى المورد:")
     elif data == "admin_cats":
         kb = []
         for p in get_all_plats():
@@ -3788,7 +3790,7 @@ def handle_text(uid, cid, text):
         "cat_add_name": "cats", "cat_add_emoji": "cats",
         "cat_rename": "cats", "cat_emoji_edit": "cats",
         "edit_price": "products", "edit_cost": "products", "edit_desc": "products",
-        "search_user": "search", "search_order_no": "search",
+        "search_user": "search", "search_order_no": "search", "search_service_code": "products",
         "api_key": "owner", "api_fx": "owner", "api_import_price": "owner",
         "order_supplier_id": "orders", "order_actual_cost": "orders",
         "broadcast_text": "owner",
@@ -3832,6 +3834,25 @@ def handle_text(uid, cid, text):
         kb.append([{"text": "✅ حفظ المشرف", "callback_data": "mod_save"}])
         kb.append([{"text": "❌ إلغاء", "callback_data": "admin_mods"}])
         send(cid, f"👥 اختار صلاحيات المشرف {esc(st['mod_id'])}:\nدوس على الصلاحية عشان تفعلها أو تلغيها، وبعدين دوس حفظ.", kb); return
+    if step == "search_service_code":
+        code = text.strip().lstrip("#").strip()
+        if not code:
+            send(cid, "❌ ابعت كود خدمة صحيح.")
+            return
+        matches = [x for x in get_services() if isinstance(x, dict) and (str(x.get("id", "")).strip() == code or str(x.get("supplier_service_id", "")).strip() == code)]
+        clear_state(uid)
+        if not matches:
+            send(cid, f"❌ مفيش خدمة بالكود <code>{esc(code)}</code>.", [[{"text": "🔎 بحث بكود خدمة آخر", "callback_data": "admin_search_service"}], [{"text": "⬅ لوحة الأدمن", "callback_data": "admin_back"}]])
+            return
+        kb = []
+        for service in matches[:20]:
+            sid = str(service.get("id", ""))
+            kb.append([{"text": f"#{sid} | {str(service.get('name', 'خدمة'))[:35]}", "callback_data": f"mserv:{admin_service_key(sid)}"}])
+        kb.append([{"text": "🔎 بحث بكود آخر", "callback_data": "admin_search_service"}])
+        kb.append([{"text": "⬅ لوحة الأدمن", "callback_data": "admin_back"}])
+        summary = "\n".join(f"• كود المتجر: <code>{esc(x.get('id'))}</code> | كود المورد: <code>{esc(x.get('supplier_service_id') or 'غير مربوط')}</code>\n  {esc(x.get('name', 'خدمة'))}" for x in matches[:20])
+        send(cid, f"🔎 <b>نتائج البحث عن {esc(code)}</b>\nعدد النتائج: {len(matches)}\n\n{summary}\n\nاختار الخدمة لفتح إعداداتها:", kb)
+        return
     if step == "search_order_no":
         clear_state(uid)
         try: num = int(text.replace("#", "").strip())
