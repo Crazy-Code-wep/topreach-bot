@@ -3209,7 +3209,9 @@ def customer_smm_api():
                 charge_egp = None
                 if result.get("charge") is not None:
                     try:
-                        charge_egp = round(float(result.get("charge")) * float(cfg.get("usd_egp", 0)), 2)
+                        fx = float(cfg.get("usd_egp", 0) or 0)
+                        if fx > 0:
+                            charge_egp = round(float(result.get("charge")) * fx, 2)
                     except (TypeError, ValueError, OverflowError):
                         charge_egp = None
                 attached = update_supplier_submission_atomic(
@@ -4687,8 +4689,12 @@ def handle_cb(uid, cid, mid, data):
                 if isinstance(result,dict) and result.get("order"):
                     charge_egp = None
                     if result.get("charge") is not None:
-                        try: charge_egp = round(float(result.get("charge")) * float(cfg.get("usd_egp", 0)), 2)
-                        except (TypeError, ValueError, OverflowError): charge_egp = None
+                        try:
+                            fx = float(cfg.get("usd_egp", 0) or 0)
+                            if fx > 0:
+                                charge_egp = round(float(result.get("charge")) * fx, 2)
+                        except (TypeError, ValueError, OverflowError):
+                            charge_egp = None
                     attached = update_supplier_submission_atomic(
                         no, uid, "attached", supplier_order_id=result.get("order"), actual_cost=charge_egp
                     )
