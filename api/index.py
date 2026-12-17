@@ -3729,15 +3729,14 @@ def handle_cb(uid, cid, mid, data):
                 if usd>=0 and fx>0: x["actual_cost"]=round(usd*fx,2)
             except: pass
             if supplier_status.strip().lower() in ("completed","complete"):
-                actual=float(x.get("actual_cost") or 0); x["profit"]=round(float(x.get("total",0))-actual,2); x["status"]="completed"; x["completed_at"]=int(time.time())
-                pend=get_list("topreach:pending_orders"); save_list("topreach:pending_orders",[z for z in pend if str(z.get("no"))!=no])
-                u=get_user(str(x["uid"]))
-                wallet_release(u, float(x.get("wallet_total", x.get("total", 0)) or 0), x.get("wallet_currency", "EGP"), refund=False)
-                u.setdefault("orders",[]).append({"name":x["name"],"total":float(x.get("wallet_total", x.get("total",0)) or 0),"status":"completed","no":x.get("no"),"profit":x["profit"],"currency":x.get("wallet_currency","EGP")})
-                save_user(u)
-                save_list("topreach:all_orders",orders)
+                actual=float(x.get("actual_cost") or 0)
+                settled = settle_order_atomic(no, "completed", actual_cost=actual)
+                if not settled.get("ok"):
+                    edit(cid,mid,"⚠️ المورد أفاد باكتمال التنفيذ، لكن تسوية المحفظة لم تتم. الطلب لم يُغلق ماليًا؛ راجع السجل قبل أي إجراء.")
+                    return
+                settled_order = settled["order"]
                 send(str(x["uid"]),f"✅ اكتمل طلبك #{no} بنجاح! شكرًا لثقتك في TopReach.")
-                edit(cid,mid,f"✅ اكتمل الطلب #{no} بنجاح.\nحالة التنفيذ: {esc(supplier_status)}\nتكلفة المورد: {actual:.2f} ج\nالربح: {x['profit']:.2f} ج",[[{"text":"⬅ سجل الطلبات","callback_data":"admin_orders"}]])
+                edit(cid,mid,f"✅ اكتمل الطلب #{no} بنجاح.\\nحالة التنفيذ: {esc(supplier_status)}\\nتكلفة المورد: {actual:.2f}\\nالربح: {float(settled_order.get('profit',0)):.2f}",[[{"text":"⬅ سجل الطلبات","callback_data":"admin_orders"}]])
                 return
             if supplier_status.strip().lower() == "partial" and not x.get("partial_notice_sent"):
                 send(str(x["uid"]),f"⚠️ تم تنفيذ جزء من طلبك #{no}. جارٍ مراجعة الكمية المنفذة وتسوية الرصيد المتبقي.")
