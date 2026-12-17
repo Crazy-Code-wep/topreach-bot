@@ -907,8 +907,10 @@ def purge_legacy_supplier_data():
                 amount = max(0.0, float(order.get("total", 0) or 0))
                 held = max(0.0, float(user.get("held", 0) or 0))
                 if amount > 0:
-                    user["held"] = round(max(0.0, held - amount), 2)
-                    user["topup"] = round(float(user.get("topup", 0) or 0) + amount, 2)
+                    try:
+                        wallet_release(user, amount, order.get("wallet_currency", "EGP"), refund=True)
+                    except ValueError:
+                        continue
                     refunded_count += 1
             rows = user.get("orders", [])
             if isinstance(rows, list):
@@ -1402,9 +1404,10 @@ def refund_pending_orders_for_removed_services(removed_service_ids):
         if not isinstance(refund_ids, list):
             refund_ids = []
         if no not in {str(x) for x in refund_ids}:
-            held = max(0.0, float(user.get("held", 0) or 0))
-            user["held"] = round(max(0.0, held - amount), 2)
-            user["topup"] = round(float(user.get("topup", 0) or 0) + amount, 2)
+            try:
+                wallet_release(user, float(order.get("wallet_total", amount) or amount), order.get("wallet_currency", "EGP"), refund=True)
+            except ValueError as exc:
+                raise RuntimeError("تعذر استرداد الطلب #{} من المحفظة المحجوزة: {}".format(no, exc))
             refund_ids.append(no)
             user["service_removed_refunds"] = refund_ids[-5000:]
             rows = user.get("orders", [])
@@ -2462,7 +2465,7 @@ def customer_smm_api():
 
     if action == "balance":
         cur = user_currency(uid)
-        return jsonify({"balance": round(amount_from_egp(float(user.get("topup", 0) or 0), cur), 2), "currency": cur})
+        return jsonify({"balance": wallet_balance(user, cur, "available"), "currency": cur})
 
     if action == "add":
         sid = str(payload.get("service", "")).strip()
