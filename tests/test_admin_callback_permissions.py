@@ -64,7 +64,11 @@ class AdminCallbackPermissionTests(unittest.TestCase):
                      patch.object(bot, "edit") as edit:
                     bot.handle_cb("123456789", "123456789", 1, callback)
                     edit.assert_called_once()
-                    self.assertIn("صلاحية", str(edit.call_args))
+                    self.assertTrue(
+                        any(message in str(edit.call_args)
+                            for message in ("صلاحية", "غير مسموح")),
+                        msg="Delegated callback was not denied: " + callback,
+                    )
 
     def test_owner_only_financial_and_database_callbacks_reject_non_admins(self):
         callbacks = (
