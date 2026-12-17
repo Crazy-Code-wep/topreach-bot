@@ -804,6 +804,28 @@ class AtomicWalletTransactionTests(unittest.TestCase):
         self.assertEqual(self._user()["wallets"]["USD"]["available"], 16.75)
         self.assertEqual(self._list("topreach:pending_topup"), [])
 
+    def test_telegram_text_proof_creates_binance_topup_for_manual_review(self):
+        bot.save_state(self.uid, {
+            "step": "binance_proof",
+            "amount": 4.50,
+            "currency": "USD",
+        })
+        with patch.object(bot, "send") as send:
+            bot.handle_text(self.uid, self.uid, "Binance transfer completed, receipt reference ABC123")
+
+        pending = self._list("topreach:pending_topup")
+        self.assertEqual(len(pending), 1)
+        topup = pending[0]
+        self.assertEqual(topup["method"], "Binance")
+        self.assertEqual(topup["proof"], "Binance transfer completed, receipt reference ABC123")
+        self.assertNotIn("network", topup)
+        self.assertNotIn("transaction_id", topup)
+        self.assertEqual(self._user()["wallets"]["USD"]["available"], 10.0)
+        self.assertTrue(any(str(call.args[0]) == str(bot.ADMIN_ID) for call in send.call_args_list))
+        approved = bot.process_topup_admin(topup["no"], "done")
+        self.assertTrue(approved["ok"])
+        self.assertEqual(self._user()["wallets"]["USD"]["available"], 14.50)
+
     def test_storefront_wipe_refuses_to_orphan_open_orders(self):
         self.client.set("topreach:services", json.dumps([{"id": "1"}]))
         self.client.set("topreach:pending_orders", json.dumps([{
