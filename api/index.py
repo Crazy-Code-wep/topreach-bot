@@ -1101,6 +1101,73 @@ return cjson.encode({ok=true,order=target,uid=ARGV[2],wallet_currency=currency,w
         raise
 
 
+
+def update_supplier_status_atomic(no, uid, supplier_status, actual_cost=None, remains=None, partial_notice_sent=None):
+    """Persist supplier status and optional cost to both order queues atomically."""
+    global REDIS_DOWN
+    if not redis or REDIS_DOWN:
+        raise RuntimeError("قاعدة البيانات غير متاحة؛ لم يتم تحديث حالة المورد.")
+    status = str(supplier_status or "Unknown")[:80]
+    cost = ""
+    if actual_cost is not None:
+        value = float(actual_cost)
+        if value < 0 or value != value or value in (float("inf"), float("-inf")):
+            raise ValueError("Invalid supplier actual cost.")
+        cost = str(round(value, 2))
+    remains_value = "" if remains is None else str(remains)[:100]
+    notice = "" if partial_notice_sent is None else ("1" if partial_notice_sent else "0")
+    script = r'''
+local all_raw = redis.call('GET', KEYS[1])
+local pending_raw = redis.call('GET', KEYS[2])
+if not all_raw then return cjson.encode({ok=false,code='order_list_missing'}) end
+local all = cjson.decode(all_raw)
+local pending = pending_raw and cjson.decode(pending_raw) or {}
+local target = nil
+for _, item in ipairs(all) do
+  if tostring(item.no) == ARGV[1] then target = item; break end
+end
+if not target or tostring(target.uid or '') ~= ARGV[2] then
+  return cjson.encode({ok=false,code='order_missing'})
+end
+if tostring(target.supplier or '') ~= 'smmxserver' or tostring(target.supplier_order_id or '') == '' then
+  return cjson.encode({ok=false,code='supplier_order_missing'})
+end
+target.supplier_status = ARGV[3]
+if ARGV[4] ~= '' then target.actual_cost = tonumber(ARGV[4]) end
+if ARGV[5] ~= '' then target.supplier_remains = ARGV[5] end
+if ARGV[6] ~= '' then target.partial_notice_sent = (ARGV[6] == '1') end
+for _, item in ipairs(pending) do
+  if tostring(item.no) == ARGV[1] and tostring(item.uid or '') == ARGV[2] then
+    item.supplier_status = ARGV[3]
+    if ARGV[4] ~= '' then item.actual_cost = tonumber(ARGV[4]) end
+    if ARGV[5] ~= '' then item.supplier_remains = ARGV[5] end
+    if ARGV[6] ~= '' then item.partial_notice_sent = (ARGV[6] == '1') end
+  end
+end
+redis.call('SET', KEYS[1], cjson.encode(all))
+redis.call('SET', KEYS[2], (#pending == 0) and '[]' or cjson.encode(pending))
+return cjson.encode({ok=true,order=target})
+'''
+    try:
+        raw = redis.eval(script, keys=["topreach:all_orders", "topreach:pending_orders"],
+                         args=[str(no), str(uid), status, cost, remains_value, notice])
+        if isinstance(raw, bytes):
+            raw = raw.decode("utf-8")
+        result = json.loads(raw) if isinstance(raw, str) else raw
+        if not isinstance(result, dict) or not result.get("ok"):
+            return result if isinstance(result, dict) else {"ok": False, "code": "invalid_response"}
+        for key in ("topreach:all_orders", "topreach:pending_orders"):
+            value = _db_backend_get(key)
+            if isinstance(value, bytes):
+                value = value.decode("utf-8")
+            MEM[key] = json.loads(value) if value else []
+            MEM_TS[key] = time.monotonic()
+        return result
+    except Exception:
+        REDIS_DOWN = True
+        raise
+
+
 def mark_order_processing_atomic(no, uid):
     """Move a manually handled or recoverable supplier order to processing atomically."""
     global REDIS_DOWN
@@ -4116,17 +4183,31 @@ def handle_cb(uid, cid, mid, data):
             result=supplier_request("status",order=str(x.get("supplier_order_id")))
             info = result if isinstance(result, dict) and "status" in result else (result.get(str(x.get("supplier_order_id")), {}) if isinstance(result, dict) else {})
             if not isinstance(info,dict) or info.get("error"): raise ValueError(info.get("error","استجابة حالة غير مفهومة") if isinstance(info,dict) else "استجابة غير مفهومة")
-            supplier_status=str(info.get("status","Unknown")); x["supplier_status"]=supplier_status
+            supplier_status=str(info.get("status","Unknown"))
+            reported_cost = None
             if isinstance(info, dict) and info.get("charge") is not None:
                 try:
                     supplier_charge_usd = float(info.get("charge"))
                     fx = float(supplier_cfg().get("usd_egp",0) or 0)
                     if supplier_charge_usd >= 0 and fx > 0:
-                        x["actual_cost"] = round(supplier_charge_usd * fx, 2)
+                        reported_cost = round(supplier_charge_usd * fx, 2)
                 except (TypeError, ValueError, OverflowError):
-                    pass
+                    reported_cost = None
+            notice_flag = True if supplier_status.strip().lower() == "partial" and not x.get("partial_notice_sent") else None
+            status_update = update_supplier_status_atomic(
+                no, x["uid"], supplier_status, actual_cost=reported_cost,
+                remains=info.get("remains"), partial_notice_sent=notice_flag
+            )
+            if not status_update.get("ok"):
+                edit(cid,mid,"⚠️ تعذر حفظ حالة المورد في قاعدة البيانات. لم يتم تغيير التسوية المالية.")
+                return
+            x = status_update["order"]
             if supplier_status.strip().lower() in ("completed","complete"):
-                actual=float(x.get("actual_cost") or 0)
+                if x.get("actual_cost") is None:
+                    save_state(uid, {"step":"order_actual_cost","order_no":no})
+                    edit(cid,mid,"⚠️ المورد أكد اكتمال الطلب، لكن لم يرسل تكلفة فعلية ولا توجد تكلفة محفوظة. ابعت التكلفة الفعلية بالجنيه لتسوية الطلب بأمان.")
+                    return
+                actual=float(x["actual_cost"])
                 settled = settle_order_atomic(no, "completed", actual_cost=actual)
                 if not settled.get("ok"):
                     edit(cid,mid,"⚠️ المورد أفاد باكتمال التنفيذ، لكن تسوية المحفظة لم تتم. الطلب لم يُغلق ماليًا؛ راجع السجل قبل أي إجراء.")
@@ -4135,10 +4216,8 @@ def handle_cb(uid, cid, mid, data):
                 send(str(x["uid"]),f"✅ اكتمل طلبك #{no} بنجاح! شكرًا لثقتك في TopReach.")
                 edit(cid,mid,f"✅ اكتمل الطلب #{no} بنجاح.\nحالة التنفيذ: {esc(supplier_status)}\nتكلفة المورد: {actual:.2f}\nالربح: {float(settled_order.get('profit',0)):.2f}",[[{"text":"⬅ سجل الطلبات","callback_data":"admin_orders"}]])
                 return
-            if supplier_status.strip().lower() == "partial" and not x.get("partial_notice_sent"):
+            if supplier_status.strip().lower() == "partial" and notice_flag:
                 send(str(x["uid"]),f"⚠️ تم تنفيذ جزء من طلبك #{no}. جارٍ مراجعة الكمية المنفذة وتسوية الرصيد المتبقي.")
-                x["partial_notice_sent"] = True
-            save_list("topreach:all_orders",orders)
             edit(cid,mid,fmt_full_order(x)+f"\n\n🔄 حالة التنفيذ الحالية: <b>{esc(supplier_status)}</b>\nالمتبقي: {esc(info.get('remains','غير متاح'))}",[[{"text":"🔄 إعادة الاستعلام","callback_data":f"ao_api_status:{no}"}],[{"text":"⬅ الطلب","callback_data":f"ao_view:{no}"}]])
         except Exception as e:
             edit(cid,mid,f"❌ تعذر الاستعلام عن حالة الطلب: {esc(str(e)[:250])}",[[{"text":"⬅ الطلب","callback_data":f"ao_view:{no}"}]])
