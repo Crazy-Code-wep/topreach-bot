@@ -4678,10 +4678,13 @@ def handle_cb(uid, cid, mid, data):
         details=[]
         for i, x in enumerate(lst):
             cur=x.get("currency","EGP")
-            if x.get("method")=="Binance":
-                details.append(f"\n🟡 #{x.get('no')} | {esc(x.get('amount'))} {cur} | UID {esc(x.get('uid'))}\nNetwork: {esc(x.get('network'))}\nTxID: <code>{esc(x.get('transaction_id'))}</code>")
-            kb.append([{"text": f"✅ {esc(x['amount'])} {cur} - {esc(x['uid'])} - #{x.get('no')}", "callback_data": f"at_ok:{x.get('no')}"}, {"text": "❌", "callback_data": f"at_no:{x.get('no')}"}])
-        edit(cid, mid, "⏳ <b>شحن معلق:</b>" + "".join(details) + "\n\nتحقق من وصول التحويل فعليًا على Binance قبل الموافقة.", kb)
+            method=str(x.get("method") or "غير محدد")
+            if method == "Binance":
+                details.append(f"\n🟡 <b>Binance | شحن #{x.get('no')}</b>\n👤 العميل: <code>{esc(x.get('uid'))}</code>\n💰 المبلغ: {esc(x.get('amount'))} {cur}\n🌐 الشبكة: {esc(x.get('network'))}\n🧾 Transaction ID: <code>{esc(x.get('transaction_id'))}</code>")
+            else:
+                details.append(f"\n📱 <b>{esc(method)} | شحن #{x.get('no')}</b>\n👤 العميل: <code>{esc(x.get('uid'))}</code>\n💰 المبلغ: {esc(x.get('amount'))} {cur}\n🔑 كود العملية: <code>{esc(x.get('proof'))}</code>")
+            kb.append([{"text": f"✅ اعتماد #{x.get('no')} - {esc(x.get('amount'))} {cur}", "callback_data": f"at_ok:{x.get('no')}"}, {"text": f"❌ رفض #{x.get('no')}", "callback_data": f"at_no:{x.get('no')}"}])
+        edit(cid, mid, "⏳ <b>طلبات الشحن المعلقة</b>\nراجع بيانات التحويل وتأكد من استلام المبلغ فعليًا قبل الاعتماد:" + "".join(details), kb)
     elif data.startswith("at_ok:"):
         try:
             no = data.split(":", 1)[1].strip()
@@ -4703,7 +4706,9 @@ def handle_cb(uid, cid, mid, data):
             result = process_topup_admin(no, "rejected")
             if not result.get("ok"):
                 edit(cid, mid, "تمت معالجة طلب الشحن مسبقًا أو تعذر العثور عليه."); return
-            edit(cid, mid, f"❌ تم الرفض #{result['topup'].get('no')}.")
+            rejected_topup = result["topup"]
+            send(result["uid"], f"❌ تم رفض طلب شحنك رقم #{rejected_topup.get('no')} بقيمة {esc(rejected_topup.get('amount'))} {esc(rejected_topup.get('currency','EGP'))}. لم تتم إضافة أي رصيد. لو شايف إن فيه خطأ، تواصل مع الدعم.")
+            edit(cid, mid, f"❌ تم رفض طلب الشحن #{rejected_topup.get('no')} وإبلاغ العميل.")
         except Exception as exc:
             print("[TOPUP_REJECTION_ERROR] " + type(exc).__name__, flush=True)
             edit(cid, mid, "تعذر رفض الطلب بسبب مشكلة في قاعدة البيانات. حاول مرة أخرى بعد فحص حالة الطلب.")
@@ -5418,7 +5423,7 @@ def handle_text(uid, cid, text):
         no=tobj["no"]
         if created.get("duplicate"):
             send(cid,f"✅ طلب الشحن #{no} مسجل بالفعل ولم يتم إنشاء طلب جديد."); return
-        clear_state(uid); send(cid, f"⏳ تم استلام بيانات عملية الدفع بنجاح!\n\nجاري مراجعة التحويل والتأكد من استلام المبلغ.\n\nسيتم تنفيذ طلبك بعد تأكيد الدفع من فريق TopReach.\n\nشكراً لثقتك بنا 💜\nلأي استفسار، تواصل مع {support_link()}."); send(ADMIN_ID, f"💰 شحن جديد #{no}\nمن: {esc(uid)}\nالمبلغ: {esc(st['amount'])} ج\nالطريقة: {esc(st['method'])}\nإثبات: {esc(text[:100])}")
+        clear_state(uid); send(cid, f"⏳ تم استلام بيانات عملية الدفع بنجاح!\n\nجاري مراجعة التحويل والتأكد من استلام المبلغ.\n\nسيتم تنفيذ طلبك بعد تأكيد الدفع من فريق TopReach.\n\nشكراً لثقتك بنا 💜\nلأي استفسار، تواصل مع {support_link()}."); send(ADMIN_ID, f"💰 <b>طلب شحن جديد #{no}</b>\nمن: <code>{esc(uid)}</code>\nالمبلغ: {esc(st['amount'])} EGP\nالطريقة: {esc(st['method'])}\nكود العملية: <code>{esc(proof)}</code>", [[{"text":"فتح طلبات الشحن للمراجعة","callback_data":"admin_topup"}]])
     elif step == "order_link":
         s = next((x for x in get_services() if x["id"] == st.get("sid")), None)
         if not s or s.get("hidden"): send(cid, "الخدمة مش موجودة."); clear_state(uid); return
