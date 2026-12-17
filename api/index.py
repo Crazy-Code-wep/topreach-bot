@@ -2504,15 +2504,13 @@ def customer_smm_api():
             if old:
                 return jsonify({"order": old.get("no"), "status": old.get("status"), "duplicate": True})
         total = round(unit_price * qty / 1000, 2)
-        total_currency = round(amount_from_egp(total, user_currency(uid)), 2)
+        wallet_cur = user_currency(uid)
+        total_currency = round(amount_from_egp(total, wallet_cur), 2)
         if total <= 0:
             return api_json_error("Order amount is invalid", 409)
         current = get_user(uid)
-        available = round(float(current.get("topup", 0) or 0), 2)
-        if available < total:
+        if not wallet_reserve(current, total_currency, wallet_cur):
             return api_json_error("Not enough balance", 402)
-        current["topup"] = round(available - total, 2)
-        current["held"] = round(float(current.get("held", 0) or 0) + total, 2)
         save_user(current)
         no = next_no()
         order = {
@@ -2524,7 +2522,8 @@ def customer_smm_api():
             "supplier_service_id": item.get("supplier_service_id", ""),
             "api_enabled": False, "supplier_order_id": "", "status": "pending",
             "api_source": True, "api_client_order_id": client_ref,
-            "api_unit_price_per_1000": unit_price, "currency": user_currency(uid), "api_total_currency": total_currency, "pricing_tier": "reseller_25pct_min_1_5"
+            "api_unit_price_per_1000": unit_price, "currency": wallet_cur, "wallet_currency": wallet_cur,
+            "wallet_total": total_currency, "api_total_currency": total_currency, "pricing_tier": "reseller_25pct_min_1_5"
         }
         pending = get_list("topreach:pending_orders")
         pending.append(order)
@@ -3280,7 +3279,10 @@ def handle_cb(uid, cid, mid, data):
             if supplier_status.strip().lower() in ("completed","complete"):
                 actual=float(x.get("actual_cost") or 0); x["profit"]=round(float(x.get("total",0))-actual,2); x["status"]="completed"; x["completed_at"]=int(time.time())
                 pend=get_list("topreach:pending_orders"); save_list("topreach:pending_orders",[z for z in pend if str(z.get("no"))!=no])
-                u=get_user(str(x["uid"])); u["held"]=max(0,float(u.get("held",0))-float(x.get("total",0))); u.setdefault("orders",[]).append({"name":x["name"],"total":x["total"],"status":"completed","no":x.get("no"),"profit":x["profit"],"currency":x.get("currency","EGP")}); save_user(u)
+                u=get_user(str(x["uid"]))
+                wallet_release(u, float(x.get("wallet_total", x.get("total", 0)) or 0), x.get("wallet_currency", "EGP"), refund=False)
+                u.setdefault("orders",[]).append({"name":x["name"],"total":float(x.get("wallet_total", x.get("total",0)) or 0),"status":"completed","no":x.get("no"),"profit":x["profit"],"currency":x.get("wallet_currency","EGP")})
+                save_user(u)
                 save_list("topreach:all_orders",orders)
                 send(str(x["uid"]),f"✅ اكتمل طلبك #{no} بنجاح! شكرًا لثقتك في TopReach.")
                 edit(cid,mid,f"✅ اكتمل الطلب #{no} بنجاح.\nحالة التنفيذ: {esc(supplier_status)}\nتكلفة المورد: {actual:.2f} ج\nالربح: {x['profit']:.2f} ج",[[{"text":"⬅ سجل الطلبات","callback_data":"admin_orders"}]])
@@ -3306,8 +3308,16 @@ def handle_cb(uid, cid, mid, data):
             edit(cid,mid,"الطلب غير قابل للاسترداد أو تمت معالجته."); return
         if x.get("supplier") == "smmxserver" and x.get("supplier_order_id") and str(x.get("supplier_status","")).strip().lower() not in ("canceled","cancelled","refunded","failed"):
             edit(cid,mid,"⚠️ لا يمكن رد رصيد العميل الآن: طلب المورد ما زال قائمًا، والتوثيق الذي أرسلته لا يحتوي على عملية إلغاء للطلب. استعلم عن الحالة أولًا أو راجع المورد يدويًا."); return
-        u=get_user(str(x["uid"])); amount=float(x.get("total",0)); held=float(u.get("held",0))
-        u["held"]=max(0,held-amount); u["topup"]=float(u.get("topup",0))+amount; save_user(u)
+        u=get_user(str(x["uid"]))
+        wallet_cur=x.get("wallet_currency","EGP")
+        wallet_amount=float(x.get("wallet_total",x.get("total",0)) or 0)
+        try:
+            wallet_release(u, wallet_amount, wallet_cur, refund=True)
+        except ValueError as exc:
+            edit(cid,mid,f"⚠️ تعذر الاسترداد لحماية الرصيد: {esc(str(exc))}")
+            return
+        save_user(u)
+        amount=float(x.get("total",0))
         x["status"]="refunded"; x["profit"]=0; x["refunded_at"]=int(time.time()); save_list("topreach:all_orders",orders)
         pend=get_list("topreach:pending_orders"); pend=[z for z in pend if str(z.get('no'))!=no]; save_list("topreach:pending_orders",pend)
         send(str(x["uid"]),f"↩️ تم إلغاء طلبك #{no} وإرجاع {amount:.2f} جنيه إلى رصيدك.")
@@ -3833,13 +3843,17 @@ def handle_cb(uid, cid, mid, data):
         if st.get("step") != "order_confirm": edit(cid, mid, "الطلب انتهى."); return
         s = next((x for x in get_services() if x["id"] == st["sid"]), None)
         if not s or s.get("hidden"): edit(cid, mid, "الخدمة مش موجودة."); return
-        total = round(s["price"] * st["qty"] / 1000, 2); u = get_user(uid); avail = float(u.get("topup", 0) or 0)
+        total = round(s["price"] * st["qty"] / 1000, 2); u = get_user(uid)
         cur = user_currency(uid)
-        if avail < total: edit(cid, mid, f"❌ رصيدك مش كافي.\nالمتاح: {esc(money(avail, cur))}\nالمطلوب: {esc(money(total, cur))}"); return
-        u["topup"] -= total; u["held"] = u.get("held", 0) + total; save_user(u)
+        wallet_total = round(amount_from_egp(total, cur), 2)
+        avail = wallet_balance(u, cur, "available")
+        if not wallet_reserve(u, wallet_total, cur):
+            display_available = avail if cur == "EGP" else avail * currency_fx_rate()
+            edit(cid, mid, f"❌ رصيدك مش كافي.\nالمتاح: {esc(money(display_available, cur))}\nالمطلوب: {esc(money(total, cur))}"); return
+        save_user(u)
         no = next_no()
         ord_obj = {"no": no, "uid": uid, "sid": st["sid"], "name": s["name"], "link": st["link"], "qty": st["qty"], "total": total,
-            **({"comments": st.get("comments", "")} if service_provider_kind(s) == "custom_comments" else {}), "estimated_cost": round(float(s.get("cost", 0)) * st["qty"] / 1000, 2), "actual_cost": None, "profit": None, "supplier": s.get("supplier", "manual"), "supplier_service_id": s.get("supplier_service_id", ""), "api_enabled": False, "supplier_order_id": "", "status": "pending", "currency": cur}
+            **({"comments": st.get("comments", "")} if service_provider_kind(s) == "custom_comments" else {}), "estimated_cost": round(float(s.get("cost", 0)) * st["qty"] / 1000, 2), "actual_cost": None, "profit": None, "supplier": s.get("supplier", "manual"), "supplier_service_id": s.get("supplier_service_id", ""), "api_enabled": False, "supplier_order_id": "", "status": "pending", "currency": cur, "wallet_currency": cur, "wallet_total": wallet_total}
         lst = get_list("topreach:pending_orders"); lst.append(ord_obj); save_list("topreach:pending_orders", lst)
         save_all_order(dict(ord_obj))
         clear_state(uid); edit(cid, mid, f"⏳ <b>تم استلام طلبك #{no} بنجاح، وجارٍ تجهيز طلبك.</b>\n\n🛒 {esc(s['name'])}\n🔗 {esc(st['link'])}\n📊 الكمية: {esc(st['qty'])}\n💰 المبلغ المحجوز: {esc(money(total, cur))}")
