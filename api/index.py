@@ -3033,9 +3033,16 @@ def handle_cb(uid, cid, mid, data):
         if not kb: edit(cid, mid, "🛒 <b>المتجر فاضي</b>"); return
         edit(cid, mid, "🏠 <b>القائمة - اختر المنصة:</b>", kb); return
     if data == "menu_topup":
-        if not is_verified_egyptian(uid):
-            edit(cid, mid, "💰 <b>شحن الرصيد</b>\n" + egypt_topup_unavailable_text(), [[{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
-        edit(cid, mid, "💰 <b>شحن رصيد</b>\nاختار وسيلة الشحن:", [[{"text": "🟣 فودافون كاش", "callback_data": "topup_vod"}, {"text": "🟢 اتصالات كاش", "callback_data": "topup_ets"}], [{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
+        rows = [[{"text":"🟡 Binance (متاح للجميع)","callback_data":"binance_deposit"}]]
+        if is_verified_egyptian(uid): rows.append([{"text":"🟣 Vodafone Cash","callback_data":"topup_vod"},{"text":"🟢 Etisalat Cash","callback_data":"topup_ets"}])
+        else: rows.append([{"text":"ℹ️ وسائل الدفع المحلية للمصريين فقط","callback_data":"topup_local_info"}])
+        rows.append([{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}])
+        edit(cid, mid, "💰 <b>شحن رصيد</b>\nاختار وسيلة الشحن:", rows); return
+    if data == "topup_local_info":
+        edit(cid, mid, egypt_topup_unavailable_text(), [[{"text":"⬅ رجوع","callback_data":"menu_topup"}]]); return
+    if data == "binance_deposit":
+        cfg=payment_cfg(); save_state(uid,{"step":"binance_amount"})
+        edit(cid,mid,f"🟡 <b>شحن عبر Binance</b>\nمتاح للجميع. UID الاستقبال: <code>{esc(cfg.get('binance_uid') or '443417596')}</code>\n\nابعت مبلغ الإيداع. بعده هنطلب العملة والشبكة وTransaction ID. لا تحول قبل التأكد من تفاصيل الاستقبال داخل Binance.",[[{"text":"⬅ إلغاء","callback_data":"menu_topup"}]]); return
     if data == "menu_orders":
         account = get_user(uid)
         pending = [x for x in get_list("topreach:pending_orders") if str(x.get("uid")) == str(uid)]
@@ -3714,7 +3721,9 @@ def handle_cb(uid, cid, mid, data):
         lst = get_list("topreach:pending_topup")
         if not lst: edit(cid, mid, "مفيش شحن معلق."); return
         kb = []
-        for i, x in enumerate(lst): kb.append([{"text": f"✅ {esc(x['amount'])} ج - {esc(x['uid'])} - #{x.get('no')}", "callback_data": f"at_ok:{i}"}, {"text": "❌", "callback_data": f"at_no:{i}"}])
+        for i, x in enumerate(lst):
+            cur=x.get("currency","EGP")
+            kb.append([{"text": f"✅ {esc(x['amount'])} {cur} - {esc(x['uid'])} - #{x.get('no')}", "callback_data": f"at_ok:{i}"}, {"text": "❌", "callback_data": f"at_no:{i}"}])
         edit(cid, mid, "⏳ <b>شحن معلق:</b>", kb)
     elif data.startswith("at_ok:"):
         try:
@@ -3724,12 +3733,13 @@ def handle_cb(uid, cid, mid, data):
             record = next((z for z in all_topups if str(z.get("no")) == str(x.get("no"))), None)
             if not record or record.get("status") != "pending":
                 edit(cid, mid, "تمت معالجة طلب الشحن مسبقًا."); return
-            u = get_user(str(x["uid"])); wallet_credit(u, float(x["amount"]), "EGP"); save_user(u)
+            credit_currency = x.get("currency", "EGP")
+            u = get_user(str(x["uid"])); wallet_credit(u, float(x["amount"]), credit_currency); save_user(u)
             record["status"] = "done"; record["approved_at"] = int(time.time())
             save_list("topreach:all_topups", all_topups)
             save_list("topreach:pending_topup", [z for z in lst if str(z.get("no")) != str(x.get("no"))])
             update_all_topup(x.get("no"), "done")
-            send(str(x["uid"]), f"✅ تم شحن {esc(x['amount'])} EGP - طلب #{x.get('no')}")
+            send(str(x["uid"]), f"✅ تم شحن {esc(x['amount'])} {credit_currency} - طلب #{x.get('no')}")
             edit(cid, mid, f"✅ تم الشحن #{x.get('no')}.")
         except (ValueError, TypeError, KeyError, IndexError) as exc:
             edit(cid, mid, f"تعذر اعتماد الشحن: {esc(str(exc))}")
@@ -3876,10 +3886,15 @@ def handle_cb(uid, cid, mid, data):
         tg("deleteMessage", {"chat_id": cid, "message_id": mid})
         send(cid, f"🛒 <b>{esc(s['name'])}</b>\n\n{service_input_prompt(s)}")
     elif data == "menu_topup":
-        if not is_verified_egyptian(uid):
-            edit(cid, mid, "💰 <b>شحن الرصيد</b>\n" + egypt_topup_unavailable_text(), [[{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]])
-        else:
-            edit(cid, mid, "💰 <b>شحن رصيد</b>\nاختار وسيلة الشحن:", [[{"text": "🟣 فودافون كاش", "callback_data": "topup_vod"}, {"text": "🟢 اتصالات كاش", "callback_data": "topup_ets"}]])
+        rows=[[{"text":"🟡 Binance (متاح للجميع)","callback_data":"binance_deposit"}]]
+        if is_verified_egyptian(uid): rows.append([{"text":"🟣 Vodafone Cash","callback_data":"topup_vod"},{"text":"🟢 Etisalat Cash","callback_data":"topup_ets"}])
+        else: rows.append([{"text":"ℹ️ وسائل الدفع المحلية للمصريين فقط","callback_data":"topup_local_info"}])
+        edit(cid,mid,"💰 <b>شحن رصيد</b>\nاختار وسيلة الشحن:",rows)
+    elif data == "topup_local_info":
+        edit(cid,mid,egypt_topup_unavailable_text(),[[{"text":"⬅ رجوع","callback_data":"menu_topup"}]])
+    elif data == "binance_deposit":
+        cfg=payment_cfg(); save_state(uid,{"step":"binance_amount"})
+        edit(cid,mid,f"🟡 <b>شحن عبر Binance</b>\nمتاح للجميع. UID الاستقبال: <code>{esc(cfg.get('binance_uid') or '443417596')}</code>\n\nابعت مبلغ الإيداع. بعده هنطلب العملة والشبكة وTransaction ID. لا تحول قبل التأكد من تفاصيل الاستقبال داخل Binance.",[[{"text":"⬅ إلغاء","callback_data":"menu_topup"}]])
     elif data in ("topup_vod", "topup_ets"):
         if not is_verified_egyptian(uid):
             edit(cid, mid, "❌ " + egypt_topup_unavailable_text(), [[{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
@@ -4106,9 +4121,10 @@ def handle_text(uid, cid, text):
         if not kb: send(cid, "🛒 <b>المتجر فاضي</b>"); return
         send(cid, "🚀 <b>خدمات التزويد - اختر المنصة:</b>", kb); return
     if text in ("💰 شحن رصيد", "شحن رصيد", "💰 Add Funds", "Add Funds"):
-        if not is_verified_egyptian(uid):
-            send(cid, "💰 <b>شحن الرصيد</b>\n" + egypt_topup_unavailable_text()); return
-        send(cid, "💰 <b>شحن رصيد</b>\nاختار وسيلة الشحن:", [[{"text": "🟣 فودافون كاش", "callback_data": "topup_vod"}, {"text": "🟢 اتصالات كاش", "callback_data": "topup_ets"}], [{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
+        rows=[[{"text":"🟡 Binance (متاح للجميع)","callback_data":"binance_deposit"}]]
+        if is_verified_egyptian(uid): rows.append([{"text":"🟣 Vodafone Cash","callback_data":"topup_vod"},{"text":"🟢 Etisalat Cash","callback_data":"topup_ets"}])
+        else: rows.append([{"text":"ℹ️ وسائل الدفع المحلية للمصريين فقط","callback_data":"topup_local_info"}])
+        send(cid,"💰 <b>شحن رصيد</b>\nاختار وسيلة الشحن:",rows); return
     if text in ("👤 حسابي", "حسابي", "👤 My Account", "My Account"):
         u = get_user(uid); cur = user_currency(uid); send(cid, f"👤 <b>حسابك</b>\n🆔 <code>{esc(uid)}</code>\n💱 العملة: {cur}\n💰 <b>رصيدك:</b> {esc(money(u.get('topup', 0), cur))}\n\nتقدر تشتري بيه أي خدمة من خدمات التزويد", [[{"text":"🔌 قسم API","callback_data":"menu_api"}], [{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]]); return
     if text in ("📋 طلباتي", "طلباتي", "📋 My Orders", "My Orders"):
