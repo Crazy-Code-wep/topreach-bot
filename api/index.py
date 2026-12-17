@@ -641,7 +641,10 @@ def find_admin_service(key):
     return None
 def user_currency(uid):
     user = get_user(str(uid))
-    return "USD" if user.get("currency") == "USD" else "EGP"
+    # Currency is controlled by verified country onboarding, never by a user-selected display toggle.
+    if user.get("wallet_country_verified") and user.get("wallet_currency") in ("EGP", "USD"):
+        return user["wallet_currency"]
+    return "EGP"
 def currency_fx_rate():
     cfg = supplier_cfg()
     # Customer currency conversion uses the unmarked market rate.
@@ -2891,17 +2894,9 @@ def handle_cb(uid, cid, mid, data):
     if data == "currency_menu":
         edit(cid, mid, currency_menu_text(uid), currency_menu_kb(uid)); return
     if data.startswith("currency_set:"):
-        chosen = data.split(":", 1)[1]
-        if chosen not in ("EGP", "USD"): return
-        if chosen == "USD" and currency_fx_rate() <= 0:
-            ok, error = refresh_usd_egp(force=True)
-            if not ok or currency_fx_rate() <= 0:
-                edit(cid, mid, "⚠️ تعذر الحصول على سعر صرف الدولار الآن. حاول مرة أخرى لاحقًا.", currency_menu_kb(uid)); return
-        account = get_user(uid)
-        account["currency"] = chosen
-        account["currency_updated_at"] = int(time.time())
-        save_user(account)
-        edit(cid, mid, "✅ تم حفظ عملتك: " + chosen + "\nيمكنك تغييرها في أي وقت من زرار العملة.", currency_menu_kb(uid))
+        edit(cid, mid,
+             "🔒 العملة لا يمكن تغييرها يدويًا. سيتم تحديدها تلقائيًا حسب دولة الحساب بعد التحقق من الموقع.",
+             [[{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]])
         return
     if data == "lang_menu":
         language_menu(cid); return
