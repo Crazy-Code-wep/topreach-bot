@@ -108,6 +108,36 @@ class AtomicWalletTransactionTests(unittest.TestCase):
         raw = self.client.get(key)
         return json.loads(raw) if raw else []
 
+    def test_manual_processing_transition_updates_both_queues_atomically(self):
+        created = bot.create_order_atomic(self.uid, self._order(1.0), "manual-processing")
+        no = created["order"]["no"]
+        changed = bot.mark_order_processing_atomic(no, self.uid)
+        self.assertTrue(changed["ok"])
+        self.assertEqual(self._list("topreach:all_orders")[0]["status"], "processing")
+        self.assertEqual(self._list("topreach:pending_orders")[0]["status"], "processing")
+
+    def test_processing_transition_rejects_stale_or_ambiguous_orders(self):
+        created = bot.create_order_atomic(
+            self.uid, self._order(1.0, supplier="smmxserver"), "unconfirmed-processing"
+        )
+        no = created["order"]["no"]
+        blocked = bot.mark_order_processing_atomic(no, self.uid)
+        self.assertFalse(blocked["ok"])
+        self.assertEqual(blocked["code"], "supplier_submission_unconfirmed")
+        self.assertEqual(self._list("topreach:all_orders")[0]["status"], "pending")
+        self.assertEqual(self._user()["wallets"]["USD"]["held"], 1.0)
+
+        attached = bot.update_supplier_submission_atomic(
+            no, self.uid, "attached", supplier_order_id="provider-atomic-1"
+        )
+        self.assertTrue(attached["ok"])
+        settled = bot.settle_order_atomic(no, "refunded", reason="test-settlement")
+        self.assertFalse(settled["ok"])
+        self.assertEqual(settled["code"], "supplier_order_not_cancelled")
+        stale = bot.mark_order_processing_atomic(no, self.uid)
+        self.assertFalse(stale["ok"])
+        self.assertEqual(stale["code"], "invalid_order_status")
+
     def test_order_creation_is_atomic_and_idempotent(self):
         order = self._order(1.25)
         first = bot.create_order_atomic(self.uid, order, "telegram-message-1")
