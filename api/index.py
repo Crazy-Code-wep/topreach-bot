@@ -1273,8 +1273,14 @@ TG_SESSION = requests.Session()
 
 # User-supplied Binance Pay QR image (cropped to the scannable QR area).
 BINANCE_QR_B64 = "iVBORw0KGgoAAAANSUhEUgAAAWgAAAFoAQAAAABSnlx4AAACNElEQVR42u2aS2oEMRBDpZD7X1lZ1M/bgAYS0BCIZ1qr14WsKpvCLz5fiDrqqKOO+m+ovwGAtRZFiAIoYJfzNARdvKGmTqFxEyL7VWjfSQh6eINFVRSWuvr/Pg1Bs1pV0eoVyLGaEPyIWoKK81S1QvATflJYqS5yUbOAcNBD0MN7XYOi2lZEsdIJQ9DLe+uXIAb4/q4Q9KmpzSeVtEVtJCwzB3Ydghbex5lDvc3l2qAQdNY3prifDZOqqq4Xkfr2qQmCkFSRsPyjk/i+gRA0q8lxbQIiGzafGUoImtTC7IpiFbPEKvb4t1/dGUTqrr5z4XSa6zAhaFGr+smdTAkCwcb/RPAQtPQ7ZdU1/S66hNDGwonkIWjLg5OzK39ru03NcDa8rWqpmvjuLXsYqy56gP1bCLrqeyPI1TqwR2tT4CFo6ucn8x14Tk6c6WD6S/O8qjZJ3EEad46SeZU1n2wmmVkgoav8O18LQVe/I7ZJVyBUtfOqA7Y7xQxBl7oNXMd25iaTCkPQpu69Uc8e2aNCsQcpmQ9a8zcrcO8Ipah39AbE5G/vfjkj2MooW+nsuaySv628277vrFjX+3APNUPQlb/nCxf8U+TpL937ZX2msaw630ks5y8EXX6yHbz23ib1XIQYmwlBk3/zfIN7y0dzfpn8bc8ng/0JI3MJou6Fx78/oe5MyHEXknxa+hB05UFsRbNbnR7SQrwQE4Ie3nwKvAP3XkXm8zwErfk7TKKOOuqo/436B0CVMfQDIVMbAAAAAElFTkSuQmCC"
+BINANCE_QR_UID = "443417596"
+
 def send_binance_qr(chat_id, cfg, currency):
     try:
+        configured_uid = str(cfg.get("binance_uid") or BINANCE_QR_UID).strip()
+        if configured_uid != BINANCE_QR_UID:
+            print("[BINANCE_QR_CONFIG] configured UID does not match the embedded QR", flush=True)
+            return False
         image_bytes = base64.b64decode(BINANCE_QR_B64, validate=True)
         caption = ("🟡 <b>Binance Pay</b>\n"
                    "امسح الكود من تطبيق Binance لإتمام الدفع.\n"
@@ -3432,7 +3438,7 @@ def handle_cb(uid, cid, mid, data):
         if not is_admin(uid):
             edit(cid, mid, "❌ الإعداد متاح للأدمن الرئيسي فقط."); return
         save_state(uid, {"step":"payment_binance_uid"})
-        edit(cid, mid, "ابعت Binance UID الجديد (أرقام فقط). لن يتم تفعيله كوسيلة شحن تلقائي قبل استكمال نظام المحافظ والتحقق من الدفع.")
+        edit(cid, mid, "ابعت Binance UID الجديد (أرقام فقط). تنبيه: صورة QR الحالية مرتبطة بالـ UID 443417596؛ تغيير UID سيوقف إرسال QR إلى أن تُحدّث الصورة المطابقة.")
         return
     if data == "currency_menu":
         edit(cid, mid, currency_menu_text(uid), currency_menu_kb(uid)); return
