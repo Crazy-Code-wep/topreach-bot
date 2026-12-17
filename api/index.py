@@ -1094,6 +1094,103 @@ return cjson.encode({ok=true,order=target,uid=ARGV[2],wallet_currency=currency,w
         raise
 
 
+def update_supplier_submission_atomic(no, uid, outcome, supplier_order_id="", actual_cost=None, error=None):
+    """Atomically attach a supplier order ID or mark an ambiguous submission."""
+    global REDIS_DOWN
+    if outcome not in ("attached", "uncertain"):
+        raise ValueError("Unsupported supplier submission outcome")
+    if not redis or REDIS_DOWN:
+        raise RuntimeError("قاعدة البيانات غير متاحة؛ حالة إرسال المورد لم تُحدّث.")
+    supplier_order_id = str(supplier_order_id or "").strip()[:120]
+    if outcome == "attached" and not supplier_order_id:
+        raise ValueError("Supplier order ID is required.")
+    actual = ""
+    if actual_cost is not None:
+        actual_value = float(actual_cost)
+        if actual_value < 0 or actual_value != actual_value or actual_value in (float("inf"), float("-inf")):
+            raise ValueError("Invalid supplier actual cost.")
+        actual = str(round(actual_value, 2))
+    script = r'''
+local all_raw = redis.call('GET', KEYS[1])
+local pending_raw = redis.call('GET', KEYS[2])
+if not all_raw then return cjson.encode({ok=false,code='order_list_missing'}) end
+local all = cjson.decode(all_raw)
+local pending = pending_raw and cjson.decode(pending_raw) or {}
+local target = nil
+for _, item in ipairs(all) do
+  if tostring(item.no) == ARGV[1] then target = item; break end
+end
+if not target or tostring(target.uid or '') ~= ARGV[2] then
+  return cjson.encode({ok=false,code='order_missing'})
+end
+if tostring(target.supplier or '') ~= 'smmxserver' then
+  return cjson.encode({ok=false,code='not_smmxserver_order'})
+end
+local existing_id = tostring(target.supplier_order_id or '')
+if ARGV[3] == 'attached' then
+  if existing_id ~= '' then
+    if existing_id == ARGV[4] then return cjson.encode({ok=true,duplicate=true,order=target}) end
+    return cjson.encode({ok=false,code='supplier_id_conflict'})
+  end
+  if target.status ~= 'pending' and target.status ~= 'waiting_supplier' then
+    return cjson.encode({ok=false,code='invalid_order_status'})
+  end
+  target.supplier_order_id = ARGV[4]
+  target.status = 'processing'
+  target.api_submitted_at = tonumber(ARGV[6])
+  if ARGV[5] ~= '' then target.actual_cost = tonumber(ARGV[5]) end
+  for _, item in ipairs(pending) do
+    if tostring(item.no) == ARGV[1] and tostring(item.uid or '') == ARGV[2] then
+      item.supplier_order_id = ARGV[4]
+      item.status = 'processing'
+      item.api_submitted_at = tonumber(ARGV[6])
+      if ARGV[5] ~= '' then item.actual_cost = tonumber(ARGV[5]) end
+    end
+  end
+else
+  if existing_id ~= '' then
+    return cjson.encode({ok=true,attached=true,order=target})
+  end
+  if target.status ~= 'pending' and target.status ~= 'waiting_supplier' then
+    return cjson.encode({ok=false,code='invalid_order_status'})
+  end
+  target.status = 'waiting_supplier'
+  target.api_error = ARGV[7]
+  for _, item in ipairs(pending) do
+    if tostring(item.no) == ARGV[1] and tostring(item.uid or '') == ARGV[2] then
+      item.status = 'waiting_supplier'
+      item.api_error = ARGV[7]
+    end
+  end
+end
+local pending_json = (#pending == 0) and '[]' or cjson.encode(pending)
+redis.call('SET', KEYS[1], cjson.encode(all))
+redis.call('SET', KEYS[2], pending_json)
+return cjson.encode({ok=true,order=target})
+'''
+    try:
+        raw = redis.eval(
+            script,
+            keys=["topreach:all_orders", "topreach:pending_orders"],
+            args=[str(no), str(uid), outcome, supplier_order_id, actual, str(int(time.time())), str(error or "")[:300]],
+        )
+        if isinstance(raw, bytes):
+            raw = raw.decode("utf-8")
+        result = json.loads(raw) if isinstance(raw, str) else raw
+        if not isinstance(result, dict) or not result.get("ok"):
+            return result if isinstance(result, dict) else {"ok": False, "code": "invalid_response"}
+        for key in ("topreach:all_orders", "topreach:pending_orders"):
+            value = _db_backend_get(key)
+            if isinstance(value, bytes):
+                value = value.decode("utf-8")
+            MEM[key] = json.loads(value) if value else []
+            MEM_TS[key] = time.monotonic()
+        return result
+    except Exception:
+        REDIS_DOWN = True
+        raise
+
+
 def create_topup_atomic(topup_data, idempotency_key, unique_reference=None):
     """Create one pending top-up and reserve its reference atomically."""
     global REDIS_DOWN
