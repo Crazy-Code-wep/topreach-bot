@@ -1341,6 +1341,16 @@ def create_topup_atomic(topup_data, idempotency_key, unique_reference=None):
 local previous = redis.call('GET', KEYS[4])
 if previous then
   local decoded = cjson.decode(previous)
+  local prior = decoded and decoded.topup
+  local requested = cjson.decode(ARGV[1])
+  if type(prior) ~= 'table' or type(requested) ~= 'table' then
+    return cjson.encode({ok=false,code='idempotency_conflict'})
+  end
+  for key, value in pairs(requested) do
+    if key ~= 'no' and prior[key] ~= value then
+      return cjson.encode({ok=false,code='idempotency_conflict'})
+    end
+  end
   decoded.duplicate = true
   return cjson.encode(decoded)
 end
