@@ -3824,9 +3824,7 @@ def handle_cb(uid, cid, mid, data):
             kb.append([{"text":"📨 تم إرسال الطلب للمورد / قيد التنفيذ", "callback_data":f"ao_proc:{no}"}])
             kb.append([{"text":"❌ إلغاء + رد الرصيد", "callback_data":f"ao_refund:{no}"}])
         elif x.get("status") == "waiting_supplier":
-            if x.get("supplier") == "smmxserver" and not x.get("supplier_order_id"):
-                kb.append([{"text":"🔎 راجع حالة الطلب لدى المورد قبل أي إجراء مالي","callback_data":"admin_orders"}])
-            else:
+            if not (x.get("supplier") == "smmxserver" and not x.get("supplier_order_id")):
                 kb.append([{"text":"📨 تأكيد بدء التنفيذ", "callback_data":f"ao_proc:{no}"}])
                 kb.append([{"text":"❌ إلغاء + رد الرصيد", "callback_data":f"ao_refund:{no}"}])
         elif x.get("status") == "processing":
@@ -3840,7 +3838,10 @@ def handle_cb(uid, cid, mid, data):
                 kb.append([{"text":"❌ إلغاء + رد الرصيد", "callback_data":f"ao_refund:{no}"}])
             kb.append([{"text":"✅ اكتمل التنفيذ وتسجيل التكلفة", "callback_data":f"ao_done:{no}"}])
         kb.append([{"text":"⬅ سجل الطلبات", "callback_data":"admin_orders"}])
-        edit(cid, mid, fmt_full_order(x), kb)
+        order_text = fmt_full_order(x)
+        if x.get("status") == "waiting_supplier" and x.get("supplier") == "smmxserver" and not x.get("supplier_order_id"):
+            order_text += "\n\n⚠️ نتيجة إرسال الطلب للمورد غير مؤكدة. راجع لوحة SMMXServer قبل تغيير الحالة أو رد الرصيد؛ المبلغ سيظل محجوزًا."
+        edit(cid, mid, order_text, kb)
     elif data.startswith("ao_proc:"):
         no=data[8:]; orders=get_list("topreach:all_orders"); x=next((z for z in orders if str(z.get('no'))==no),None)
         if not x or x.get("status") != "pending":
