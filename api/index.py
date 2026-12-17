@@ -670,17 +670,80 @@ def currency_menu_kb(uid):
     return [[{"text": ("✅ " if cur == "EGP" else "") + "🇪🇬 الجنيه المصري (EGP)", "callback_data":"currency_set:EGP"}],
             [{"text": ("✅ " if cur == "USD" else "") + "🇺🇸 الدولار الأمريكي (USD)", "callback_data":"currency_set:USD"}],
             [{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]]
+def ensure_wallet_schema(user):
+    """Create isolated EGP/USD ledgers while preserving legacy balances as EGP."""
+    if not isinstance(user, dict):
+        raise ValueError("Invalid user record")
+    if int(user.get("wallet_schema_version", 0) or 0) >= 1 and isinstance(user.get("wallets"), dict):
+        return False
+    try:
+        legacy_available = max(0.0, float(user.get("topup", 0) or 0))
+        legacy_held = max(0.0, float(user.get("held", 0) or 0))
+    except (TypeError, ValueError):
+        legacy_available, legacy_held = 0.0, 0.0
+    # Historical bot accounting is EGP even when the user selected USD for display.
+    user["wallets"] = {
+        "EGP": {"available": round(legacy_available, 2), "held": round(legacy_held, 2)},
+        "USD": {"available": 0.0, "held": 0.0},
+    }
+    user["wallet_schema_version"] = 1
+    user["wallet_currency"] = "EGP"
+    user["wallet_country_verified"] = False
+    return True
+
+def wallet_balance(user, currency="EGP", bucket="available"):
+    if currency not in ("EGP", "USD") or bucket not in ("available", "held"):
+        raise ValueError("Unsupported wallet currency or bucket")
+    ensure_wallet_schema(user)
+    return round(float(user["wallets"][currency][bucket] or 0), 2)
+
+def wallet_credit(user, amount, currency):
+    if currency not in ("EGP", "USD"):
+        raise ValueError("Unsupported wallet currency")
+    amount = float(amount)
+    if amount <= 0:
+        raise ValueError("Credit amount must be positive")
+    ensure_wallet_schema(user)
+    user["wallets"][currency]["available"] = round(wallet_balance(user, currency) + amount, 2)
+
+def wallet_reserve(user, amount, currency):
+    if currency not in ("EGP", "USD"):
+        raise ValueError("Unsupported wallet currency")
+    amount = round(float(amount), 2)
+    if amount <= 0 or wallet_balance(user, currency) < amount:
+        return False
+    user["wallets"][currency]["available"] = round(wallet_balance(user, currency) - amount, 2)
+    user["wallets"][currency]["held"] = round(wallet_balance(user, currency, "held") + amount, 2)
+    return True
+
+def wallet_release(user, amount, currency, refund=False):
+    if currency not in ("EGP", "USD"):
+        raise ValueError("Unsupported wallet currency")
+    amount = round(float(amount), 2)
+    if amount <= 0:
+        raise ValueError("Release amount must be positive")
+    ensure_wallet_schema(user)
+    held = wallet_balance(user, currency, "held")
+    if held + 0.00001 < amount:
+        raise ValueError("Held wallet balance is insufficient")
+    user["wallets"][currency]["held"] = round(max(0.0, held - amount), 2)
+    if refund:
+        wallet_credit(user, amount, currency)
+
 def get_user(uid):
     u = db_get(f"topreach:user:{uid}", None)
+    changed = False
     if not isinstance(u, dict):
         u = {"id": str(uid), "topup": 0, "held": 0, "orders": []}
-        db_set(f"topreach:user:{uid}", u)
+        changed = True
         us = db_get("topreach:users", [])
         if str(uid) not in us: us.append(str(uid)); db_set("topreach:users", us)
-        return u
-    if "held" not in u: u["held"] = 0
-    if "topup" not in u: u["topup"] = 0
-    if "orders" not in u: u["orders"] = []
+    if "held" not in u: u["held"] = 0; changed = True
+    if "topup" not in u: u["topup"] = 0; changed = True
+    if "orders" not in u: u["orders"] = []; changed = True
+    if ensure_wallet_schema(u): changed = True
+    if changed:
+        db_set(f"topreach:user:{uid}", u)
     return u
 def save_user(u): db_set(f"topreach:user:{u['id']}", u)
 def get_state(uid):
