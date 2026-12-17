@@ -963,6 +963,11 @@ def refresh_usd_egp(force=False):
     now = int(time.time())
     next_update = int(cfg.get("usd_egp_next_update", 0) or 0)
     if not force and cfg.get("usd_egp_auto") and cfg.get("usd_egp") and now < next_update:
+        # Even when today's FX rate is still fresh, repair any supplier costs
+        # left stale by an earlier run that skipped catalog repricing.
+        cached_rate = float(cfg.get("usd_egp_market_rate") or cfg.get("usd_egp") or 0)
+        if cached_rate > 0:
+            recalculate_smmxserver_service_costs(cached_rate)
         return True, None
     try:
         response = requests.get("https://open.er-api.com/v6/latest/USD", timeout=10)
@@ -983,27 +988,61 @@ def refresh_usd_egp(force=False):
         cfg["usd_egp_next_update"] = int(data.get("time_next_update_unix") or (now + 86400))
         cfg["usd_egp_source"] = "ExchangeRate-API"
         save_supplier_cfg(cfg)
-        # Recalculate stored supplier costs so imported services use the refreshed FX rate.
-        services = get_services()
-        changed = False
-        for item in services:
-            if item.get("supplier") == "smmxserver":
-                try:
-                    item["cost"] = round(float(item.get("supplier_rate_usd", 0) or 0) * rate, 4)
-                    if item.get("supplier_price_mode") != "manual":
-                        item["price"] = supplier_sale_price(item["cost"], minimum_profit=3.0)
-                    changed = True
-                except (TypeError, ValueError):
-                    pass
-        if changed:
-            save_services(services)
+        # Recalculate every linked service using the newly saved market rate.
+        recalculate_smmxserver_service_costs(rate)
         return True, None
     except Exception as e:
         return False, str(e)[:180]
+def recalculate_smmxserver_service_costs(rate=None):
+    """Repair stored SMMXServer costs from their original USD rates."""
+    cfg = supplier_cfg()
+    if rate is None:
+        rate = cfg.get("usd_egp_market_rate") if cfg.get("usd_egp_auto") else cfg.get("usd_egp")
+    try:
+        fx = float(rate or 0)
+    except (TypeError, ValueError):
+        fx = 0.0
+    if fx <= 0:
+        return 0
+    services = get_services()
+    changed = False
+    updated = 0
+    for item in services:
+        if not isinstance(item, dict) or item.get("supplier") != "smmxserver":
+            continue
+        # Do not overwrite products that have no original USD rate recorded.
+        if "supplier_rate_usd" not in item:
+            continue
+        try:
+            rate_usd = float(item.get("supplier_rate_usd") or 0)
+            if rate_usd <= 0:
+                continue
+            cost = round(rate_usd * fx, 4)
+            if abs(float(item.get("cost", 0) or 0) - cost) > 0.00001:
+                item["cost"] = cost
+                changed = True
+            if item.get("supplier_price_mode") != "manual":
+                price = supplier_sale_price(cost, minimum_profit=3.0)
+                if abs(float(item.get("price", 0) or 0) - price) > 0.00001:
+                    item["price"] = price
+                    changed = True
+                item["supplier_price_mode"] = "auto"
+            updated += 1
+        except (TypeError, ValueError, OverflowError):
+            continue
+    if changed:
+        save_services(services)
+    return updated
+
 def supplier_rate_egp(rate):
     cfg = supplier_cfg()
-    fx = float(cfg.get("usd_egp", 0) or 0)
-    return round(float(rate) * fx, 4) if fx > 0 else 0.0
+    fx_value = cfg.get("usd_egp_market_rate") if cfg.get("usd_egp_auto") else cfg.get("usd_egp")
+    try:
+        fx = float(fx_value or cfg.get("usd_egp", 0) or 0)
+        supplier_usd_rate = float(rate or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return round(supplier_usd_rate * fx, 4) if fx > 0 else 0.0
 def supplier_sale_price(cost, margin=None, minimum_profit=None):
     """Retail price per 1,000: supplier cost plus a fixed EGP 3."""
     cost = max(0.0, float(cost or 0))
