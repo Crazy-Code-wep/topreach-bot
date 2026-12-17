@@ -1019,6 +1019,65 @@ return cjson.encode({ok=true,order=target,uid=ARGV[2],wallet_currency=currency,w
         REDIS_DOWN = True
         raise
 
+
+def create_topup_atomic(topup_data, idempotency_key, unique_reference=None):
+    """Create one pending top-up and reserve its reference atomically."""
+    global REDIS_DOWN
+    if not redis or REDIS_DOWN:
+        raise RuntimeError("قاعدة البيانات غير متاحة؛ لم يتم تسجيل طلب الشحن.")
+    payload = json.dumps(topup_data, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    idem_key = "topreach:topup_idem:" + str(idempotency_key)
+    unique_key = "topreach:topup_reference:" + str(unique_reference) if unique_reference else idem_key
+    script = r'''
+local previous = redis.call('GET', KEYS[4])
+if previous then
+  local decoded = cjson.decode(previous)
+  decoded.duplicate = true
+  return cjson.encode(decoded)
+end
+if KEYS[5] ~= KEYS[4] and redis.call('GET', KEYS[5]) then
+  return cjson.encode({ok=false,code='duplicate_reference'})
+end
+local pending_raw = redis.call('GET', KEYS[1])
+local all_raw = redis.call('GET', KEYS[2])
+local pending = pending_raw and cjson.decode(pending_raw) or {}
+local all = all_raw and cjson.decode(all_raw) or {}
+if type(pending) ~= 'table' or type(all) ~= 'table' then return cjson.encode({ok=false,code='invalid_topup_lists'}) end
+local item = cjson.decode(ARGV[1])
+local amount = tonumber(item.amount)
+local currency = tostring(item.currency or '')
+if not amount or amount <= 0 or (currency ~= 'EGP' and currency ~= 'USD') then return cjson.encode({ok=false,code='invalid_amount_or_currency'}) end
+item.no = redis.call('INCR', KEYS[3])
+item.status = 'pending'
+table.insert(pending, item)
+table.insert(all, item)
+redis.call('SET', KEYS[1], cjson.encode(pending))
+redis.call('SET', KEYS[2], cjson.encode(all))
+local result = {ok=true,topup=item}
+redis.call('SET', KEYS[4], cjson.encode(result), 'EX', 86400)
+if KEYS[5] ~= KEYS[4] then redis.call('SET', KEYS[5], tostring(item.no)) end
+return cjson.encode(result)
+'''
+    try:
+        raw = redis.eval(script, keys=["topreach:pending_topup", "topreach:all_topups", "topreach:counter", idem_key, unique_key], args=[payload])
+        if isinstance(raw, bytes): raw = raw.decode("utf-8")
+        result = json.loads(raw) if isinstance(raw, str) else raw
+        if result.get("ok"):
+            for key in ("topreach:pending_topup", "topreach:all_topups"):
+                value = _db_backend_get(key)
+                if isinstance(value, bytes): value = value.decode("utf-8")
+                MEM[key] = json.loads(value) if value else []
+                MEM_TS[key] = time.monotonic()
+            counter = _db_backend_get("topreach:counter")
+            if isinstance(counter, bytes): counter = counter.decode("utf-8")
+            try: MEM["topreach:counter"] = int(counter)
+            except (TypeError, ValueError): pass
+            MEM_TS["topreach:counter"] = time.monotonic()
+        return result
+    except Exception:
+        REDIS_DOWN = True
+        raise
+
 def get_state(uid):
     s = db_get(f"topreach:state:{uid}", {})
     return s if isinstance(s, dict) else {}
@@ -4544,12 +4603,17 @@ def handle_text(uid, cid, text):
     if get_state(uid).get("step") == "binance_txid":
         txid=text.strip()
         if len(txid)<8 or len(txid)>180: send(cid,"❌ رقم المعاملة غير صالح. ابعت TxID كاملًا."); return
-        all_topups=get_list("topreach:all_topups")
-        if any(str(z.get("transaction_id","")).lower()==txid.lower() and str(z.get("transaction_id","")) for z in all_topups):
-            send(cid,"❌ رقم المعاملة مسجل بالفعل ولا يمكن استخدامه مرة أخرى."); return
-        st=get_state(uid); no=next_no()
-        tobj={"no":no,"uid":uid,"amount":round(float(st["amount"]),2),"currency":st.get("currency","USD"),"method":"Binance","network":st["network"],"transaction_id":txid,"status":"pending","created_at":int(time.time())}
-        pend=get_list("topreach:pending_topup"); pend.append(tobj); save_list("topreach:pending_topup",pend); save_all_topup(dict(tobj)); clear_state(uid)
+        st=get_state(uid)
+        tobj={"uid":uid,"amount":round(float(st["amount"]),2),"currency":st.get("currency","USD"),"method":"Binance","network":st["network"],"transaction_id":txid,"status":"pending","created_at":int(time.time())}
+        txid_key=__import__("hashlib").sha256(txid.lower().encode("utf-8")).hexdigest()
+        created=create_topup_atomic(tobj, "binance:"+uid+":"+txid_key, unique_reference="binance:"+txid_key)
+        if not created.get("ok"):
+            send(cid,"❌ رقم المعاملة مسجل بالفعل أو تعذر تسجيل طلب الشحن. لم يتم إنشاء طلب مكرر."); return
+        tobj=created["topup"]
+        no=tobj["no"]
+        if created.get("duplicate"):
+            send(cid,f"✅ طلب الشحن #{no} مسجل بالفعل ولم يتم إنشاء طلب جديد."); return
+        clear_state(uid)
         send(cid,f"⏳ تم تسجيل طلب Binance رقم #{no}.\nالمبلغ: {tobj['amount']:.2f} {tobj['currency']}\nالشبكة: {esc(tobj['network'])}\nرقم المعاملة: <code>{esc(txid)}</code>\n\nلن تتم إضافة الرصيد إلا بعد تحقق الإدارة من وصول التحويل فعليًا.")
         send(ADMIN_ID,"🟡 <b>طلب Binance جديد</b>\n"+fmt_full_topup(tobj),[[{"text":"فتح طلبات الشحن","callback_data":"admin_topup"}]])
         return
@@ -4830,9 +4894,16 @@ def handle_text(uid, cid, text):
         if amt is None: send(cid, "اكتب مبلغ أكبر من صفر"); return
         st["amount"] = amt; st["step"] = "topup_proof"; save_state(uid, st); num = VOD if st["method"] == "فودافون كاش" else ETS; send(cid, f"حول {esc(amt)} جنيه مصري (EGP) على الرقم ده:\n{num}\n\nبعد ما تحول، هتجيلك رسالة فيها رقم العملية، انسخه وابعته هنا:")
     elif step == "topup_proof":
-        no = next_no()
-        tobj = {"no": no, "uid": uid, "amount": st["amount"], "currency":"EGP", "method": st["method"], "proof": text[:100], "status": "pending"}
-        lst = get_list("topreach:pending_topup"); lst.append(tobj); save_list("topreach:pending_topup", lst); save_all_topup(dict(tobj)); clear_state(uid); send(cid, f"⏳ تم استلام بيانات عملية الدفع بنجاح!\n\nجاري مراجعة التحويل والتأكد من استلام المبلغ.\n\nسيتم تنفيذ طلبك بعد تأكيد الدفع من فريق TopReach.\n\nشكراً لثقتك بنا 💜\nلأي استفسار، تواصل مع {support_link()}."); send(ADMIN_ID, f"💰 شحن جديد #{no}\nمن: {esc(uid)}\nالمبلغ: {esc(st['amount'])} ج\nالطريقة: {esc(st['method'])}\nإثبات: {esc(text[:100])}")
+        tobj = {"uid": uid, "amount": st["amount"], "currency":"EGP", "method": st["method"], "proof": text[:100], "status": "pending"}
+        proof_key=__import__("hashlib").sha256((str(st["method"]).lower()+"|"+text.strip().lower()).encode("utf-8")).hexdigest()
+        created=create_topup_atomic(tobj, "local:"+uid+":"+proof_key, unique_reference="local:"+proof_key)
+        if not created.get("ok"):
+            send(cid,"❌ رقم العملية مسجل بالفعل أو تعذر تسجيل طلب الشحن. لم يتم إنشاء طلب مكرر."); return
+        tobj=created["topup"]
+        no=tobj["no"]
+        if created.get("duplicate"):
+            send(cid,f"✅ طلب الشحن #{no} مسجل بالفعل ولم يتم إنشاء طلب جديد."); return
+        clear_state(uid); send(cid, f"⏳ تم استلام بيانات عملية الدفع بنجاح!\n\nجاري مراجعة التحويل والتأكد من استلام المبلغ.\n\nسيتم تنفيذ طلبك بعد تأكيد الدفع من فريق TopReach.\n\nشكراً لثقتك بنا 💜\nلأي استفسار، تواصل مع {support_link()}."); send(ADMIN_ID, f"💰 شحن جديد #{no}\nمن: {esc(uid)}\nالمبلغ: {esc(st['amount'])} ج\nالطريقة: {esc(st['method'])}\nإثبات: {esc(text[:100])}")
     elif step == "order_link":
         s = next((x for x in get_services() if x["id"] == st.get("sid")), None)
         if not s or s.get("hidden"): send(cid, "الخدمة مش موجودة."); clear_state(uid); return
