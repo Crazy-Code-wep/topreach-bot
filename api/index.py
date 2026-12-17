@@ -978,6 +978,17 @@ end
 local action = ARGV[3]
 if action == 'completed' and target.status ~= 'processing' then return cjson.encode({ok=false,code='not_processing'}) end
 if action == 'refunded_service_removed' and target.status ~= 'pending' then return cjson.encode({ok=false,code='not_untouched_pending'}) end
+if action == 'refunded' and tostring(target.supplier or '') == 'smmxserver' then
+  local supplier_id = tostring(target.supplier_order_id or '')
+  local status = string.lower(tostring(target.supplier_status or ''))
+  if target.status == 'waiting_supplier' and supplier_id == '' then
+    return cjson.encode({ok=false,code='supplier_submission_ambiguous'})
+  end
+  if supplier_id ~= '' and status ~= 'canceled' and status ~= 'cancelled'
+     and status ~= 'refunded' and status ~= 'failed' then
+    return cjson.encode({ok=false,code='supplier_order_not_cancelled'})
+  end
+end
 local currency = tostring(target.wallet_currency or 'EGP')
 local amount = tonumber(target.wallet_total or target.total or 0)
 if (currency ~= 'EGP' and currency ~= 'USD') or not amount or amount <= 0 then return cjson.encode({ok=false,code='invalid_wallet_amount'}) end
