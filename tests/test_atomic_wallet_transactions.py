@@ -218,6 +218,49 @@ class AtomicWalletTransactionTests(unittest.TestCase):
         self.assertTrue(allowed["ok"])
         self.assertEqual(self._user()["wallets"]["USD"], {"available": 10.0, "held": 0.0})
 
+    def test_supplier_order_id_and_pending_status_are_attached_atomically(self):
+        created = bot.create_order_atomic(
+            self.uid,
+            self._order(1.0, supplier="smmxserver", status="pending"),
+            "attach-supplier-order",
+        )
+        no = created["order"]["no"]
+        attached = bot.update_supplier_submission_atomic(
+            no, self.uid, "attached", supplier_order_id="provider-456", actual_cost=12.5
+        )
+        self.assertTrue(attached["ok"])
+        all_order = self._list("topreach:all_orders")[0]
+        pending_order = self._list("topreach:pending_orders")[0]
+        for row in (all_order, pending_order):
+            self.assertEqual(row["status"], "processing")
+            self.assertEqual(row["supplier_order_id"], "provider-456")
+            self.assertEqual(row["actual_cost"], 12.5)
+
+        duplicate = bot.update_supplier_submission_atomic(
+            no, self.uid, "attached", supplier_order_id="provider-456", actual_cost=12.5
+        )
+        self.assertTrue(duplicate["ok"])
+        self.assertTrue(duplicate["duplicate"])
+        conflict = bot.update_supplier_submission_atomic(
+            no, self.uid, "attached", supplier_order_id="different-provider-id"
+        )
+        self.assertFalse(conflict["ok"])
+        self.assertEqual(conflict["code"], "supplier_id_conflict")
+
+    def test_ambiguous_supplier_submission_updates_both_order_queues(self):
+        created = bot.create_order_atomic(
+            self.uid,
+            self._order(1.0, supplier="smmxserver", status="pending"),
+            "mark-uncertain",
+        )
+        no = created["order"]["no"]
+        result = bot.update_supplier_submission_atomic(no, self.uid, "uncertain", error="timeout")
+        self.assertTrue(result["ok"])
+        for row in (self._list("topreach:all_orders")[0], self._list("topreach:pending_orders")[0]):
+            self.assertEqual(row["status"], "waiting_supplier")
+            self.assertEqual(row["api_error"], "timeout")
+            self.assertFalse(row.get("supplier_order_id"))
+
     def test_ambiguous_supplier_submission_cannot_be_refunded(self):
         created = bot.create_order_atomic(
             self.uid,
