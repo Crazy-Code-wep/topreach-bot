@@ -758,5 +758,47 @@ class AtomicWalletTransactionTests(unittest.TestCase):
         self.assertEqual(self._list("topreach:pending_topup")[0]["status"], "pending")
 
 
+    def test_telegram_photo_update_creates_manual_binance_topup_and_notifies_admin(self):
+        bot.save_state(self.uid, {
+            "step": "binance_proof",
+            "amount": 6.75,
+            "currency": "USD",
+        })
+        with unittest.mock.patch.object(bot, "check_rate", return_value=True), \
+             unittest.mock.patch.object(bot, "send") as send, \
+             unittest.mock.patch.object(bot, "tg") as tg:
+            bot.handle({
+                "message": {
+                    "from": {"id": int(self.uid)},
+                    "chat": {"id": int(self.uid)},
+                    "photo": [{"file_id": "telegram-photo-proof-file-id-123"}],
+                    "caption": "Binance transfer receipt",
+                }
+            })
+
+        pending = self._list("topreach:pending_topup")
+        self.assertEqual(len(pending), 1)
+        topup = pending[0]
+        self.assertEqual(topup["method"], "Binance")
+        self.assertEqual(topup["proof_file_id"], "telegram-photo-proof-file-id-123")
+        self.assertEqual(topup["proof_caption"], "Binance transfer receipt")
+        self.assertEqual(topup["amount"], 6.75)
+        self.assertEqual(topup["currency"], "USD")
+        self.assertEqual(self._user()["wallets"]["USD"]["available"], 10.0)
+        self.assertEqual(self._user()["wallets"]["USD"]["held"], 0.0)
+        tg.assert_any_call(
+            "sendPhoto",
+            unittest.mock.ANY,
+        )
+        photo_call = next(call for call in tg.call_args_list if call.args[0] == "sendPhoto")
+        self.assertEqual(str(photo_call.args[1]["chat_id"]), str(bot.ADMIN_ID))
+        self.assertEqual(photo_call.args[1]["photo"], "telegram-photo-proof-file-id-123")
+        self.assertIn("مراجعة", photo_call.args[1]["caption"])
+
+        approved = bot.process_topup_admin(topup["no"], "done")
+        self.assertTrue(approved["ok"])
+        self.assertEqual(self._user()["wallets"]["USD"]["available"], 16.75)
+        self.assertEqual(self._list("topreach:pending_topup"), [])
+
 if __name__ == "__main__":
     unittest.main()
