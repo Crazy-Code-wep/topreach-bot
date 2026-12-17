@@ -2298,8 +2298,10 @@ def refund_pending_orders_for_removed_services(removed_service_ids):
             continue
         no = str(queued.get("no") or "").strip()
         order = all_by_no.get(no, queued)
-        sid = str(order.get("supplier_service_id") or queued.get("supplier_service_id") or "").strip()
-        supplier = str(order.get("supplier") or queued.get("supplier") or "").strip().lower()
+        order_sid = str(order.get("supplier_service_id") or "").strip()
+        queued_sid = str(queued.get("supplier_service_id") or "").strip()
+        order_supplier = str(order.get("supplier") or "").strip().lower()
+        queued_supplier = str(queued.get("supplier") or "").strip().lower()
         order_status = str(order.get("status") or "").strip().lower()
         queued_status = str(queued.get("status") or "").strip().lower()
         # Both persisted order copies must agree that this is an untouched
@@ -2309,7 +2311,9 @@ def refund_pending_orders_for_removed_services(removed_service_ids):
             str(order.get("supplier_order_id") or "").strip()
             or str(queued.get("supplier_order_id") or "").strip()
         )
-        if (not no or sid not in removed_ids or supplier != "smmxserver"
+        if (not no or not order_sid or order_sid not in removed_ids
+                or queued_sid != order_sid
+                or order_supplier != "smmxserver" or queued_supplier != "smmxserver"
                 or order_status != "pending" or queued_status != "pending"
                 or has_supplier_order_id):
             continue
