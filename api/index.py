@@ -1,4 +1,5 @@
-import os, json, requests, html, time, hmac, re, unicodedata, functools, traceback, io, base64
+import os, json, requests, html, time, hmac, re, unicodedata, functools, traceback, io, base64, ipaddress
+from urllib.parse import parse_qsl
 from flask import Flask, request, jsonify
 app = Flask(__name__)
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
@@ -2689,6 +2690,83 @@ def customer_smm_api():
             return api_json_error(str(exc)[:300], 502)
 
     return api_json_error("Unknown action")
+
+# --- Secure Telegram Mini App country verification ---
+WALLET_COUNTRY_APP_URL = os.environ.get("WALLET_COUNTRY_APP_URL", "").strip()
+
+def verify_telegram_webapp_init_data(init_data, max_age=600):
+    if not BOT_TOKEN or not isinstance(init_data, str) or len(init_data) > 8192:
+        return None
+    try:
+        pairs = dict(parse_qsl(init_data, keep_blank_values=True, strict_parsing=True))
+        supplied_hash = pairs.pop("hash", "")
+        if not re.fullmatch(r"[0-9a-f]{64}", supplied_hash):
+            return None
+        auth_date = int(pairs.get("auth_date", "0"))
+        now = int(time.time())
+        if auth_date <= 0 or auth_date > now + 30 or now - auth_date > max_age:
+            return None
+        check_string = "\n".join(f"{k}={v}" for k, v in sorted(pairs.items()))
+        secret_key = hmac.new(b"WebAppData", BOT_TOKEN.encode("utf-8"), digestmod="sha256").digest()
+        expected_hash = hmac.new(secret_key, check_string.encode("utf-8"), digestmod="sha256").hexdigest()
+        if not hmac.compare_digest(expected_hash, supplied_hash):
+            return None
+        user_data = json.loads(pairs.get("user", "{}"))
+        uid = str(user_data.get("id", ""))
+        return {"uid": uid, "auth_date": auth_date} if uid.isdigit() else None
+    except Exception:
+        return None
+
+def vercel_client_ip():
+    raw = request.headers.get("x-vercel-forwarded-for", "").split(",")[0].strip()
+    try:
+        ip = ipaddress.ip_address(raw)
+        return str(ip) if ip.is_global else None
+    except ValueError:
+        return None
+
+def lookup_ip_country(ip):
+    if not ip:
+        return None
+    try:
+        response = TG_SESSION.get(f"https://ipapi.co/{ip}/json/", timeout=(3, 5))
+        data = response.json() if response is not None and response.ok else {}
+        country = str(data.get("country_code", "")).upper()
+        return country if not data.get("error") and re.fullmatch(r"[A-Z]{2}", country) else None
+    except Exception:
+        return None
+
+WALLET_COUNTRY_MINI_APP_HTML = """<!doctype html><html lang="ar" dir="rtl"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TopReach - التحقق من الدولة</title><script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>*{box-sizing:border-box}body{margin:0;background:#111827;color:#f9fafb;font-family:Arial,sans-serif;min-height:100vh;display:grid;place-items:center;padding:22px}main{width:min(100%,440px);background:#1f2937;border:1px solid #374151;border-radius:20px;padding:26px;text-align:center}h2{color:#fbbf24}p{line-height:1.8;color:#d1d5db}button{border:0;border-radius:12px;padding:14px 20px;background:#f0b90b;color:#111827;font-weight:700;font-size:16px;width:100%}#status{margin-top:16px;white-space:pre-wrap;font-size:14px}</style></head>
+<body><main><h2>التحقق من دولة حسابك</h2><p>سيتم تحديد الدولة تلقائيًا من عنوان IP، ثم تثبيت عملة المحفظة المناسبة. لن نطلب منك اختيار الدولة يدويًا.</p><button id="verify">تحقق من الدولة</button><div id="status">افتح الصفحة من داخل Telegram لإكمال التحقق.</div></main>
+<script>(()=>{const tg=window.Telegram&&window.Telegram.WebApp,btn=document.getElementById('verify'),status=document.getElementById('status');if(tg){tg.ready();tg.expand();}btn.addEventListener('click',async()=>{if(!tg||!tg.initData){status.textContent='افتح الرابط من زر التحقق داخل بوت TopReach.';return;}btn.disabled=true;status.textContent='جارٍ التحقق...';try{const r=await fetch('/wallet-country',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({initData:tg.initData})});const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.message||'تعذر التحقق.');status.textContent='تم التحقق. الدولة: '+d.country+' | العملة: '+d.currency;btn.textContent='تم التحقق';}catch(e){status.textContent=e.message;btn.disabled=false;}});})();</script></body></html>"""
+
+@app.route("/wallet-country", methods=["GET", "POST"])
+def wallet_country_mini_app():
+    if request.method == "GET":
+        return WALLET_COUNTRY_MINI_APP_HTML, 200, {"Content-Type":"text/html; charset=utf-8", "Cache-Control":"no-store"}
+    payload = request.get_json(silent=True) or {}
+    verified = verify_telegram_webapp_init_data(payload.get("initData", ""))
+    if not verified:
+        return jsonify({"ok":False,"message":"بيانات Telegram غير صالحة أو انتهت صلاحيتها. افتح الصفحة من البوت مرة أخرى."}), 401
+    uid = verified["uid"]
+    user = get_user(uid)
+    if user.get("wallet_country_verified") and user.get("wallet_country") and user.get("wallet_currency") in ("EGP","USD"):
+        return jsonify({"ok":True,"country":user["wallet_country"],"currency":user["wallet_currency"],"already_verified":True})
+    country = lookup_ip_country(vercel_client_ip())
+    if not country:
+        return jsonify({"ok":False,"message":"تعذر تحديد الدولة من اتصال موثوق. لم يتم تغيير عملة محفظتك؛ حاول مرة أخرى."}), 503
+    currency = "EGP" if country == "EG" else "USD"
+    user["wallet_country"] = country
+    user["wallet_country_verified"] = True
+    user["wallet_currency"] = currency
+    user["wallet_country_verified_at"] = int(time.time())
+    user["wallet_country_source"] = "vercel_ip_geoip"
+    save_user(user)
+    return jsonify({"ok":True,"country":country,"currency":currency})
+
 @app.route("/telegram-status", methods=["GET"])
 def telegram_status():
     # Read-only diagnostics: never return or log the bot token or webhook URL.
@@ -2868,6 +2946,12 @@ def broadcast_send_batch(cid, campaign):
         send(cid, f"✅ <b>انتهى إرسال الرسالة الجماعية</b>\n\n👥 إجمالي المستخدمين: {len(users)}\n✅ تم الإرسال بنجاح: {sent_count}\n⚠️ تعذّر الإرسال: {failed_count}", [[{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}]])
 
 def handle_cb(uid, cid, mid, data):
+    if data == "wallet_country_verify":
+        if not WALLET_COUNTRY_APP_URL.startswith("https://"):
+            edit(cid, mid, "⚠️ التحقق التلقائي لم يُفعّل بعد. يلزم ضبط رابط Mini App الآمن في إعدادات النشر.", [[{"text":"⬅ رجوع","callback_data":"menu_topup"}]])
+            return
+        edit(cid, mid, "🌍 <b>التحقق من دولة الحساب</b>\nاضغط الزر لفتح صفحة التحقق الآمنة.", [[{"text":"🌍 تحقق من الدولة","web_app":{"url":WALLET_COUNTRY_APP_URL}}], [{"text":"⬅ رجوع","callback_data":"menu_topup"}]])
+        return
     if data == "ai_support_end":
         clear_state(uid)
         edit(cid, mid, "✅ تم إنهاء محادثة الدعم الذكي. لو احتجت مساعدة تقدر تفتح الدعم مرة أخرى.", [[{"text":"🏠 القائمة الرئيسية","callback_data":"menu_home"}]])
