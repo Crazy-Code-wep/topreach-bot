@@ -3708,9 +3708,37 @@ def handle_cb(uid, cid, mid, data):
         for i, x in enumerate(lst): kb.append([{"text": f"✅ {esc(x['amount'])} ج - {esc(x['uid'])} - #{x.get('no')}", "callback_data": f"at_ok:{i}"}, {"text": "❌", "callback_data": f"at_no:{i}"}])
         edit(cid, mid, "⏳ <b>شحن معلق:</b>", kb)
     elif data.startswith("at_ok:"):
-        i = int(data[6:]); lst = get_list("topreach:pending_topup"); x = lst.pop(i); save_list("topreach:pending_topup", lst); update_all_topup(x.get("no"), "done"); u = get_user(str(x["uid"])); u["topup"] += x["amount"]; save_user(u); send(str(x["uid"]), f"✅ تم شحن {esc(x['amount'])} ج - طلب #{x.get('no')}"); edit(cid, mid, f"✅ تم الشحن #{x.get('no')}.")
+        try:
+            i = int(data[6:]); lst = get_list("topreach:pending_topup")
+            if i < 0 or i >= len(lst): edit(cid, mid, "طلب الشحن غير موجود أو تمت معالجته."); return
+            x = lst[i]; all_topups = get_list("topreach:all_topups")
+            record = next((z for z in all_topups if str(z.get("no")) == str(x.get("no"))), None)
+            if not record or record.get("status") != "pending":
+                edit(cid, mid, "تمت معالجة طلب الشحن مسبقًا."); return
+            u = get_user(str(x["uid"])); wallet_credit(u, float(x["amount"]), "EGP"); save_user(u)
+            record["status"] = "done"; record["approved_at"] = int(time.time())
+            save_list("topreach:all_topups", all_topups)
+            save_list("topreach:pending_topup", [z for z in lst if str(z.get("no")) != str(x.get("no"))])
+            update_all_topup(x.get("no"), "done")
+            send(str(x["uid"]), f"✅ تم شحن {esc(x['amount'])} EGP - طلب #{x.get('no')}")
+            edit(cid, mid, f"✅ تم الشحن #{x.get('no')}.")
+        except (ValueError, TypeError, KeyError, IndexError) as exc:
+            edit(cid, mid, f"تعذر اعتماد الشحن: {esc(str(exc))}")
     elif data.startswith("at_no:"):
-        i = int(data[6:]); lst = get_list("topreach:pending_topup"); x = lst.pop(i); save_list("topreach:pending_topup", lst); update_all_topup(x.get("no"), "rejected"); edit(cid, mid, f"❌ تم الرفض #{x.get('no')}.")
+        try:
+            i = int(data[6:]); lst = get_list("topreach:pending_topup")
+            if i < 0 or i >= len(lst): edit(cid, mid, "طلب الشحن غير موجود أو تمت معالجته."); return
+            x = lst[i]; all_topups = get_list("topreach:all_topups")
+            record = next((z for z in all_topups if str(z.get("no")) == str(x.get("no"))), None)
+            if not record or record.get("status") != "pending":
+                edit(cid, mid, "تمت معالجة طلب الشحن مسبقًا."); return
+            record["status"] = "rejected"; record["rejected_at"] = int(time.time())
+            save_list("topreach:all_topups", all_topups)
+            save_list("topreach:pending_topup", [z for z in lst if str(z.get("no")) != str(x.get("no"))])
+            update_all_topup(x.get("no"), "rejected")
+            edit(cid, mid, f"❌ تم الرفض #{x.get('no')}.")
+        except (ValueError, TypeError, IndexError) as exc:
+            edit(cid, mid, f"تعذر رفض الشحن: {esc(str(exc))}")
     elif data == "admin_search": save_state(uid, {"step": "search_user"}); edit(cid, mid, "🔍 ابعت ID المستخدم:")
     elif data == "admin_users":
         users = db_get("topreach:users", [])
@@ -4306,7 +4334,10 @@ def handle_text(uid, cid, text):
         if not x or x.get("status") != "processing": clear_state(uid); send(cid,"الطلب غير موجود أو تمت معالجته."); return
         x["actual_cost"]=round(actual,2); x["profit"]=round(float(x.get("total",0))-actual,2); x["status"]="completed"; x["completed_at"]=int(time.time()); save_list("topreach:all_orders",orders)
         pend=get_list("topreach:pending_orders"); pend=[z for z in pend if str(z.get("no"))!=no]; save_list("topreach:pending_orders",pend)
-        u=get_user(str(x["uid"])); u["held"]=max(0,float(u.get("held",0))-float(x.get("total",0))); u.setdefault("orders",[]).append({"name":x["name"],"total":x["total"],"status":"completed","no":x.get("no"),"profit":x["profit"],"currency":x.get("currency","EGP")}); save_user(u)
+u=get_user(str(x["uid"]))
+        wallet_release(u, float(x.get("wallet_total",x.get("total",0)) or 0), x.get("wallet_currency","EGP"), refund=False)
+        u.setdefault("orders",[]).append({"name":x["name"],"total":float(x.get("wallet_total",x.get("total",0)) or 0),"status":"completed","no":x.get("no"),"profit":x["profit"],"currency":x.get("wallet_currency","EGP")})
+        save_user(u)
         clear_state(uid); send(str(x["uid"]),f"✅ اكتمل طلبك #{no} بنجاح! شكرًا لثقتك في TopReach.")
         send(cid,f"✅ اكتمل الطلب #{no}\nالمبيعات: {x['total']} ج\nتكلفة المورد: {actual:.2f} ج\nالربح: {x['profit']:.2f} ج")
         return
