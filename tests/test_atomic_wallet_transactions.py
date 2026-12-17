@@ -794,7 +794,7 @@ class AtomicWalletTransactionTests(unittest.TestCase):
         photo_call = next(call for call in tg.call_args_list if call.args[0] == "sendPhoto")
         self.assertEqual(str(photo_call.args[1]["chat_id"]), str(bot.ADMIN_ID))
         self.assertEqual(photo_call.args[1]["photo"], "telegram-photo-proof-file-id-123")
-        self.assertIn("مراجعة", photo_call.args[1]["caption"])
+        self.assertIn("راجع الصورة", photo_call.args[1]["caption"])
 
         approved = bot.process_topup_admin(topup["no"], "done")
         self.assertTrue(approved["ok"])
