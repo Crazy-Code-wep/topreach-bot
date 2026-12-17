@@ -2670,15 +2670,32 @@ def edit(cid, mid, text, kb=None):
     return sent
 
 # --- Customer language support (Arabic / English) ---
+def ip_default_language(country):
+    return "ar" if str(country or "").upper() == "EG" else "en"
+
+def apply_ip_default_language(user, country):
+    """Set a first-visit language without overwriting explicit or legacy choices."""
+    if not isinstance(user, dict) or user.get("language_source") == "user":
+        return False
+    # Older records have no source marker. Preserve their saved language because
+    # it may be an intentional manual choice that cannot safely be reconstructed.
+    if user.get("language_source") is None and user.get("language") in ("ar", "en"):
+        return False
+    desired = ip_default_language(country)
+    changed = user.get("language") != desired or user.get("language_source") != "ip_default"
+    user["language"] = desired
+    user["language_source"] = "ip_default"
+    return changed
+
 def user_lang(uid):
-    # A saved choice always wins. Otherwise use the verified IP country as the
-    # first-visit default; before secure country verification, keep Arabic.
     user = get_user(str(uid))
+    if user.get("language_source") == "ip_default" and user.get("wallet_country_verified") and user.get("wallet_country"):
+        return ip_default_language(user.get("wallet_country"))
     chosen = user.get("language")
     if chosen in ("ar", "en"):
         return chosen
     if user.get("wallet_country_verified") and user.get("wallet_country"):
-        return "ar" if str(user.get("wallet_country")).upper() == "EG" else "en"
+        return ip_default_language(user.get("wallet_country"))
     return "ar"
 
 def tr_text(value, lang):
@@ -3571,6 +3588,8 @@ def wallet_country_mini_app():
     uid = verified["uid"]
     user = get_user(uid)
     if user.get("wallet_country_verified") and user.get("wallet_country") and user.get("wallet_currency") in ("EGP","USD"):
+        if apply_ip_default_language(user, user.get("wallet_country")):
+            save_user(user)
         return jsonify({"ok":True,"country":user["wallet_country"],"currency":user["wallet_currency"],"already_verified":True})
     country = lookup_ip_country(vercel_client_country())
     if not country:
@@ -3579,9 +3598,8 @@ def wallet_country_mini_app():
     user["wallet_country"] = country
     user["wallet_country_verified"] = True
     user["wallet_currency"] = currency
-    # Set the IP-based language only once; never overwrite a user's saved choice.
-    if user.get("language") not in ("ar", "en"):
-        user["language"] = "ar" if country == "EG" else "en"
+    # Apply the country default only when no explicit or legacy language choice exists.
+    apply_ip_default_language(user, country)
     user["wallet_country_verified_at"] = int(time.time())
     user["wallet_country_source"] = "vercel_ip_geoip"
     save_user(user)
@@ -3896,6 +3914,7 @@ def handle_cb(uid, cid, mid, data):
             return
         account = get_user(uid)
         account["language"] = chosen
+        account["language_source"] = "user"
         save_user(account)
         edit(cid, mid,
              "✅ تم تغيير اللغة إلى العربية." if chosen == "ar" else "✅ Language changed to English.",
