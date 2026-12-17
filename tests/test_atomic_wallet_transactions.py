@@ -368,6 +368,44 @@ class AtomicWalletTransactionTests(unittest.TestCase):
         self.assertEqual(self._list("topreach:pending_topup"), [])
         self.assertEqual(self._list("topreach:all_topups"), [])
 
+
+    def test_topup_approval_requires_verified_matching_wallet_currency(self):
+        topup = {
+            "uid": self.uid, "amount": 3.0, "currency": "USD",
+            "method": "Binance", "network": "TestNet",
+            "transaction_id": "test-tx-unverified-123", "status": "pending",
+        }
+        created = bot.create_topup_atomic(topup, "binance:unverified", "binance:test-tx-unverified-123")
+        no = created["topup"]["no"]
+
+        user = self._user()
+        user["wallet_country_verified"] = False
+        self.client.set(f"topreach:user:{self.uid}", json.dumps(user))
+        result = bot.process_topup_admin(no, "done")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["code"], "wallet_country_or_currency_unverified")
+        self.assertEqual(self._user()["wallets"]["USD"]["available"], 10.0)
+        self.assertEqual(self._list("topreach:pending_topup")[0]["status"], "pending")
+
+    def test_topup_approval_rejects_currency_mismatch(self):
+        topup = {
+            "uid": self.uid, "amount": 3.0, "currency": "USD",
+            "method": "Binance", "network": "TestNet",
+            "transaction_id": "test-tx-currency-mismatch-123", "status": "pending",
+        }
+        created = bot.create_topup_atomic(topup, "binance:mismatch", "binance:test-tx-currency-mismatch-123")
+        no = created["topup"]["no"]
+
+        user = self._user()
+        user["wallet_currency"] = "EGP"
+        self.client.set(f"topreach:user:{self.uid}", json.dumps(user))
+        result = bot.process_topup_admin(no, "done")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["code"], "wallet_country_or_currency_unverified")
+        self.assertEqual(self._user()["wallets"]["USD"]["available"], 10.0)
+        self.assertEqual(self._user()["wallets"]["EGP"]["available"], 0.0)
+        self.assertEqual(self._list("topreach:pending_topup")[0]["status"], "pending")
+
     def test_rejected_topup_never_credits_wallet(self):
         topup = {
             "uid": self.uid,
