@@ -3301,7 +3301,7 @@ def customer_smm_api():
                         print("[SUPPLIER_ORDER_ALREADY_ATTACHED] " + str(no), flush=True)
                 except Exception as update_exc:
                     print("[SUPPLIER_SUBMISSION_STATE_ERROR] {} {}".format(no, type(update_exc).__name__), flush=True)
-        send(ADMIN_ID, f"🌐 <b>طلب API جديد #{no}</b>\nالمستخدم: <code>{esc(uid)}</code>\nالخدمة: {esc(item.get('name'))}\nالكمية: {qty}\nالإجمالي: {total:.2f} ج")
+        send(ADMIN_ID, f"🌐 <b>طلب API جديد #{no}</b>\nالمستخدم: <code>{esc(uid)}</code>\nالخدمة: {esc(item.get('name'))}\nالكمية: {qty}\nالإجمالي: {esc(wallet_money(total_currency, wallet_cur))}")
         return jsonify({"order": no, "charge": total_currency, "currency": user_currency(uid)}), 200
 
     if action == "refill_status":
@@ -4801,7 +4801,7 @@ def handle_cb(uid, cid, mid, data):
         else:
             if s.get("supplier") == "smmxserver" and service_provider_kind(s) == "unsupported":
                 send(ADMIN_ID, f"⚠️ الخدمة #{esc(s.get('supplier_service_id'))} من نوع {esc(s.get('provider_type'))} غير مدعومة تلقائيًا ببيانات Add Order المتاحة. الطلب محفوظ للتنفيذ اليدوي.")
-            send(ADMIN_ID, f"📦 <b>طلب تزويد جديد #{no}</b>\n\n🛒 {esc(s['name'])}\n🔑 كود الخدمة لدى المزود: <code>{esc(s.get('supplier_service_id') or 'غير مربوط')}</code>\n🔗 {esc(st['link'])}\n📊 {esc(st['qty'])}\n💰 {esc(total)} ج\n🆔 {esc(uid)}")
+            send(ADMIN_ID, f"📦 <b>طلب تزويد جديد #{no}</b>\n\n🛒 {esc(s['name'])}\n🔑 كود الخدمة لدى المزود: <code>{esc(s.get('supplier_service_id') or 'غير مربوط')}</code>\n🔗 {esc(st['link'])}\n📊 {esc(st['qty'])}\n💰 {esc(wallet_money(wallet_total, cur))}\n🆔 {esc(uid)}")
     elif data == "cancel_order": clear_state(uid); edit(cid, mid, "❌ اتلغى الطلب.")
 def ai_support_reply(uid, cid, user_text):
     """Free-tier AI support. It can explain policies but cannot change balances or orders."""
