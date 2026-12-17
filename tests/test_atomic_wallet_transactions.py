@@ -494,6 +494,57 @@ class AtomicWalletTransactionTests(unittest.TestCase):
             self.assertEqual(row["actual_cost"], 23.75)
 
 
+    def _local_cash_topup(self, method="فودافون كاش", proof="123456789", amount=75.0):
+        user = self._user()
+        user["wallet_country"] = "EG"
+        user["wallet_country_verified"] = True
+        user["wallet_currency"] = "EGP"
+        self.client.set(f"topreach:user:{self.uid}", json.dumps(user))
+        topup = {
+            "uid": self.uid, "amount": amount, "currency": "EGP",
+            "method": method, "proof": proof, "status": "pending",
+        }
+        return bot.create_topup_atomic(
+            topup, f"local:{method}:{proof}", f"local:{method}:{proof}"
+        )
+
+    def test_vodafone_cash_approval_credits_verified_egp_wallet_once(self):
+        created = self._local_cash_topup()
+        self.assertTrue(created["ok"])
+        no = created["topup"]["no"]
+
+        approved = bot.process_topup_admin(no, "done")
+        self.assertTrue(approved["ok"])
+        self.assertEqual(self._user()["wallets"]["EGP"]["available"], 75.0)
+        self.assertEqual(self._user()["wallets"]["USD"]["available"], 10.0)
+        self.assertEqual(self._list("topreach:pending_topup"), [])
+        self.assertEqual(self._list("topreach:all_topups")[0]["status"], "done")
+
+        repeated = bot.process_topup_admin(no, "done")
+        self.assertFalse(repeated["ok"])
+        self.assertEqual(self._user()["wallets"]["EGP"]["available"], 75.0)
+
+    def test_etisalat_cash_rejection_does_not_credit_wallet(self):
+        created = self._local_cash_topup(method="اتصالات كاش", proof="ET-123456789", amount=120.0)
+        self.assertTrue(created["ok"])
+        no = created["topup"]["no"]
+
+        rejected = bot.process_topup_admin(no, "rejected")
+        self.assertTrue(rejected["ok"])
+        self.assertEqual(self._user()["wallets"]["EGP"]["available"], 0.0)
+        self.assertEqual(self._user()["wallets"]["USD"]["available"], 10.0)
+        self.assertEqual(self._list("topreach:pending_topup"), [])
+        self.assertEqual(self._list("topreach:all_topups")[0]["status"], "rejected")
+
+    def test_local_cash_approval_rejects_missing_or_short_payment_proof(self):
+        created = self._local_cash_topup(proof="1234")
+        self.assertTrue(created["ok"])
+        result = bot.process_topup_admin(created["topup"]["no"], "done")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["code"], "invalid_local_payment_reference")
+        self.assertEqual(self._user()["wallets"]["EGP"]["available"], 0.0)
+        self.assertEqual(self._list("topreach:pending_topup")[0]["status"], "pending")
+
 if __name__ == "__main__":
     unittest.main()
 
