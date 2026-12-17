@@ -844,15 +844,29 @@ def clear_state(uid):
 def get_list(k):
     v = db_get(k, [])
     return v if isinstance(v, list) else []
-def save_list(k, v): db_set(k, v)
+def save_list(k, v):
+    # Financial queues must never report success when Redis persistence failed.
+    if k in ("topreach:pending_orders", "topreach:pending_topup",
+             "topreach:all_orders", "topreach:all_topups"):
+        db_set_strict(k, v)
+    else:
+        db_set(k, v)
+
 def next_no():
-    c = db_get("topreach:counter", 0)
-    try: c = int(c)
-    except: c = 0
-    c += 1
-    if c <= 0: c = 1
-    db_set("topreach:counter", c)
-    return c
+    # Redis INCR is atomic across concurrent webhook/server instances.
+    global REDIS_DOWN
+    if not redis or REDIS_DOWN:
+        raise RuntimeError("Database connection is unavailable; order numbering refused.")
+    try:
+        number = int(redis.incr("topreach:counter"))
+        if number <= 0:
+            raise RuntimeError("Invalid order counter.")
+        MEM["topreach:counter"] = number
+        MEM_TS["topreach:counter"] = time.monotonic()
+        return number
+    except Exception:
+        REDIS_DOWN = True
+        raise
 def ensure_numbers():
     changed = False
     for key in ["topreach:pending_orders", "topreach:pending_topup", "topreach:all_orders", "topreach:all_topups"]:
