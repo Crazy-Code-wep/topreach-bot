@@ -3776,6 +3776,16 @@ def broadcast_send_batch(cid, campaign):
         send(cid, f"✅ <b>انتهى إرسال الرسالة الجماعية</b>\n\n👥 إجمالي المستخدمين: {len(users)}\n✅ تم الإرسال بنجاح: {sent_count}\n⚠️ تعذّر الإرسال: {failed_count}", [[{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}]])
 
 def handle_cb(uid, cid, mid, data):
+    # Enforce permissions at the callback handler, not only by hiding admin buttons.
+    # Telegram callback_data can be forged or replayed by any user.
+    if data == "admin_topup" or data.startswith(("at_ok:", "at_no:")):
+        if not has_perm(uid, "topup"):
+            edit(cid, mid, "❌ غير مسموح. إدارة الشحن متاحة للمشرفين المصرح لهم فقط.")
+            return
+    if data == "admin_orders" or data.startswith("ao_"):
+        if not has_perm(uid, "orders"):
+            edit(cid, mid, "❌ غير مسموح. إدارة الطلبات متاحة للمشرفين المصرح لهم فقط.")
+            return
     if data == "wallet_country_verify":
         if not WALLET_COUNTRY_APP_URL.startswith("https://"):
             edit(cid, mid, "⚠️ التحقق التلقائي لم يُفعّل بعد. يلزم ضبط رابط Mini App الآمن في إعدادات النشر.", [[{"text":"⬅ رجوع","callback_data":"menu_topup"}]])
