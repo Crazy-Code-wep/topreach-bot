@@ -1094,6 +1094,70 @@ return cjson.encode({ok=true,order=target,uid=ARGV[2],wallet_currency=currency,w
         raise
 
 
+def mark_order_processing_atomic(no, uid):
+    """Move a manually handled or recoverable supplier order to processing atomically."""
+    global REDIS_DOWN
+    if not redis or REDIS_DOWN:
+        raise RuntimeError("قاعدة البيانات غير متاحة؛ لم يتم تغيير حالة الطلب.")
+    script = r'''
+local all_raw = redis.call('GET', KEYS[1])
+local pending_raw = redis.call('GET', KEYS[2])
+if not all_raw then return cjson.encode({ok=false,code='order_list_missing'}) end
+local all = cjson.decode(all_raw)
+local pending = pending_raw and cjson.decode(pending_raw) or {}
+local target = nil
+for _, item in ipairs(all) do
+  if tostring(item.no) == ARGV[1] then target = item; break end
+end
+if not target or tostring(target.uid or '') ~= ARGV[2] then
+  return cjson.encode({ok=false,code='order_missing'})
+end
+if target.status ~= 'pending' and target.status ~= 'waiting_supplier' then
+  return cjson.encode({ok=false,code='invalid_order_status'})
+end
+local supplier = tostring(target.supplier or '')
+local supplier_id = tostring(target.supplier_order_id or '')
+if supplier == 'smmxserver' and supplier_id == '' then
+  return cjson.encode({ok=false,code='supplier_submission_unconfirmed'})
+end
+if target.status == 'pending' and supplier ~= '' and supplier ~= 'manual' then
+  return cjson.encode({ok=false,code='supplier_submission_unconfirmed'})
+end
+target.status = 'processing'
+target.sent_to_supplier_at = tonumber(ARGV[3])
+for _, item in ipairs(pending) do
+  if tostring(item.no) == ARGV[1] and tostring(item.uid or '') == ARGV[2] then
+    item.status = 'processing'
+    item.sent_to_supplier_at = tonumber(ARGV[3])
+  end
+end
+redis.call('SET', KEYS[1], cjson.encode(all))
+redis.call('SET', KEYS[2], (#pending == 0) and '[]' or cjson.encode(pending))
+return cjson.encode({ok=true,order=target})
+'''
+    try:
+        raw = redis.eval(
+            script,
+            keys=["topreach:all_orders", "topreach:pending_orders"],
+            args=[str(no), str(uid), str(int(time.time()))],
+        )
+        if isinstance(raw, bytes):
+            raw = raw.decode("utf-8")
+        result = json.loads(raw) if isinstance(raw, str) else raw
+        if not isinstance(result, dict) or not result.get("ok"):
+            return result if isinstance(result, dict) else {"ok": False, "code": "invalid_response"}
+        for key in ("topreach:all_orders", "topreach:pending_orders"):
+            value = _db_backend_get(key)
+            if isinstance(value, bytes):
+                value = value.decode("utf-8")
+            MEM[key] = json.loads(value) if value else []
+            MEM_TS[key] = time.monotonic()
+        return result
+    except Exception:
+        REDIS_DOWN = True
+        raise
+
+
 def update_supplier_submission_atomic(no, uid, outcome, supplier_order_id="", actual_cost=None, error=None):
     """Atomically attach a supplier order ID or mark an ambiguous submission."""
     global REDIS_DOWN
@@ -4012,15 +4076,24 @@ def handle_cb(uid, cid, mid, data):
             order_text += "\n\n⚠️ نتيجة إرسال الطلب للمورد غير مؤكدة. راجع لوحة SMMXServer قبل تغيير الحالة أو رد الرصيد؛ المبلغ سيظل محجوزًا."
         edit(cid, mid, order_text, kb)
     elif data.startswith("ao_proc:"):
-        no=data[8:]; orders=get_list("topreach:all_orders"); x=next((z for z in orders if str(z.get('no'))==no),None)
-        if not x or x.get("status") != "pending":
-            edit(cid,mid,"لا يمكن تغيير حالة الطلب. الطلبات ذات إرسال المورد غير المؤكد تظل محجوزة حتى مراجعة المورد."); return
-        x["status"]="processing"; x["sent_to_supplier_at"]=int(time.time()); save_list("topreach:all_orders",orders)
-        pend=get_list("topreach:pending_orders")
-        for po in pend:
-            if str(po.get("no"))==no: po["status"]="processing"
-        save_list("topreach:pending_orders",pend)
-        send(str(x["uid"]),f"🔄 طلبك #{no} قيد التنفيذ الآن.")
+        no=data[8:]
+        orders=get_list("topreach:all_orders")
+        x=next((z for z in orders if str(z.get("no"))==no),None)
+        if not x:
+            edit(cid,mid,"الطلب غير موجود."); return
+        try:
+            changed=mark_order_processing_atomic(no, x.get("uid"))
+        except Exception:
+            edit(cid,mid,"⚠️ تعذر تحديث حالة الطلب بسبب مشكلة في قاعدة البيانات. لم يتم تأكيد التغيير."); return
+        if not changed.get("ok"):
+            messages = {
+                "supplier_submission_unconfirmed": "⚠️ لا يمكن تأكيد التنفيذ قبل التأكد من تسجيل الطلب لدى المورد.",
+                "invalid_order_status": "لا يمكن تغيير حالة الطلب؛ ربما تمت معالجته بالفعل.",
+                "order_missing": "الطلب غير موجود أو لم يعد متاحًا.",
+            }
+            edit(cid,mid,messages.get(changed.get("code"),"تعذر تحديث حالة الطلب.")); return
+        order=changed["order"]
+        send(str(order["uid"]),f"🔄 طلبك #{no} قيد التنفيذ الآن.")
         edit(cid,mid,"✅ تم تحديث الطلب إلى قيد التنفيذ.",[[{"text":"⬅ الطلب", "callback_data":f"ao_view:{no}"}]])
     elif data.startswith("ao_api_status:"):
         no=data.split(":",1)[1]; orders=get_list("topreach:all_orders"); x=next((z for z in orders if str(z.get("no"))==no),None)
