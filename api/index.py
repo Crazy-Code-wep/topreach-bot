@@ -1664,8 +1664,6 @@ def order_amounts(item, quantity, currency="EGP", api=False):
     wallet_total = round(unit_price * float(quantity) / 1000.0, 2)
     if currency == "USD":
         fx = currency_fx_rate()
-        if fx <= 0:
-            raise ValueError("USD exchange rate is unavailable.")
         # For SMMX USD-priced services, use the same supplier FX as actual-cost
         # accounting. Manual EGP-cost services use the unmarked market FX.
         if float(item.get("supplier_rate_usd", 0) or 0) > 0:
