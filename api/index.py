@@ -4364,7 +4364,7 @@ def handle_cb(uid, cid, mid, data):
         kb = []
         key = __import__("hashlib").sha1((str(pl) + "\0" + str(sub)).encode("utf-8")).hexdigest()[:12]
         for item in chunk:
-            shown_price = money(item.get("price", 0), user_currency(uid))
+            shown_price = wallet_money(service_unit_price(item, user_currency(uid)), user_currency(uid))
             kb.append([{"text": f"{plat_emoji(pl)} {esc(item['name'])} - {esc(shown_price)} / 1000", "callback_data": f"servp:{item['id']}|{page}"}])
 
         if total_pages > 1:
@@ -4437,7 +4437,7 @@ def handle_cb(uid, cid, mid, data):
             return
         ord_obj = created["order"]
         no = ord_obj["no"]
-        clear_state(uid); edit(cid, mid, f"⏳ <b>تم استلام طلبك #{no} بنجاح، وجارٍ تجهيز طلبك.</b>\\n\\n🛒 {esc(s['name'])}\\n🔗 {esc(st['link'])}\\n📊 الكمية: {esc(st['qty'])}\\n💰 المبلغ المحجوز: {esc(money(total, cur))}")
+        clear_state(uid); edit(cid, mid, f"⏳ <b>تم استلام طلبك #{no} بنجاح، وجارٍ تجهيز طلبك.</b>\\n\\n🛒 {esc(s['name'])}\\n🔗 {esc(st['link'])}\\n📊 الكمية: {esc(st['qty'])}\\n💰 المبلغ المحجوز: {esc(wallet_money(wallet_total, cur))}")
         cfg=supplier_cfg()
         if cfg.get("mode")=="automatic" and s.get("supplier")=="smmxserver" and s.get("api_enabled") and s.get("supplier_service_id") and service_provider_kind(s) in ("default", "custom_comments"):
             try:
@@ -4538,14 +4538,14 @@ def ai_support_reply(uid, cid, user_text):
                 "طلب #" + str(row.get("no", "غير محدد")) +
                 " | الخدمة: " + str(row.get("name", "غير محددة"))[:80] +
                 " | الحالة: " + str(row.get("status", "غير محددة")) +
-                " | الإجمالي: " + str(row.get("total", "غير محدد")) + " " + str(row.get("currency", currency))
+                " | الإجمالي: " + str(row.get("wallet_total", row.get("total", "غير محدد"))) + " " + str(row.get("wallet_currency", row.get("currency", currency)))
             )
         for row in pending_orders:
             if not any(str(x.get("no")) == str(row.get("no")) for x in recent_rows):
                 order_lines.append(
                     "طلب معلق #" + str(row.get("no", "غير محدد")) +
                     " | الخدمة: " + str(row.get("name", "غير محددة"))[:80] +
-                    " | الإجمالي: " + str(row.get("total", "غير محدد")) + " " + str(row.get("currency", currency))
+                    " | الإجمالي: " + str(row.get("wallet_total", row.get("total", "غير محدد"))) + " " + str(row.get("wallet_currency", row.get("currency", currency)))
                 )
         def display_balance(value):
             try:
@@ -4558,8 +4558,8 @@ def ai_support_reply(uid, cid, user_text):
 
         customer_context = (
             "\\n\\nبيانات موثوقة للعميل الحالي فقط (للقراءة فقط):" +
-            "\\nالرصيد المتاح: " + display_balance(account.get("topup", 0)) + " " + str(currency) +
-            "\\nالرصيد المحجوز: " + display_balance(account.get("held", 0)) + " " + str(currency) +
+            "\\nالرصيد المتاح: " + display_balance(wallet_balance(account, currency, "available")) + " " + str(currency) +
+            "\\nالرصيد المحجوز: " + display_balance(wallet_balance(account, currency, "held")) + " " + str(currency) +
             "\\nطلبات العميل الأخيرة:\\n" + ("\\n".join(order_lines) if order_lines else "لا توجد طلبات مسجلة في السجلات المتاحة.")
         )
         system_prompt += customer_context
