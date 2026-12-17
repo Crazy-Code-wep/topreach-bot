@@ -670,6 +670,10 @@ def is_verified_egyptian(uid):
     user = get_user(str(uid))
     return bool(user.get("wallet_country_verified") and str(user.get("wallet_country") or "").upper() == "EG" and user.get("wallet_currency") == "EGP")
 
+def has_verified_wallet_country(uid):
+    user = get_user(str(uid))
+    return bool(user.get("wallet_country_verified") and user.get("wallet_country") and user.get("wallet_currency") in ("EGP", "USD"))
+
 def egypt_topup_unavailable_text():
     return "وسائل Vodafone Cash وEtisalat Cash متاحة للحسابات المصرية بعد التحقق من الدولة. افتح إعداد الدولة أولًا؛ لن نعرض وسائل دفع محلية لحساب غير موثّق."
 def currency_fx_rate():
@@ -2881,6 +2885,8 @@ def customer_smm_api():
     uid, user = found
     action = str(payload.get("action", "")).strip().lower()
     services = get_services()
+    if action in ("services", "balance", "add") and not has_verified_wallet_country(uid):
+        return api_json_error("Verify your country in the TopReach Telegram bot before using wallet or order API actions", 403)
 
     if action == "services":
         result = []
@@ -2963,7 +2969,7 @@ def customer_smm_api():
             "api_enabled": False, "supplier_order_id": "", "status": "pending",
             "api_source": True, "api_client_order_id": client_ref,
             "api_unit_price_per_1000": unit_price, "currency": wallet_cur, "wallet_currency": wallet_cur,
-            "wallet_total": total_currency, "api_total_currency": total_currency, "pricing_tier": "reseller_25pct_min_1_5"
+            "wallet_total": total_currency, "api_total_currency": total_currency, "pricing_tier": "api_fixed_markup_usd_0_05" if wallet_cur == "USD" else "api_fixed_markup_egp_2"
         }
         idem = "api:" + client_ref if client_ref else "api-call:" + str(time.time_ns())
         created = create_order_atomic(uid, order, idem)
@@ -3353,6 +3359,11 @@ def handle_cb(uid, cid, mid, data):
             edit(cid, mid, "⚠️ التحقق التلقائي لم يُفعّل بعد. يلزم ضبط رابط Mini App الآمن في إعدادات النشر.", [[{"text":"⬅ رجوع","callback_data":"menu_topup"}]])
             return
         edit(cid, mid, "🌍 <b>التحقق من دولة الحساب</b>\nاضغط الزر لفتح صفحة التحقق الآمنة.", [[{"text":"🌍 تحقق من الدولة","web_app":{"url":WALLET_COUNTRY_APP_URL}}], [{"text":"⬅ رجوع","callback_data":"menu_topup"}]])
+        return
+    if (not is_admin(uid) and not has_verified_wallet_country(uid)
+            and (data in ("menu_home", "menu_services", "menu_shop", "usrsearch_start")
+                 or data.startswith(("plats_page:", "platp:", "plat:", "sub:", "sub_page:", "subk:", "subp:", "serv:", "servp:", "buy:", "usrsearch_")))):
+        edit(cid, mid, "🌍 لازم نتحقق من دولة حسابك الأول علشان نعرض الأسعار بعملة صحيحة ونحمي رصيدك.", [[{"text":"🌍 تحقق من الدولة","callback_data":"wallet_country_verify"}], [{"text":"⬅ القائمة الرئيسية","callback_data":"menu_topup"}]])
         return
     if data == "ai_support_end":
         clear_state(uid)
@@ -4420,6 +4431,9 @@ def handle_cb(uid, cid, mid, data):
         if st.get("step") != "order_confirm": edit(cid, mid, "الطلب انتهى."); return
         s = next((x for x in get_services() if x["id"] == st["sid"]), None)
         if not s or s.get("hidden"): edit(cid, mid, "الخدمة مش موجودة."); return
+        if not has_verified_wallet_country(uid):
+            edit(cid, mid, "🌍 لازم نتحقق من دولة حسابك الأول علشان نحدد عملة المحفظة والسعر الصحيح.", [[{"text":"🌍 تحقق من الدولة","callback_data":"wallet_country_verify"}]])
+            return
         cur = user_currency(uid)
         total, wallet_total, _unit_price = order_amounts(s, st["qty"], cur, api=False)
         ord_obj = {"uid": uid, "sid": st["sid"], "name": s["name"], "link": st["link"], "qty": st["qty"], "total": total,
