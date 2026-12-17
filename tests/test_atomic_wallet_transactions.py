@@ -596,5 +596,51 @@ class AtomicWalletTransactionTests(unittest.TestCase):
         self.assertEqual(self._user()["wallets"]["USD"]["held"], 1.0)
 
 
+    def test_topup_approval_rejects_pending_and_archive_record_mismatches(self):
+        for field in ("method", "network", "transaction_id", "proof"):
+            with self.subTest(field=field):
+                self._write_user(10.0)
+                topup = {
+                    "uid": self.uid, "amount": 5.0, "currency": "USD",
+                    "method": "Binance", "network": "BEP20",
+                    "transaction_id": f"mismatch-{field}-transaction-123",
+                    "proof": "original-proof", "status": "pending",
+                }
+                created = bot.create_topup_atomic(
+                    topup, f"mismatch-idem-{field}", f"mismatch-ref-{field}"
+                )
+                self.assertTrue(created["ok"])
+                rows = self._list("topreach:all_topups")
+                rows[0][field] = "tampered-value"
+                self.client.set("topreach:all_topups", json.dumps(rows))
+
+                result = bot.process_topup_admin(created["topup"]["no"], "done")
+                self.assertFalse(result["ok"])
+                self.assertEqual(result["code"], "topup_records_mismatch")
+                self.assertEqual(self._user()["wallets"]["USD"]["available"], 10.0)
+                self.assertEqual(self._list("topreach:pending_topup")[0]["status"], "pending")
+
+    def test_binance_topup_approval_rejects_missing_network_or_transaction_id(self):
+        for field in ("network", "transaction_id"):
+            with self.subTest(field=field):
+                self._write_user(10.0)
+                topup = {
+                    "uid": self.uid, "amount": 5.0, "currency": "USD",
+                    "method": "Binance", "network": "BEP20",
+                    "transaction_id": f"missing-{field}-transaction-123",
+                    "status": "pending",
+                }
+                topup[field] = ""
+                created = bot.create_topup_atomic(
+                    topup, f"missing-idem-{field}", f"missing-ref-{field}"
+                )
+                self.assertTrue(created["ok"])
+                result = bot.process_topup_admin(created["topup"]["no"], "done")
+                self.assertFalse(result["ok"])
+                self.assertEqual(result["code"], "invalid_binance_reference")
+                self.assertEqual(self._user()["wallets"]["USD"]["available"], 10.0)
+                self.assertEqual(self._list("topreach:pending_topup")[0]["status"], "pending")
+
+
 if __name__ == "__main__":
     unittest.main()
