@@ -4879,7 +4879,7 @@ def handle_cb(uid, cid, mid, data):
                 if x.get("proof_file_id"):
                     photo_caption = f"إثبات تحويل Binance لطلب #{x.get('no')} | العميل {x.get('uid')} | {x.get('amount')} {cur}"
                     if proof_caption:
-                        photo_caption += "\\nتعليق العميل: " + proof_caption[:250]
+                        photo_caption += "\nتعليق العميل: " + proof_caption[:250]
                     tg("sendPhoto",{"chat_id":str(cid),"photo":x.get("proof_file_id"),"caption":photo_caption})
             else:
                 details.append(f"\n📱 <b>{esc(method)} | شحن #{x.get('no')}</b>\n👤 العميل: <code>{esc(x.get('uid'))}</code>\n💰 المبلغ: {esc(x.get('amount'))} {cur}\n🔑 كود العملية: <code>{esc(x.get('proof'))}</code>")
