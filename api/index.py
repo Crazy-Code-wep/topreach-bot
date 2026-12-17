@@ -4118,9 +4118,14 @@ def handle_cb(uid, cid, mid, data):
             if not isinstance(info,dict) or info.get("error"): raise ValueError(info.get("error","استجابة حالة غير مفهومة") if isinstance(info,dict) else "استجابة غير مفهومة")
             supplier_status=str(info.get("status","Unknown")); x["supplier_status"]=supplier_status
             try:
-                usd=float(info.get("charge",0) or 0); fx=float(supplier_cfg().get("usd_egp",0) or 0)
-                if usd>=0 and fx>0: x["actual_cost"]=round(usd*fx,2)
-            except: pass
+            if isinstance(info, dict) and info.get("charge") is not None:
+                try:
+                    supplier_charge_usd = float(info.get("charge"))
+                    fx = float(supplier_cfg().get("usd_egp",0) or 0)
+                    if supplier_charge_usd >= 0 and fx > 0:
+                        x["actual_cost"] = round(supplier_charge_usd * fx, 2)
+                except (TypeError, ValueError, OverflowError):
+                    pass
             if supplier_status.strip().lower() in ("completed","complete"):
                 actual=float(x.get("actual_cost") or 0)
                 settled = settle_order_atomic(no, "completed", actual_cost=actual)
