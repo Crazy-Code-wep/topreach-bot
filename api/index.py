@@ -969,6 +969,12 @@ if action ~= 'completed' then
   target.profit = 0
   target.refunded_at = tonumber(ARGV[4])
   target.refund_reason = ARGV[5]
+  if type(user.orders) ~= 'table' then user.orders = {} end
+  local found = false
+  for _, summary in ipairs(user.orders) do
+    if tostring(summary.no) == ARGV[1] then summary.status='refunded'; summary.refund_reason=ARGV[5]; found=true; break end
+  end
+  if not found then table.insert(user.orders, {name=target.name,total=amount,status='refunded',no=target.no,currency=currency,refund_reason=ARGV[5]}) end
 else
   local cost = tonumber(ARGV[6])
   if not cost or cost < 0 then return cjson.encode({ok=false,code='invalid_actual_cost'}) end
@@ -1764,7 +1770,7 @@ def unmatched_local_services():
     ]
 
 def refund_pending_orders_for_removed_services(removed_service_ids):
-    """Refund queued orders whose SMMXServer service disappeared; never refund submitted orders."""
+    """Atomically refund only untouched pending orders for removed provider services."""
     removed_ids = {str(x).strip() for x in removed_service_ids if str(x).strip()}
     if not removed_ids:
         return 0
@@ -1772,8 +1778,6 @@ def refund_pending_orders_for_removed_services(removed_service_ids):
     all_orders = get_list("topreach:all_orders")
     all_by_no = {str(x.get("no")): x for x in all_orders if isinstance(x, dict) and x.get("no") is not None}
     refunded = 0
-    refunded_nos = set()
-    notifications = []
     for queued in pending:
         if not isinstance(queued, dict):
             continue
@@ -1781,12 +1785,8 @@ def refund_pending_orders_for_removed_services(removed_service_ids):
         order = all_by_no.get(no, queued)
         sid = str(order.get("supplier_service_id") or queued.get("supplier_service_id") or "").strip()
         status = str(order.get("status") or queued.get("status") or "").strip().lower()
-        # Only untouched queue entries are safe to refund. Submitted/processing
-        # orders may still be running at the supplier, even if their product vanished.
-        if (not no or sid not in removed_ids
-                or order.get("supplier") != "smmxserver"
-                or status != "pending"
-                or str(order.get("supplier_order_id") or "").strip()):
+        if (not no or sid not in removed_ids or order.get("supplier") != "smmxserver"
+                or status != "pending" or str(order.get("supplier_order_id") or "").strip()):
             continue
         uid = str(order.get("uid") or queued.get("uid") or "").strip()
         if not uid:
@@ -1797,55 +1797,16 @@ def refund_pending_orders_for_removed_services(removed_service_ids):
             amount = 0.0
         if amount <= 0:
             raise RuntimeError("تعذر استرداد الطلب #{}: مبلغ الطلب غير صالح؛ أوقفنا حذف الخدمات لحماية الرصيد.".format(no))
-        user = get_user(uid)
-        refund_ids = user.get("service_removed_refunds", [])
-        if not isinstance(refund_ids, list):
-            refund_ids = []
-        if no not in {str(x) for x in refund_ids}:
-            try:
-                wallet_release(user, float(order.get("wallet_total", amount) or amount), order.get("wallet_currency", "EGP"), refund=True)
-            except ValueError as exc:
-                raise RuntimeError("تعذر استرداد الطلب #{} من المحفظة المحجوزة: {}".format(no, exc))
-            refund_ids.append(no)
-            user["service_removed_refunds"] = refund_ids[-5000:]
-            rows = user.get("orders", [])
-            if not isinstance(rows, list):
-                rows = []
-            summary = next((x for x in rows if isinstance(x, dict) and str(x.get("no")) == no), None)
-            if summary:
-                summary.update({"status": "refunded", "refund_reason": "supplier_service_removed"})
-            else:
-                rows.append({
-                    "no": order.get("no"), "name": order.get("name", "خدمة محذوفة"),
-                    "total": amount, "status": "refunded",
-                    "currency": order.get("currency", "EGP"),
-                    "refund_reason": "supplier_service_removed"
-                })
-            user["orders"] = rows
-            save_user(user)
-        for row in all_orders:
-            if isinstance(row, dict) and str(row.get("no")) == no:
-                row["status"] = "refunded_service_removed"
-                row["profit"] = 0
-                row["refund_reason"] = "supplier_service_removed"
-                row["refunded_at"] = int(time.time())
-        refunded_nos.add(no)
+        settled = settle_order_atomic(no, "refunded_service_removed", reason="supplier_service_removed")
+        if not settled.get("ok"):
+            raise RuntimeError("تعذر استرداد الطلب #{} ذريًا: {}. أوقفنا حذف الخدمات لحماية الرصيد.".format(no, settled.get("code", "unknown")))
+        wallet_amount = float(settled.get("wallet_total", order.get("wallet_total", amount)) or amount)
+        wallet_currency = str(settled.get("wallet_currency", order.get("wallet_currency", "EGP")))
         refunded += 1
-        notifications.append((uid, no, amount, str(order.get("currency") or "EGP")))
-    if refunded_nos:
-        save_list("topreach:all_orders", all_orders)
-        save_list("topreach:pending_orders", [
-            x for x in pending
-            if not (isinstance(x, dict) and str(x.get("no") or "") in refunded_nos)
-        ])
-        for uid, no, amount, currency in notifications:
-            try:
-                send(uid,
-                     "⚠️ تم إلغاء طلبك #{} لأن الخدمة حُذفت من المورد.\n"
-                     "↩️ تم فك حجز المبلغ وإرجاع {} إلى رصيدك في TopReach.".format(
-                         no, money(amount, currency)))
-            except Exception as exc:
-                print("[SERVICE_REMOVED_REFUND_NOTIFY_ERROR] {} {}".format(no, type(exc).__name__), flush=True)
+        try:
+            send(uid, "⚠️ تم إلغاء طلبك #{} لأن الخدمة حُذفت من المورد.\\n↩️ تم فك حجز المبلغ وإرجاع {} إلى رصيدك في TopReach.".format(no, wallet_money(wallet_amount, wallet_currency)))
+        except Exception as exc:
+            print("[SERVICE_REMOVED_REFUND_NOTIFY_ERROR] {} {}".format(no, type(exc).__name__), flush=True)
     return refunded
 
 def import_all_supplier_services(replace_all=False):
