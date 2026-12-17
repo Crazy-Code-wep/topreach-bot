@@ -838,6 +838,181 @@ return 1
         REDIS_DOWN = True
         raise
 
+
+def create_order_atomic(uid, order_data, idempotency_key):
+    """Create a pending order and reserve wallet funds in one Redis transaction."""
+    global REDIS_DOWN
+    if not redis or REDIS_DOWN:
+        raise RuntimeError("قاعدة البيانات غير متاحة؛ لم يتم إنشاء الطلب أو حجز الرصيد.")
+    uid = str(uid)
+    idem_key = "topreach:order_confirm:" + uid + ":" + str(idempotency_key)
+    payload = json.dumps(order_data, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    script = r'''
+local previous = redis.call('GET', KEYS[5])
+if previous then
+  local decoded = cjson.decode(previous)
+  decoded.duplicate = true
+  return cjson.encode(decoded)
+end
+local user_raw = redis.call('GET', KEYS[1])
+if not user_raw then return cjson.encode({ok=false, code='user_missing'}) end
+local ok_user, user = pcall(cjson.decode, user_raw)
+if not ok_user or type(user) ~= 'table' then return cjson.encode({ok=false, code='invalid_user'}) end
+local order = cjson.decode(ARGV[1])
+local currency = tostring(order.wallet_currency or '')
+local amount = tonumber(order.wallet_total)
+if (currency ~= 'EGP' and currency ~= 'USD') or not amount or amount <= 0 then
+  return cjson.encode({ok=false, code='invalid_amount_or_currency'})
+end
+if tonumber(user.wallet_schema_version or 0) < 1 or type(user.wallets) ~= 'table' then
+  local old_available = math.max(0, tonumber(user.topup or 0) or 0)
+  local old_held = math.max(0, tonumber(user.held or 0) or 0)
+  user.wallets = {EGP={available=old_available,held=old_held},USD={available=0,held=0}}
+  user.wallet_schema_version = 1
+  user.wallet_currency = 'EGP'
+  user.wallet_country_verified = false
+end
+if type(user.wallets[currency]) ~= 'table' then user.wallets[currency] = {available=0,held=0} end
+local available = tonumber(user.wallets[currency].available or 0) or 0
+if available + 0.000001 < amount then
+  return cjson.encode({ok=false, code='insufficient_funds', available=available})
+end
+local pending_raw = redis.call('GET', KEYS[2])
+local all_raw = redis.call('GET', KEYS[3])
+local pending = pending_raw and cjson.decode(pending_raw) or {}
+local all = all_raw and cjson.decode(all_raw) or {}
+if type(pending) ~= 'table' or type(all) ~= 'table' then return cjson.encode({ok=false, code='invalid_order_lists'}) end
+local no = redis.call('INCR', KEYS[4])
+order.no = no
+user.wallets[currency].available = math.floor((available - amount) * 100 + 0.5) / 100
+local held = tonumber(user.wallets[currency].held or 0) or 0
+user.wallets[currency].held = math.floor((held + amount) * 100 + 0.5) / 100
+user.topup = math.floor((tonumber(user.wallets.EGP.available or 0) or 0) * 100 + 0.5) / 100
+user.held = math.floor((tonumber(user.wallets.EGP.held or 0) or 0) * 100 + 0.5) / 100
+user._record_version = (tonumber(user._record_version or 0) or 0) + 1
+table.insert(pending, order)
+table.insert(all, order)
+redis.call('SET', KEYS[1], cjson.encode(user))
+redis.call('SET', KEYS[2], cjson.encode(pending))
+redis.call('SET', KEYS[3], cjson.encode(all))
+local result = {ok=true, order=order, available=user.wallets[currency].available, held=user.wallets[currency].held}
+redis.call('SET', KEYS[5], cjson.encode(result), 'EX', 86400)
+return cjson.encode(result)
+'''
+    try:
+        raw = redis.eval(script, keys=[f"topreach:user:{uid}", "topreach:pending_orders", "topreach:all_orders", "topreach:counter", idem_key], args=[payload])
+        if isinstance(raw, bytes): raw = raw.decode("utf-8")
+        result = json.loads(raw) if isinstance(raw, str) else raw
+        if not isinstance(result, dict) or not result.get("ok"):
+            return result if isinstance(result, dict) else {"ok": False, "code": "invalid_response"}
+        user_raw = _db_backend_get(f"topreach:user:{uid}")
+        if isinstance(user_raw, bytes): user_raw = user_raw.decode("utf-8")
+        MEM[f"topreach:user:{uid}"] = json.loads(user_raw)
+        MEM_TS[f"topreach:user:{uid}"] = time.monotonic()
+        for key in ("topreach:pending_orders", "topreach:all_orders"):
+            value = _db_backend_get(key)
+            if isinstance(value, bytes): value = value.decode("utf-8")
+            MEM[key] = json.loads(value) if value else []
+            MEM_TS[key] = time.monotonic()
+        return result
+    except Exception:
+        REDIS_DOWN = True
+        raise
+
+def settle_order_atomic(no, action, actual_cost=None, reason=None):
+    """Complete or refund one order exactly once with its wallet ledger."""
+    global REDIS_DOWN
+    if action not in ("completed", "refunded", "refunded_service_removed"):
+        raise ValueError("Unsupported order settlement action")
+    if not redis or REDIS_DOWN:
+        raise RuntimeError("قاعدة البيانات غير متاحة؛ تم إيقاف التسوية المالية.")
+    all_raw = _db_backend_get("topreach:all_orders")
+    if isinstance(all_raw, bytes): all_raw = all_raw.decode("utf-8")
+    snapshot = json.loads(all_raw) if all_raw else []
+    row = next((x for x in snapshot if isinstance(x, dict) and str(x.get("no")) == str(no)), None)
+    if not row or not row.get("uid"): return {"ok": False, "code": "order_missing"}
+    uid = str(row["uid"])
+    actual = "" if actual_cost is None else str(round(float(actual_cost), 2))
+    script = r'''
+local user_raw = redis.call('GET', KEYS[1])
+local all_raw = redis.call('GET', KEYS[2])
+local pending_raw = redis.call('GET', KEYS[3])
+if not user_raw or not all_raw then return cjson.encode({ok=false,code='record_missing'}) end
+local user = cjson.decode(user_raw)
+local all = cjson.decode(all_raw)
+local pending = pending_raw and cjson.decode(pending_raw) or {}
+local target = nil
+for _, item in ipairs(all) do if tostring(item.no) == ARGV[1] then target = item; break end end
+if not target or tostring(target.uid or '') ~= ARGV[2] then return cjson.encode({ok=false,code='order_missing'}) end
+if target.status == 'completed' or target.status == 'refunded' or target.status == 'refunded_service_removed' then
+  return cjson.encode({ok=false,code='already_settled',order=target})
+end
+local action = ARGV[3]
+if action == 'completed' and target.status ~= 'processing' then return cjson.encode({ok=false,code='not_processing'}) end
+if action == 'refunded_service_removed' and target.status ~= 'pending' then return cjson.encode({ok=false,code='not_untouched_pending'}) end
+local currency = tostring(target.wallet_currency or 'EGP')
+local amount = tonumber(target.wallet_total or target.total or 0)
+if (currency ~= 'EGP' and currency ~= 'USD') or not amount or amount <= 0 then return cjson.encode({ok=false,code='invalid_wallet_amount'}) end
+if tonumber(user.wallet_schema_version or 0) < 1 or type(user.wallets) ~= 'table' then
+  local old_available = math.max(0, tonumber(user.topup or 0) or 0)
+  local old_held = math.max(0, tonumber(user.held or 0) or 0)
+  user.wallets = {EGP={available=old_available,held=old_held},USD={available=0,held=0}}
+  user.wallet_schema_version = 1
+end
+if type(user.wallets[currency]) ~= 'table' then user.wallets[currency] = {available=0,held=0} end
+local held = tonumber(user.wallets[currency].held or 0) or 0
+if held + 0.000001 < amount then return cjson.encode({ok=false,code='insufficient_held_balance',held=held,required=amount}) end
+user.wallets[currency].held = math.floor(math.max(0, held - amount) * 100 + 0.5) / 100
+if action ~= 'completed' then
+  local available = tonumber(user.wallets[currency].available or 0) or 0
+  user.wallets[currency].available = math.floor((available + amount) * 100 + 0.5) / 100
+  target.profit = 0
+  target.refunded_at = tonumber(ARGV[4])
+  target.refund_reason = ARGV[5]
+else
+  local cost = tonumber(ARGV[6])
+  if not cost or cost < 0 then return cjson.encode({ok=false,code='invalid_actual_cost'}) end
+  target.actual_cost = cost
+  target.profit = math.floor((tonumber(target.total or 0) - cost) * 100 + 0.5) / 100
+  target.completed_at = tonumber(ARGV[4])
+  if type(user.orders) ~= 'table' then user.orders = {} end
+  local found = false
+  for _, summary in ipairs(user.orders) do
+    if tostring(summary.no) == ARGV[1] then summary.status='completed'; summary.profit=target.profit; found=true; break end
+  end
+  if not found then table.insert(user.orders, {name=target.name,total=amount,status='completed',no=target.no,profit=target.profit,currency=currency}) end
+end
+target.status = action
+user.topup = math.floor((tonumber(user.wallets.EGP.available or 0) or 0) * 100 + 0.5) / 100
+user.held = math.floor((tonumber(user.wallets.EGP.held or 0) or 0) * 100 + 0.5) / 100
+user._record_version = (tonumber(user._record_version or 0) or 0) + 1
+local new_pending = {}
+for _, item in ipairs(pending) do if tostring(item.no) ~= ARGV[1] then table.insert(new_pending, item) end end
+redis.call('SET', KEYS[1], cjson.encode(user))
+redis.call('SET', KEYS[2], cjson.encode(all))
+redis.call('SET', KEYS[3], cjson.encode(new_pending))
+return cjson.encode({ok=true,order=target,uid=ARGV[2],wallet_currency=currency,wallet_total=amount})
+'''
+    try:
+        raw = redis.eval(script, keys=[f"topreach:user:{uid}", "topreach:all_orders", "topreach:pending_orders"], args=[str(no), uid, action, str(int(time.time())), str(reason or action), actual])
+        if isinstance(raw, bytes): raw = raw.decode("utf-8")
+        result = json.loads(raw) if isinstance(raw, str) else raw
+        if not isinstance(result, dict) or not result.get("ok"):
+            return result if isinstance(result, dict) else {"ok": False, "code": "invalid_response"}
+        user_raw = _db_backend_get(f"topreach:user:{uid}")
+        if isinstance(user_raw, bytes): user_raw = user_raw.decode("utf-8")
+        MEM[f"topreach:user:{uid}"] = json.loads(user_raw)
+        MEM_TS[f"topreach:user:{uid}"] = time.monotonic()
+        for key in ("topreach:all_orders", "topreach:pending_orders"):
+            value = _db_backend_get(key)
+            if isinstance(value, bytes): value = value.decode("utf-8")
+            MEM[key] = json.loads(value) if value else []
+            MEM_TS[key] = time.monotonic()
+        return result
+    except Exception:
+        REDIS_DOWN = True
+        raise
+
 def get_state(uid):
     s = db_get(f"topreach:state:{uid}", {})
     return s if isinstance(s, dict) else {}
@@ -3624,19 +3799,14 @@ def handle_cb(uid, cid, mid, data):
             edit(cid,mid,"الطلب غير قابل للاسترداد أو تمت معالجته."); return
         if x.get("supplier") == "smmxserver" and x.get("supplier_order_id") and str(x.get("supplier_status","")).strip().lower() not in ("canceled","cancelled","refunded","failed"):
             edit(cid,mid,"⚠️ لا يمكن رد رصيد العميل الآن: طلب المورد ما زال قائمًا، والتوثيق الذي أرسلته لا يحتوي على عملية إلغاء للطلب. استعلم عن الحالة أولًا أو راجع المورد يدويًا."); return
-        u=get_user(str(x["uid"]))
-        wallet_cur=x.get("wallet_currency","EGP")
-        wallet_amount=float(x.get("wallet_total",x.get("total",0)) or 0)
-        try:
-            wallet_release(u, wallet_amount, wallet_cur, refund=True)
-        except ValueError as exc:
-            edit(cid,mid,f"⚠️ تعذر الاسترداد لحماية الرصيد: {esc(str(exc))}")
-            return
-        save_user(u)
         amount=float(x.get("total",0))
-        x["status"]="refunded"; x["profit"]=0; x["refunded_at"]=int(time.time()); save_list("topreach:all_orders",orders)
-        pend=get_list("topreach:pending_orders"); pend=[z for z in pend if str(z.get('no'))!=no]; save_list("topreach:pending_orders",pend)
-        send(str(x["uid"]),f"↩️ تم إلغاء طلبك #{no} وإرجاع {amount:.2f} جنيه إلى رصيدك.")
+        settled = settle_order_atomic(no, "refunded", reason="admin_cancel")
+        if not settled.get("ok"):
+            edit(cid,mid,"⚠️ لم يتم الاسترداد. العملية لم تُنفذ لحماية الرصيد (" + esc(settled.get("code","error")) + ").")
+            return
+        refund_value = float(settled.get("wallet_total", x.get("wallet_total", amount)) or amount)
+        refund_currency = str(settled.get("wallet_currency", x.get("wallet_currency", "EGP")))
+        send(str(x["uid"]),f"↩️ تم إلغاء طلبك #{no} وإرجاع {wallet_money(refund_value, refund_currency)} إلى رصيدك.")
         edit(cid,mid,"✅ تم الإلغاء وإرجاع الرصيد.",[[{"text":"⬅ سجل الطلبات", "callback_data":"admin_orders"}]])
     elif data == "admin_api":
         fx_note = ""
@@ -4205,20 +4375,25 @@ def handle_cb(uid, cid, mid, data):
         if st.get("step") != "order_confirm": edit(cid, mid, "الطلب انتهى."); return
         s = next((x for x in get_services() if x["id"] == st["sid"]), None)
         if not s or s.get("hidden"): edit(cid, mid, "الخدمة مش موجودة."); return
-        total = round(s["price"] * st["qty"] / 1000, 2); u = get_user(uid)
+        total = round(s["price"] * st["qty"] / 1000, 2)
         cur = user_currency(uid)
         wallet_total = round(amount_from_egp(total, cur), 2)
-        avail = wallet_balance(u, cur, "available")
-        if not wallet_reserve(u, wallet_total, cur):
-            display_available = avail if cur == "EGP" else avail * currency_fx_rate()
-            edit(cid, mid, f"❌ رصيدك مش كافي.\nالمتاح: {esc(money(display_available, cur))}\nالمطلوب: {esc(money(total, cur))}"); return
-        save_user(u)
-        no = next_no()
-        ord_obj = {"no": no, "uid": uid, "sid": st["sid"], "name": s["name"], "link": st["link"], "qty": st["qty"], "total": total,
+        ord_obj = {"uid": uid, "sid": st["sid"], "name": s["name"], "link": st["link"], "qty": st["qty"], "total": total,
             **({"comments": st.get("comments", "")} if service_provider_kind(s) == "custom_comments" else {}), "estimated_cost": round(float(s.get("cost", 0)) * st["qty"] / 1000, 2), "actual_cost": None, "profit": None, "supplier": s.get("supplier", "manual"), "supplier_service_id": s.get("supplier_service_id", ""), "api_enabled": False, "supplier_order_id": "", "status": "pending", "currency": cur, "wallet_currency": cur, "wallet_total": wallet_total}
-        lst = get_list("topreach:pending_orders"); lst.append(ord_obj); save_list("topreach:pending_orders", lst)
-        save_all_order(dict(ord_obj))
-        clear_state(uid); edit(cid, mid, f"⏳ <b>تم استلام طلبك #{no} بنجاح، وجارٍ تجهيز طلبك.</b>\n\n🛒 {esc(s['name'])}\n🔗 {esc(st['link'])}\n📊 الكمية: {esc(st['qty'])}\n💰 المبلغ المحجوز: {esc(money(total, cur))}")
+        created = create_order_atomic(uid, ord_obj, mid)
+        if not created.get("ok"):
+            if created.get("code") == "insufficient_funds":
+                avail = float(created.get("available", 0) or 0)
+                display_available = avail if cur == "EGP" else avail * currency_fx_rate()
+                edit(cid, mid, f"❌ رصيدك مش كافي.\\nالمتاح: {esc(money(display_available, cur))}\\nالمطلوب: {esc(money(total, cur))}"); return
+            edit(cid, mid, "⚠️ لم يتم إنشاء الطلب أو حجز الرصيد. قاعدة البيانات رفضت العملية لحماية رصيدك. حاول مرة أخرى.")
+            return
+        if created.get("duplicate"):
+            edit(cid, mid, f"✅ طلبك #{created['order'].get('no')} تم استلامه بالفعل، ولم يتم خصم الرصيد مرة أخرى.")
+            return
+        ord_obj = created["order"]
+        no = ord_obj["no"]
+        clear_state(uid); edit(cid, mid, f"⏳ <b>تم استلام طلبك #{no} بنجاح، وجارٍ تجهيز طلبك.</b>\\n\\n🛒 {esc(s['name'])}\\n🔗 {esc(st['link'])}\\n📊 الكمية: {esc(st['qty'])}\\n💰 المبلغ المحجوز: {esc(money(total, cur))}")
         cfg=supplier_cfg()
         if cfg.get("mode")=="automatic" and s.get("supplier")=="smmxserver" and s.get("api_enabled") and s.get("supplier_service_id") and service_provider_kind(s) in ("default", "custom_comments"):
             try:
@@ -4696,14 +4871,12 @@ def handle_text(uid, cid, text):
         if actual < 0: send(cid,"التكلفة لا يمكن أن تكون سالبة."); return
         no=str(st.get("order_no")); orders=get_list("topreach:all_orders"); x=next((z for z in orders if str(z.get("no"))==no),None)
         if not x or x.get("status") != "processing": clear_state(uid); send(cid,"الطلب غير موجود أو تمت معالجته."); return
-        x["actual_cost"]=round(actual,2); x["profit"]=round(float(x.get("total",0))-actual,2); x["status"]="completed"; x["completed_at"]=int(time.time()); save_list("topreach:all_orders",orders)
-        pend=get_list("topreach:pending_orders"); pend=[z for z in pend if str(z.get("no"))!=no]; save_list("topreach:pending_orders",pend)
-        u=get_user(str(x["uid"]))
-        wallet_release(u, float(x.get("wallet_total",x.get("total",0)) or 0), x.get("wallet_currency","EGP"), refund=False)
-        u.setdefault("orders",[]).append({"name":x["name"],"total":float(x.get("wallet_total",x.get("total",0)) or 0),"status":"completed","no":x.get("no"),"profit":x["profit"],"currency":x.get("wallet_currency","EGP")})
-        save_user(u)
+        settled = settle_order_atomic(no, "completed", actual_cost=actual)
+        if not settled.get("ok"):
+            clear_state(uid); send(cid,"⚠️ لم يتم إكمال التسوية المالية. لم يتم تغيير حالة الطلب أو فك الحجز (" + esc(settled.get("code","error")) + ")."); return
+        settled_order = settled["order"]
         clear_state(uid); send(str(x["uid"]),f"✅ اكتمل طلبك #{no} بنجاح! شكرًا لثقتك في TopReach.")
-        send(cid,f"✅ اكتمل الطلب #{no}\nالمبيعات: {x['total']} ج\nتكلفة المورد: {actual:.2f} ج\nالربح: {x['profit']:.2f} ج")
+        send(cid,f"✅ اكتمل الطلب #{no}\\nالمبيعات: {x['total']}\\nتكلفة المورد: {actual:.2f}\\nالربح: {float(settled_order.get('profit',0)):.2f}")
         return
     if step == "topup_amount":
         if not is_verified_egyptian(uid):
