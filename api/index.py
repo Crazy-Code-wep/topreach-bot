@@ -1933,13 +1933,15 @@ def tr_keyboard(kb, lang):
 def customer_bottom_keyboard(uid):
     if user_lang(uid) == "en":
         rows = [[{"text":"🏠 Menu"},{"text":"💰 Add Funds"},{"text":"📋 My Orders"}],
-                [{"text":"👤 My Account"},{"text":"🌐 Follow us"}],
+                [{"text":"🔎 Search Services"},{"text":"👤 My Account"}],
+                [{"text":"🌐 Follow us"}],
                 [{"text":"💱 Currency"}],
                 [{"text":"🌐 Language"}],
                 [{"text":"🔌 API"},{"text":"🆘 Support"}]]
     else:
         rows = [[{"text":"🏠 القائمة"},{"text":"💰 شحن رصيد"},{"text":"📋 طلباتي"}],
-                [{"text":"👤 حسابي"},{"text":"🌐 تابعنا"}],
+                [{"text":"🔎 بحث عن خدمة"},{"text":"👤 حسابي"}],
+                [{"text":"🌐 تابعنا"}],
                 [{"text":"💱 العملة"}],
                 [{"text":"🌐 اللغة / Language"}],
                 [{"text":"🔌 قسم API"},{"text":"🆘 الدعم"}]]
@@ -2131,6 +2133,92 @@ def customer_plats_page(page=0):
             nav.append({"text": "التالي ➡", "callback_data": f"plats_page:{page + 1}"})
         kb.append(nav)
     return kb
+
+
+def normalize_service_search(value):
+    value = unicodedata.normalize("NFKC", str(value or "")).strip().lower()
+    value = re.sub(r"[\\u064b-\\u065f\\u0670]", "", value)
+    value = value.replace("أ", "ا").replace("إ", "ا").replace("آ", "ا").replace("ى", "ي").replace("ة", "ه")
+    value = re.sub(r"[^\\w\\u0600-\\u06ff]+", " ", value)
+    return re.sub(r"\\s+", " ", value).strip()
+
+_SERVICE_SEARCH_ALIASES = (
+    ("followers", "متابعين"), ("follower", "متابع"), ("likes", "لايكات"),
+    ("like", "لايك"), ("views", "مشاهدات"), ("view", "مشاهدة"),
+    ("comments", "تعليقات"), ("comment", "تعليق"), ("shares", "مشاركات"),
+    ("share", "مشاركة"), ("subscribers", "مشتركين"), ("subscriber", "مشترك"),
+    ("members", "اعضاء"), ("member", "عضو"), ("instagram", "انستجرام"),
+    ("tiktok", "تيك توك"), ("facebook", "فيسبوك"), ("youtube", "يوتيوب"),
+    ("telegram", "تليجرام"), ("whatsapp", "واتساب"), ("twitter", "اكس"),
+    ("ريلز", "reels"), ("ستوري", "story"), ("قناه", "channel"),
+)
+
+def service_search_matches(query, service):
+    q = normalize_service_search(query)
+    if not q:
+        return False
+    local_id = str(service.get("id", "")).strip()
+    supplier_id = str(service.get("supplier_service_id", "")).strip()
+    if q.lstrip("#") in (normalize_service_search(local_id), normalize_service_search(supplier_id)):
+        return True
+    fields = [
+        service.get("name", ""), service.get("platform", ""), ar_platform(service.get("platform", "")),
+        service.get("sub", ""), service.get("desc", ""), service.get("admin_description", ""),
+        service.get("supplier_provider_description", ""), service.get("provider_type", ""),
+    ]
+    haystack = normalize_service_search(" ".join(str(x or "") for x in fields))
+    if q in haystack:
+        return True
+    for english, arabic in _SERVICE_SEARCH_ALIASES:
+        if q == normalize_service_search(english) and normalize_service_search(arabic) in haystack:
+            return True
+        if q == normalize_service_search(arabic) and normalize_service_search(english) in haystack:
+            return True
+    return False
+
+def customer_service_search_page(uid, cid, query, page=0, edit_mid=None):
+    services = [
+        x for x in get_services()
+        if isinstance(x, dict) and not x.get("hidden")
+        and not is_sub_hidden(x.get("platform", ""), x.get("sub", ""))
+        and x.get("platform") not in set(get_hidden())
+        and x.get("platform") not in set(get_deleted())
+        and service_search_matches(query, x)
+    ]
+    services.sort(key=lambda x: (
+        0 if normalize_service_search(query).lstrip("#") in (
+            normalize_service_search(x.get("id", "")),
+            normalize_service_search(x.get("supplier_service_id", "")),
+        ) else 1,
+        str(x.get("name", "")).lower()
+    ))
+    page_size = 8
+    total_pages = max(1, (len(services) + page_size - 1) // page_size)
+    page = max(0, min(int(page), total_pages - 1))
+    save_state(uid, {"step": "service_search_results", "query": str(query)[:100], "page": page})
+    kb = []
+    for item in services[page * page_size:(page + 1) * page_size]:
+        shown_price = money(item.get("price", 0), user_currency(uid))
+        kb.append([{"text": f"{plat_emoji(item.get('platform', ''))} {str(item.get('name', 'خدمة'))[:45]} - {shown_price}/1000",
+                   "callback_data": f"usrsearch_serv:{item.get('id')}"}])
+    if total_pages > 1:
+        nav = []
+        if page > 0:
+            nav.append({"text": "⬅ السابق" if user_lang(uid) != "en" else "⬅ Previous", "callback_data": f"usrsearch_page:{page-1}"})
+        nav.append({"text": f"{page+1}/{total_pages}", "callback_data": f"usrsearch_page:{page}"})
+        if page < total_pages - 1:
+            nav.append({"text": "التالي ➡" if user_lang(uid) != "en" else "Next ➡", "callback_data": f"usrsearch_page:{page+1}"})
+        kb.append(nav)
+    kb.append([{"text": "🔎 بحث جديد" if user_lang(uid) != "en" else "🔎 New search", "callback_data": "usrsearch_start"}])
+    kb.append([{"text": "⬅ القائمة الرئيسية" if user_lang(uid) != "en" else "⬅ Main menu", "callback_data": "menu_home"}])
+    if services:
+        body = f"🔎 <b>نتائج البحث عن:</b> {esc(query)}\\nعدد النتائج: {len(services)}\\nالصفحة: {page+1}/{total_pages}" if user_lang(uid) != "en" else f"🔎 <b>Search results for:</b> {esc(query)}\\nResults: {len(services)}\\nPage: {page+1}/{total_pages}"
+    else:
+        body = f"❌ مفيش خدمات مطابقة لـ <b>{esc(query)}</b>." if user_lang(uid) != "en" else f"❌ No services matched <b>{esc(query)}</b>."
+    if edit_mid is None:
+        send(cid, body, kb)
+    else:
+        edit(cid, edit_mid, body, kb)
 
 def customer_subs_page(pl, page=0):
     """Paginate a platform's customer-facing subcategories."""
@@ -3509,6 +3597,31 @@ def handle_cb(uid, cid, mid, data):
             uu = get_user(u2); txt += f"🆔 {esc(u2)} | 💰 {esc(uu['topup'])} ج\n"
         edit(cid, mid, txt, [[{"text": "⬅ لوحة الأدمن", "callback_data": "admin_back"}]])
     elif data == "admin_add": save_state(uid, {"step": "add_name"}); edit(cid, mid, "➕ ابعت اسم الخدمة:")
+    elif data == "usrsearch_start":
+        clear_state(uid)
+        save_state(uid, {"step": "service_search_query"})
+        edit(cid, mid, "🔎 ابعت اسم الخدمة بالعربي أو بالإنجليزي أو كود الخدمة للبحث." if user_lang(uid) != "en" else "🔎 Send the service name in Arabic or English, or enter its service code.")
+    elif data.startswith("usrsearch_page:"):
+        st = get_state(uid)
+        if st.get("step") != "service_search_results" or not st.get("query"):
+            edit(cid, mid, "ابدأ البحث من جديد." if user_lang(uid) != "en" else "Please start a new search.", [[{"text":"🔎 بحث عن خدمة" if user_lang(uid)!="en" else "🔎 Search Services","callback_data":"usrsearch_start"}]])
+            return
+        try: page = max(0, int(data.split(":", 1)[1]))
+        except: page = 0
+        customer_service_search_page(uid, cid, st["query"], page, mid)
+    elif data.startswith("usrsearch_serv:"):
+        sid = data.split(":", 1)[1]
+        service = next((x for x in get_services() if str(x.get("id")) == sid), None)
+        if not service or service.get("hidden") or is_sub_hidden(service.get("platform", ""), service.get("sub", "")):
+            edit(cid, mid, "الخدمة لم تعد متاحة." if user_lang(uid)!="en" else "This service is no longer available.")
+            return
+        st = get_state(uid)
+        back_page = int(st.get("page", 0) or 0) if st.get("step") == "service_search_results" else 0
+        save_state(uid, {"step":"service_search_results","query":str(st.get("query",""))[:100],"page":back_page})
+        edit(cid, mid, service_card(service, uid), [
+            [{"text":"🛒 اطلب الآن" if user_lang(uid)!="en" else "🛒 Order now","callback_data":f"buy:{sid}"}],
+            [{"text":"⬅ نتائج البحث" if user_lang(uid)!="en" else "⬅ Search results","callback_data":f"usrsearch_page:{back_page}"}]
+        ])
     elif data in ("menu_services", "menu_shop"):
         kb = customer_plats_page(0)
         if not kb: edit(cid, mid, "🛒 <b>المتجر فاضي</b>"); return
@@ -3798,6 +3911,10 @@ def handle_text(uid, cid, text):
     if get_state(uid).get("step") == "ai_support":
         ai_support_reply(uid, cid, text)
         return
+    if text in ("🔎 بحث عن خدمة", "بحث عن خدمة", "🔎 Search Services", "Search Services"):
+        save_state(uid, {"step":"service_search_query"})
+        send(cid, "🔎 ابعت اسم الخدمة بالعربي أو بالإنجليزي أو كود الخدمة للبحث." if user_lang(uid)!="en" else "🔎 Send the service name in Arabic or English, or enter its service code.")
+        return
     if text in ("🏠 القائمة", "القائمة", "🏠 Menu", "Menu"):
         kb = customer_plats_page(0)
         if not kb: send(cid, "🛒 <b>المتجر فاضي</b>"); return
@@ -3832,6 +3949,16 @@ def handle_text(uid, cid, text):
     st = get_state(uid); step = st.get("step")
     if step == "ai_support":
         ai_support_reply(uid, cid, text)
+        return
+    if step == "service_search_query":
+        query = text.strip()
+        if len(query) < 2:
+            send(cid, "❌ اكتب كلمتين على الأقل أو كود الخدمة." if user_lang(uid)!="en" else "❌ Enter at least two characters or a service code.")
+            return
+        if len(query) > 100:
+            send(cid, "❌ البحث طويل جدًا. اختصره في 100 حرف." if user_lang(uid)!="en" else "❌ Search text is too long. Use up to 100 characters.")
+            return
+        customer_service_search_page(uid, cid, query, 0)
         return
     # Re-check authorization on every text step, not only when the admin menu
     # button is opened. This prevents stale moderator/admin states from being
