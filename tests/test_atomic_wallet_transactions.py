@@ -1,0 +1,260 @@
+import json
+import os
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+
+import redis as redis_lib
+
+from api import index as bot
+
+
+class UpstashCompatibleRedis:
+    """Adapt redis-py to the Upstash SDK eval(script, keys=[], args=[]) interface."""
+
+    def __init__(self, client):
+        self.client = client
+
+    def eval(self, script, keys=None, args=None):
+        keys = list(keys or [])
+        args = list(args or [])
+        return self.client.eval(script, len(keys), *(keys + args))
+
+    def get(self, key):
+        return self.client.get(key)
+
+    def set(self, key, value):
+        return self.client.set(key, value)
+
+    def incr(self, key):
+        return self.client.incr(key)
+
+
+class AtomicWalletTransactionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        client = redis_lib.Redis.from_url(
+            os.environ.get("TEST_REDIS_URL", "redis://127.0.0.1:6379/0"),
+            decode_responses=False,
+            socket_connect_timeout=3,
+            socket_timeout=3,
+        )
+        client.ping()
+        cls.client = client
+        cls.original_redis = bot.redis
+        cls.original_db_backend = bot.DB_BACKEND
+
+    @classmethod
+    def tearDownClass(cls):
+        bot.redis = cls.original_redis
+        bot.DB_BACKEND = cls.original_db_backend
+        cls.client.close()
+
+    def setUp(self):
+        self.client.flushdb()
+        bot.redis = UpstashCompatibleRedis(self.client)
+        bot.DB_BACKEND = "upstash-redis"
+        bot.REDIS_DOWN = False
+        bot.MEM.clear()
+        bot.MEM_TS.clear()
+        self.uid = "900001"
+        self._write_user(10.0)
+
+    def _write_user(self, usd_available):
+        user = {
+            "id": self.uid,
+            "topup": 0.0,
+            "held": 0.0,
+            "wallet_schema_version": 1,
+            "wallets": {
+                "EGP": {"available": 0.0, "held": 0.0},
+                "USD": {"available": usd_available, "held": 0.0},
+            },
+            "wallet_country": "US",
+            "wallet_country_verified": True,
+            "wallet_currency": "USD",
+            "_record_version": 0,
+            "orders": [],
+        }
+        self.client.set(f"topreach:user:{self.uid}", json.dumps(user))
+        self.client.set("topreach:pending_orders", "[]")
+        self.client.set("topreach:all_orders", "[]")
+        self.client.set("topreach:pending_topup", "[]")
+        self.client.set("topreach:all_topups", "[]")
+        self.client.set("topreach:counter", "0")
+        bot.MEM.clear()
+        bot.MEM_TS.clear()
+
+    def _order(self, amount=1.25, **extra):
+        order = {
+            "uid": self.uid,
+            "sid": "service-1",
+            "name": "Test service",
+            "link": "https://example.com/profile",
+            "qty": 100,
+            "total": round(amount * 56.2, 2),
+            "status": "pending",
+            "supplier": "manual",
+            "wallet_currency": "USD",
+            "wallet_total": amount,
+            "currency": "USD",
+        }
+        order.update(extra)
+        return order
+
+    def _user(self):
+        return json.loads(self.client.get(f"topreach:user:{self.uid}"))
+
+    def _list(self, key):
+        raw = self.client.get(key)
+        return json.loads(raw) if raw else []
+
+    def test_order_creation_is_atomic_and_idempotent(self):
+        order = self._order(1.25)
+        first = bot.create_order_atomic(self.uid, order, "telegram-message-1")
+        self.assertTrue(first["ok"])
+        self.assertEqual(first["order"]["no"], 1)
+        self.assertEqual(self._user()["wallets"]["USD"], {"available": 8.75, "held": 1.25})
+
+        duplicate = bot.create_order_atomic(self.uid, order, "telegram-message-1")
+        self.assertTrue(duplicate["ok"])
+        self.assertTrue(duplicate["duplicate"])
+        self.assertEqual(self._user()["wallets"]["USD"], {"available": 8.75, "held": 1.25})
+        self.assertEqual(len(self._list("topreach:pending_orders")), 1)
+        self.assertEqual(len(self._list("topreach:all_orders")), 1)
+
+    def test_reused_idempotency_key_with_different_order_is_rejected(self):
+        first = bot.create_order_atomic(self.uid, self._order(1.25), "same-key")
+        self.assertTrue(first["ok"])
+        changed = self._order(2.0, qty=200)
+        result = bot.create_order_atomic(self.uid, changed, "same-key")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["code"], "idempotency_conflict")
+        self.assertEqual(self._user()["wallets"]["USD"], {"available": 8.75, "held": 1.25})
+
+    def test_concurrent_orders_cannot_overdraw_wallet(self):
+        self._write_user(10.0)
+        orders = [
+            (self._order(7.0), "concurrent-a"),
+            (self._order(7.0), "concurrent-b"),
+        ]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda item: bot.create_order_atomic(self.uid, item[0], item[1]), orders))
+        self.assertEqual(sum(1 for result in results if result.get("ok")), 1)
+        self.assertEqual(sum(1 for result in results if result.get("code") == "insufficient_funds"), 1)
+        user = self._user()
+        self.assertGreaterEqual(user["wallets"]["USD"]["available"], 0)
+        self.assertEqual(user["wallets"]["USD"]["available"], 3.0)
+        self.assertEqual(user["wallets"]["USD"]["held"], 7.0)
+        self.assertEqual(len(self._list("topreach:all_orders")), 1)
+
+    def test_refund_restores_exact_currency_once(self):
+        created = bot.create_order_atomic(self.uid, self._order(2.5), "refund-order")
+        no = created["order"]["no"]
+        refunded = bot.settle_order_atomic(no, "refunded", reason="test")
+        self.assertTrue(refunded["ok"])
+        self.assertEqual(refunded["wallet_currency"], "USD")
+        self.assertEqual(refunded["wallet_total"], 2.5)
+        self.assertEqual(self._user()["wallets"]["USD"], {"available": 10.0, "held": 0.0})
+        again = bot.settle_order_atomic(no, "refunded", reason="duplicate")
+        self.assertFalse(again["ok"])
+        self.assertEqual(again["code"], "already_settled")
+        self.assertEqual(self._user()["wallets"]["USD"], {"available": 10.0, "held": 0.0})
+
+    def test_completion_releases_held_without_crediting_wallet(self):
+        created = bot.create_order_atomic(self.uid, self._order(2.0), "complete-order")
+        no = created["order"]["no"]
+        all_orders = self._list("topreach:all_orders")
+        pending = self._list("topreach:pending_orders")
+        all_orders[0]["status"] = "processing"
+        pending[0]["status"] = "processing"
+        self.client.set("topreach:all_orders", json.dumps(all_orders))
+        self.client.set("topreach:pending_orders", json.dumps(pending))
+        result = bot.settle_order_atomic(no, "completed", actual_cost=50.0)
+        self.assertTrue(result["ok"])
+        self.assertEqual(self._user()["wallets"]["USD"], {"available": 8.0, "held": 0.0})
+        self.assertEqual(result["order"]["profit"], round(result["order"]["total"] - 50.0, 2))
+
+    def test_supplier_order_cannot_be_refunded_before_confirmed_cancellation(self):
+        created = bot.create_order_atomic(
+            self.uid,
+            self._order(1.0, supplier="smmxserver", supplier_order_id="provider-123",
+                        supplier_status="In progress", status="processing"),
+            "supplier-order",
+        )
+        no = created["order"]["no"]
+        blocked = bot.settle_order_atomic(no, "refunded", reason="test")
+        self.assertFalse(blocked["ok"])
+        self.assertEqual(blocked["code"], "supplier_order_not_cancelled")
+        self.assertEqual(self._user()["wallets"]["USD"], {"available": 9.0, "held": 1.0})
+
+        orders = self._list("topreach:all_orders")
+        orders[0]["supplier_status"] = "Canceled"
+        self.client.set("topreach:all_orders", json.dumps(orders))
+        allowed = bot.settle_order_atomic(no, "refunded", reason="provider_cancelled")
+        self.assertTrue(allowed["ok"])
+        self.assertEqual(self._user()["wallets"]["USD"], {"available": 10.0, "held": 0.0})
+
+    def test_ambiguous_supplier_submission_cannot_be_refunded(self):
+        created = bot.create_order_atomic(
+            self.uid,
+            self._order(1.0, supplier="smmxserver", supplier_order_id="",
+                        status="waiting_supplier"),
+            "ambiguous-order",
+        )
+        no = created["order"]["no"]
+        result = bot.settle_order_atomic(no, "refunded", reason="test")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["code"], "supplier_submission_ambiguous")
+        self.assertEqual(self._user()["wallets"]["USD"], {"available": 9.0, "held": 1.0})
+
+    def test_topup_reference_is_unique_and_approval_credits_once(self):
+        topup = {
+            "uid": self.uid,
+            "amount": 4.25,
+            "currency": "USD",
+            "method": "Binance",
+            "network": "TestNet",
+            "transaction_id": "test-tx-12345678",
+            "status": "pending",
+        }
+        created = bot.create_topup_atomic(topup, "binance:first", "binance:test-tx-12345678")
+        self.assertTrue(created["ok"])
+        duplicate = bot.create_topup_atomic(
+            dict(topup, amount=9.0), "binance:second", "binance:test-tx-12345678"
+        )
+        self.assertFalse(duplicate["ok"])
+        self.assertEqual(duplicate["code"], "duplicate_reference")
+
+        no = created["topup"]["no"]
+        approved = bot.process_topup_admin(no, "done")
+        self.assertTrue(approved["ok"])
+        self.assertEqual(self._user()["wallets"]["USD"]["available"], 14.25)
+        self.assertEqual(self._user()["wallets"]["USD"]["held"], 0.0)
+        self.assertEqual(self._list("topreach:pending_topup"), [])
+        self.assertEqual(self._list("topreach:all_topups")[0]["status"], "done")
+
+        repeated = bot.process_topup_admin(no, "done")
+        self.assertFalse(repeated["ok"])
+        self.assertEqual(self._user()["wallets"]["USD"]["available"], 14.25)
+
+    def test_rejected_topup_never_credits_wallet(self):
+        topup = {
+            "uid": self.uid,
+            "amount": 4.25,
+            "currency": "USD",
+            "method": "Binance",
+            "network": "TestNet",
+            "transaction_id": "test-tx-reject-123",
+            "status": "pending",
+        }
+        created = bot.create_topup_atomic(topup, "binance:reject", "binance:test-tx-reject-123")
+        no = created["topup"]["no"]
+        rejected = bot.process_topup_admin(no, "rejected")
+        self.assertTrue(rejected["ok"])
+        self.assertEqual(self._user()["wallets"]["USD"]["available"], 10.0)
+        self.assertEqual(self._user()["wallets"]["USD"]["held"], 0.0)
+        self.assertEqual(self._list("topreach:all_topups")[0]["status"], "rejected")
+
+
+if __name__ == "__main__":
+    unittest.main()
