@@ -1627,7 +1627,11 @@ def fmt_full_order(x):
     return f"📦 <b>طلب #{x.get('no')}</b>\n🛒 {esc(x.get('name'))}\n🔗 {esc(x.get('link'))}\n📊 الكمية: {esc(x.get('qty'))}{comments_line}\n💰 سعر العميل: {esc(customer_total)}\n🔑 كود الخدمة لدى المزود: <code>{esc(x.get('supplier_service_id') or 'غير مربوط')}</code>\n💸 تكلفة المورد: {esc(x.get('actual_cost', x.get('supplier_cost', 0)))} EGP\n🧾 رقم طلب المورد: {esc(x.get('supplier_order_id', '—'))}\n🆔 العميل: <code>{esc(x.get('uid'))}</code>\n📌 الحالة: {esc(x.get('status'))}\n📈 الربح المحقق: {esc(x.get('profit', 'لم يُحسب بعد'))} EGP"
 def fmt_full_topup(x):
     cur=x.get("currency","EGP")
-    extra=f"\n🌐 الشبكة: {esc(x.get('network'))}\n🧾 Transaction ID: <code>{esc(x.get('transaction_id'))}</code>" if x.get("method")=="Binance" else f"\n🔑 إثبات: {esc(x.get('proof'))}"
+    if x.get("method") == "Binance":
+        proof = "📷 صورة إثبات مرفقة" if x.get("proof_file_id") else f"🧾 إثبات: {esc(x.get('proof') or 'غير مرفق')}"
+        extra = "\n" + proof
+    else:
+        extra = f"\n🔑 إثبات: {esc(x.get('proof'))}"
     return f"💳 <b>شحن #{x.get('no')}</b>\n🆔 العميل: <code>{esc(x.get('uid'))}</code>\n💰 المبلغ: {esc(x.get('amount'))} {cur}\n💳 الطريقة: {esc(x.get('method'))}{extra}\n📌 الحالة: {esc(x.get('status'))}"
 TG_SESSION = requests.Session()
 
@@ -3663,6 +3667,33 @@ def handle(upd):
         if m.get("document"):
             handle_restore_upload(uid, cid, m["document"])
             return
+        if m.get("photo"):
+            photos = m.get("photo") or []
+            photo_id = str(photos[-1].get("file_id") or "") if photos else ""
+            st = get_state(uid)
+            if st.get("step") == "binance_proof":
+                if not photo_id:
+                    send(cid,"❌ لم أتمكن من قراءة الصورة. ابعتها مرة تانية.")
+                    return
+                if not has_verified_wallet_country(uid) or st.get("currency") != user_currency(uid):
+                    clear_state(uid); send(cid,"❌ تحقق الدولة غير صالح. أعد التحقق قبل الشحن.")
+                    return
+                proof_key=__import__("hashlib").sha256(photo_id.encode("utf-8")).hexdigest()
+                tobj={"uid":uid,"amount":round(float(st["amount"]),2),"currency":st["currency"],"method":"Binance","proof_file_id":photo_id,"proof_caption":str(m.get("caption") or "")[:300],"status":"pending","created_at":int(time.time())}
+                created=create_topup_atomic(tobj,"binance:"+uid+":"+proof_key,unique_reference="binance:"+proof_key)
+                if not created.get("ok"):
+                    send(cid,"❌ الصورة مسجلة بالفعل أو تعذر تسجيل الطلب. لم يتم إنشاء طلب مكرر.")
+                    return
+                tobj=created["topup"]
+                if created.get("duplicate"):
+                    send(cid,f"✅ طلب الشحن #{tobj['no']} مسجل بالفعل.")
+                    return
+                clear_state(uid)
+                send(cid,f"⏳ تم استلام صورة إثبات Binance للطلب #{tobj['no']} بقيمة {tobj['amount']:.2f} {tobj['currency']}. سيتم مراجعتها يدويًا قبل إضافة الرصيد.")
+                tg("sendPhoto",{"chat_id":str(ADMIN_ID),"photo":photo_id,"caption":f"🟡 طلب Binance #{tobj['no']}\nالعميل: {uid}\nالمبلغ: {tobj['amount']:.2f} {tobj['currency']}\nراجع الصورة ثم وافق أو ارفض من طلبات الشحن.","reply_markup":{"inline_keyboard":[[{"text":"فتح طلبات الشحن","callback_data":"admin_topup"}]]}})
+            else:
+                send(cid,"وصلت الصورة. لرفع إثبات Binance، ابدأ طلب الشحن أولًا من زر شحن الرصيد.")
+            return
         if text.startswith("/start"):
             clear_state(uid); send(cid, "👋 أهلاً بيك في <b>TopReach</b>", bottom=True)
         elif text.startswith("/wipe"):
@@ -4682,7 +4713,10 @@ def handle_cb(uid, cid, mid, data):
             cur=x.get("currency","EGP")
             method=str(x.get("method") or "غير محدد")
             if method == "Binance":
-                details.append(f"\n🟡 <b>Binance | شحن #{x.get('no')}</b>\n👤 العميل: <code>{esc(x.get('uid'))}</code>\n💰 المبلغ: {esc(x.get('amount'))} {cur}\n🌐 الشبكة: {esc(x.get('network'))}\n🧾 Transaction ID: <code>{esc(x.get('transaction_id'))}</code>")
+                proof_label = "📷 صورة إثبات مرفقة" if x.get("proof_file_id") else f"🧾 إثبات: {esc(x.get('proof') or 'غير مرفق')}"
+                details.append(f"\n🟡 <b>Binance | شحن #{x.get('no')}</b>\n👤 العميل: <code>{esc(x.get('uid'))}</code>\n💰 المبلغ: {esc(x.get('amount'))} {cur}\n{proof_label}")
+                if x.get("proof_file_id"):
+                    tg("sendPhoto",{"chat_id":str(cid),"photo":x.get("proof_file_id"),"caption":f"إثبات تحويل Binance لطلب #{x.get('no')} | العميل {x.get('uid')} | {x.get('amount')} {cur}"})
             else:
                 details.append(f"\n📱 <b>{esc(method)} | شحن #{x.get('no')}</b>\n👤 العميل: <code>{esc(x.get('uid'))}</code>\n💰 المبلغ: {esc(x.get('amount'))} {cur}\n🔑 كود العملية: <code>{esc(x.get('proof'))}</code>")
             kb.append([{"text": f"✅ اعتماد #{x.get('no')} - {esc(x.get('amount'))} {cur}", "callback_data": f"at_ok:{x.get('no')}"}, {"text": f"❌ رفض #{x.get('no')}", "callback_data": f"at_no:{x.get('no')}"}])
