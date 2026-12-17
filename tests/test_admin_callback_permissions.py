@@ -157,5 +157,34 @@ class AdminCallbackPermissionTests(unittest.TestCase):
         settle.assert_not_called()
 
 
+    def test_removed_service_refund_requires_matching_provider_and_service_identity(self):
+        mismatched_pairs = (
+            (
+                {"supplier": "smmxserver", "supplier_service_id": "101"},
+                {"supplier": "smmxserver", "supplier_service_id": "102"},
+            ),
+            (
+                {"supplier": "smmxserver", "supplier_service_id": "101"},
+                {"supplier": "manual", "supplier_service_id": "101"},
+            ),
+        )
+        for all_identity, pending_identity in mismatched_pairs:
+            with self.subTest(all_identity=all_identity, pending_identity=pending_identity):
+                all_order = {
+                    "no": 79, "uid": "123456789", "status": "pending",
+                    "total": 10, **all_identity,
+                }
+                pending_order = {
+                    "no": 79, "uid": "123456789", "status": "pending",
+                    "total": 10, **pending_identity,
+                }
+                with patch.object(bot, "get_list", side_effect=[
+                    [pending_order], [all_order]
+                ]), patch.object(bot, "settle_order_atomic") as settle:
+                    result = bot.refund_pending_orders_for_removed_services({"101"})
+                self.assertEqual(result, 0)
+                settle.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
