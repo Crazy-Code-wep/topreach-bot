@@ -1262,7 +1262,9 @@ return cjson.encode({ok=true, topup=target, uid=uid})
 def fmt_full_order(x):
     comments = str(x.get("comments") or "").strip()
     comments_line = f"\n💬 التعليقات المخصصة:\n{esc(comments[:3000])}" if comments else ""
-    return f"📦 <b>طلب #{x.get('no')}</b>\n🛒 {esc(x.get('name'))}\n🔗 {esc(x.get('link'))}\n📊 الكمية: {esc(x.get('qty'))}{comments_line}\n💰 سعر العميل: {esc(x.get('total'))} ج\n🔑 كود الخدمة لدى المزود: <code>{esc(x.get('supplier_service_id') or 'غير مربوط')}</code>\n💸 تكلفة المورد: {esc(x.get('actual_cost', x.get('supplier_cost', 0)))} ج\n🧾 رقم طلب المورد: {esc(x.get('supplier_order_id', '—'))}\n🆔 العميل: <code>{esc(x.get('uid'))}</code>\n📌 الحالة: {esc(x.get('status'))}\n📈 الربح المحقق: {esc(x.get('profit', 'لم يُحسب بعد'))} ج"
+    currency = x.get("wallet_currency", x.get("currency", "EGP"))
+    customer_total = wallet_money(x.get("wallet_total", x.get("total", 0)), currency)
+    return f"📦 <b>طلب #{x.get('no')}</b>\n🛒 {esc(x.get('name'))}\n🔗 {esc(x.get('link'))}\n📊 الكمية: {esc(x.get('qty'))}{comments_line}\n💰 سعر العميل: {esc(customer_total)}\n🔑 كود الخدمة لدى المزود: <code>{esc(x.get('supplier_service_id') or 'غير مربوط')}</code>\n💸 تكلفة المورد: {esc(x.get('actual_cost', x.get('supplier_cost', 0)))} EGP\n🧾 رقم طلب المورد: {esc(x.get('supplier_order_id', '—'))}\n🆔 العميل: <code>{esc(x.get('uid'))}</code>\n📌 الحالة: {esc(x.get('status'))}\n📈 الربح المحقق: {esc(x.get('profit', 'لم يُحسب بعد'))} EGP"
 def fmt_full_topup(x):
     cur=x.get("currency","EGP")
     extra=f"\n🌐 الشبكة: {esc(x.get('network'))}\n🧾 Transaction ID: <code>{esc(x.get('transaction_id'))}</code>" if x.get("method")=="Binance" else f"\n🔑 إثبات: {esc(x.get('proof'))}"
