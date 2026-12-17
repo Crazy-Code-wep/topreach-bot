@@ -2137,10 +2137,10 @@ def customer_plats_page(page=0):
 
 def normalize_service_search(value):
     value = unicodedata.normalize("NFKC", str(value or "")).strip().lower()
-    value = re.sub(r"[\\u064b-\\u065f\\u0670]", "", value)
+    value = re.sub(r"[\u064b-\u065f\u0670]", "", value)
     value = value.replace("أ", "ا").replace("إ", "ا").replace("آ", "ا").replace("ى", "ي").replace("ة", "ه")
-    value = re.sub(r"[^\\w\\u0600-\\u06ff]+", " ", value)
-    return re.sub(r"\\s+", " ", value).strip()
+    value = re.sub(r"[^\w\u0600-\u06ff]+", " ", value)
+    return re.sub(r"\s+", " ", value).strip()
 
 _SERVICE_SEARCH_ALIASES = (
     ("followers", "متابعين"), ("follower", "متابع"), ("likes", "لايكات"),
