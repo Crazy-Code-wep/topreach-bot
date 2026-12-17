@@ -792,7 +792,46 @@ def get_user(uid):
     if changed:
         db_set(f"topreach:user:{uid}", u)
     return u
-def save_user(u): db_set_strict(f"topreach:user:{u['id']}", u)
+def save_user(u):
+    """Compare-and-set user records to reject stale concurrent wallet writes."""
+    global REDIS_DOWN
+    if not isinstance(u, dict) or not u.get("id"):
+        raise ValueError("Invalid user record")
+    if not redis or REDIS_DOWN:
+        raise RuntimeError("Database connection is unavailable; user write refused.")
+    key = f"topreach:user:{u['id']}"
+    expected = int(u.get("_record_version", 0) or 0)
+    updated = dict(u)
+    updated["_record_version"] = expected + 1
+    raw = json.dumps(updated, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    script = """
+local raw = redis.call('GET', KEYS[1])
+local current = 0
+if raw then
+  local ok, obj = pcall(cjson.decode, raw)
+  if not ok then return -1 end
+  current = tonumber(obj._record_version or 0) or 0
+end
+if current ~= tonumber(ARGV[1]) then return 0 end
+redis.call('SET', KEYS[1], ARGV[2])
+return 1
+"""
+    try:
+        result = redis.eval(script, keys=[key], args=[str(expected), raw])
+        if int(result) != 1:
+            raise RuntimeError("User record changed concurrently; stale wallet update rejected.")
+        stored = _db_backend_get(key)
+        if isinstance(stored, bytes):
+            stored = stored.decode("utf-8")
+        if stored != raw:
+            raise RuntimeError("User record verification failed after save.")
+        u["_record_version"] = expected + 1
+        MEM[key] = u
+        MEM_TS[key] = time.monotonic()
+    except Exception:
+        REDIS_DOWN = True
+        raise
+
 def get_state(uid):
     s = db_get(f"topreach:state:{uid}", {})
     return s if isinstance(s, dict) else {}
@@ -905,6 +944,7 @@ if ARGV[2] == 'done' then
   local current = tonumber(user.wallets[currency].available or 0) or 0
   user.wallets[currency].available = math.floor((current + amount) * 100 + 0.5) / 100
   user.topup = math.floor((tonumber(user.wallets.EGP.available or 0) or 0) * 100 + 0.5) / 100
+  user._record_version = (tonumber(user._record_version or 0) or 0) + 1
   user.held = math.floor((tonumber(user.wallets.EGP.held or 0) or 0) * 100 + 0.5) / 100
   target.status = 'done'
   target.approved_at = tonumber(ARGV[3])
