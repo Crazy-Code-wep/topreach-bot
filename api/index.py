@@ -856,6 +856,17 @@ local uid = tostring(ARGV[2])
 local previous = redis.call('GET', KEYS[5])
 if previous then
   local decoded = cjson.decode(previous)
+  local prior = decoded.order or {}
+  local requested = cjson.decode(ARGV[1])
+  if tostring(prior.uid or '') ~= tostring(requested.uid or '')
+     or tostring(prior.sid or '') ~= tostring(requested.sid or '')
+     or tostring(prior.link or '') ~= tostring(requested.link or '')
+     or tostring(prior.qty or '') ~= tostring(requested.qty or '')
+     or tostring(prior.wallet_currency or '') ~= tostring(requested.wallet_currency or '')
+     or math.abs((tonumber(prior.wallet_total) or 0) - (tonumber(requested.wallet_total) or 0)) > 0.000001
+     or tostring(prior.comments or '') ~= tostring(requested.comments or '') then
+    return cjson.encode({ok=false, code='idempotency_conflict'})
+  end
   decoded.duplicate = true
   return cjson.encode(decoded)
 end
@@ -871,6 +882,14 @@ local amount = tonumber(order.wallet_total)
 if (currency ~= 'EGP' and currency ~= 'USD') or not amount or amount <= 0 then
   return cjson.encode({ok=false, code='invalid_amount_or_currency'})
 end
+local rounded_amount = math.floor(amount * 100 + 0.5) / 100
+if math.abs(amount - rounded_amount) > 0.000001 then
+  return cjson.encode({ok=false, code='wallet_amount_precision'})
+end
+if user.wallet_country_verified ~= true or tostring(user.wallet_currency or '') ~= currency then
+  return cjson.encode({ok=false, code='wallet_country_or_currency_unverified'})
+end
+amount = rounded_amount
 if tonumber(user.wallet_schema_version or 0) < 1 or type(user.wallets) ~= 'table' then
   local old_available = math.max(0, tonumber(user.topup or 0) or 0)
   local old_held = math.max(0, tonumber(user.held or 0) or 0)
