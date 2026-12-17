@@ -392,16 +392,42 @@ def db_set_strict(k, v):
         REDIS_DOWN = True
         raise
 def wipe_all():
-    db_set("topreach:services", [])
-    db_set("topreach:custom_plats", {})
-    db_set("topreach:hidden_plats", [])
-    db_set("topreach:hidden_subs", [])
-    db_set("topreach:deleted_plats", [])
-    db_set("topreach:pending_orders", [])
-    db_set("topreach:pending_topup", [])
-    db_set("topreach:all_orders", [])
-    db_set("topreach:all_topups", [])
-    db_set("topreach:counter", 0)
+    """Clear the storefront only; never erase customer balances or financial history."""
+    global SERVICES_MEM, SERVICES_MEM_TS
+    if not redis or REDIS_DOWN:
+        raise RuntimeError("قاعدة البيانات غير متاحة؛ لم يتم مسح أي بيانات.")
+
+    def read_fresh_list(key):
+        raw = _db_backend_get(key)
+        if isinstance(raw, bytes):
+            raw = raw.decode("utf-8")
+        value = json.loads(raw) if raw else []
+        if not isinstance(value, list):
+            raise RuntimeError("تعذر التحقق من سجل {}؛ أوقفنا المسح لحماية الطلبات.".format(key))
+        return value
+
+    pending_orders = read_fresh_list("topreach:pending_orders")
+    all_orders = read_fresh_list("topreach:all_orders")
+    open_statuses = {"pending", "waiting_supplier", "processing"}
+    if pending_orders or any(
+        isinstance(item, dict) and str(item.get("status") or "").lower() in open_statuses
+        for item in all_orders
+    ):
+        raise RuntimeError("لا يمكن مسح المتجر أثناء وجود طلبات معلقة أو قيد التنفيذ. عالج الطلبات أولًا.")
+
+    # Keep wallets, top-ups, order history, and the global counter intact.
+    # Only storefront/catalog presentation data is cleared.
+    values = (
+        ("topreach:services", []),
+        ("topreach:custom_plats", {}),
+        ("topreach:hidden_plats", []),
+        ("topreach:hidden_subs", []),
+        ("topreach:deleted_plats", []),
+    )
+    for key, value in values:
+        db_set_strict(key, value)
+    SERVICES_MEM = []
+    SERVICES_MEM_TS = time.monotonic()
 PLAT_EMOJI = {"Instagram":"📸","TikTok":"🎶","Facebook":"👥","YouTube":"▶","Telegram":"✈","WhatsApp":"💬","Twitter":"𝕏","Kwai":"🧡","Threads":"🧵","Spotify":"🎧","SoundCloud":"☁️","Snapchat":"👻","Twitch":"🟣","Discord":"🎮","Pinterest":"📌","LinkedIn":"💼","Reddit":"👽","Kick":"🎥","Shopee":"🛍️","Roblox":"🎮","VK":"💙","GitHub":"🐙","Audiomack":"🎵","Google Maps":"📍","Google":"🔎","Canva":"🎨","Microsoft":"🪟","Apple":"🍎","Amazon":"📦","Netflix":"🎬","Android App":"📱","Website Traffic":"🌐"}
 PLAT_AR = {"Instagram":"إنستجرام","TikTok":"تيك توك","Facebook":"فيسبوك","YouTube":"يوتيوب","Telegram":"تليجرام","WhatsApp":"واتساب","Twitter":"إكس","Kwai":"كواي","Threads":"ثريدز","Spotify":"سبوتيفاي","SoundCloud":"ساوند كلاود","Snapchat":"سناب شات","Twitch":"تويتش","Discord":"ديسكورد","Pinterest":"بينتريست","LinkedIn":"لينكد إن","Reddit":"ريديت","Kick":"Kick","Shopee":"Shopee","Roblox":"Roblox","VK":"VK","GitHub":"GitHub","Audiomack":"Audiomack","Google Maps":"خرائط جوجل","Google":"جوجل","Canva":"Canva","Microsoft":"Microsoft","Apple":"Apple","Amazon":"Amazon","Netflix":"Netflix","Android App":"تطبيقات أندرويد","Website Traffic":"زيارات المواقع"}
 PLAT_ALIASES = {"instagram":"Instagram","tik tok":"TikTok","tiktok":"TikTok","facebook":"Facebook","youtube":"YouTube","telegram":"Telegram","whatsapp":"WhatsApp","whats app":"WhatsApp","whats-app":"WhatsApp","واتساب":"WhatsApp","واتس اب":"WhatsApp","twitter":"Twitter","x":"Twitter","x (twitter)":"Twitter","kwai":"Kwai","threads":"Threads","spotify":"Spotify","soundcloud":"SoundCloud","snapchat":"Snapchat","twitch":"Twitch","discord":"Discord","pinterest":"Pinterest","linkedin":"LinkedIn","reddit":"Reddit","kick.com":"Kick","kick":"Kick","shopee":"Shopee","roblox":"Roblox","vk":"VK","vkontakte":"VK","vk.com":"VK","github":"GitHub","audiomack":"Audiomack","audio mack":"Audiomack","google maps":"Google Maps","google map":"Google Maps","canva":"Canva","google":"Google","microsoft":"Microsoft","office 365":"Microsoft","microsoft 365":"Microsoft","apple":"Apple","app store":"Apple","itunes":"Apple","amazon":"Amazon","amazon music":"Amazon","netflix":"Netflix","android app":"Android App","android":"Android App","google play":"Android App","play store":"Android App","website traffic":"Website Traffic","website":"Website Traffic"}
@@ -3775,7 +3801,12 @@ def handle(upd):
         if text.startswith("/start"):
             clear_state(uid); send(cid, "👋 أهلاً بيك في <b>TopReach</b>", bottom=True)
         elif text.startswith("/wipe"):
-            if is_admin(uid): wipe_all(); send(cid, "✅ اتمسح كل حاجة.")
+            if is_admin(uid):
+                try:
+                    wipe_all()
+                    send(cid, "✅ تم مسح بيانات المتجر فقط. أرصدة العملاء وسجل الطلبات والشحنات محفوظة.")
+                except Exception as exc:
+                    send(cid, "⚠️ لم يتم مسح المتجر: " + esc(str(exc)))
             else: send(cid, "❌ انت مش أدمن.")
         elif text.startswith("/reset"):
             if is_admin(uid): wipe_all(); send(cid, "✅ اتمسحت كل الخدمات.")
@@ -4133,7 +4164,13 @@ def handle_cb(uid, cid, mid, data):
         if not mid2: edit(cid, mid, "حصلت مشكلة، ابدأ من جديد."); return
         mods = get_mods(); mods[str(mid2)] = {"perms": perms}; save_mods(mods); clear_state(uid)
         edit(cid, mid, f"✅ اتضاف المشرف {esc(mid2)}", mods_kb()); return
-    if data == "admin_wipe": wipe_all(); edit(cid, mid, "✅ اتمسح كل حاجة.")
+    if data == "admin_wipe":
+        try:
+            wipe_all()
+        except Exception as exc:
+            edit(cid, mid, "⚠️ لم يتم مسح المتجر: " + esc(str(exc)))
+            return
+        edit(cid, mid, "✅ تم مسح بيانات المتجر فقط. أرصدة العملاء وسجل الطلبات والشحنات محفوظة.")
     elif data == "admin_cleanup":
         seen = set(); out = []
         for s in get_services():
