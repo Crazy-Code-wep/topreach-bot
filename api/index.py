@@ -1121,6 +1121,11 @@ local item = cjson.decode(ARGV[1])
 local amount = tonumber(item.amount)
 local currency = tostring(item.currency or '')
 if not amount or amount <= 0 or (currency ~= 'EGP' and currency ~= 'USD') then return cjson.encode({ok=false,code='invalid_amount_or_currency'}) end
+local rounded_amount = math.floor(amount * 100 + 0.5) / 100
+if math.abs(amount - rounded_amount) > 0.000001 or rounded_amount <= 0 then
+  return cjson.encode({ok=false,code='invalid_amount_precision'})
+end
+item.amount = rounded_amount
 item.no = redis.call('INCR', KEYS[3])
 item.status = 'pending'
 table.insert(pending, item)
