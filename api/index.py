@@ -3716,7 +3716,7 @@ button:disabled{opacity:.65;cursor:wait}
    setTimeout(()=>{modal.style.display='none';if(tg&&typeof tg.close==='function')tg.close();},850);
   }catch(error){
    status.style.color='#fca5a5';
-   status.textContent='تعذر إكمال التحقق: '+(error.message||'خطأ غير متوقع')+'\nاضغط لإعادة المحاولة.';
+   status.textContent='تعذر إكمال التحقق: '+(error.message||'خطأ غير متوقع')+' — اضغط لإعادة المحاولة.';
    btn.disabled=false;
    btn.textContent='إعادة المحاولة';
   }
