@@ -1724,6 +1724,7 @@ def send_binance_qr(chat_id, cfg, currency):
         caption = ("🟡 <b>Binance Pay</b>\n"
                    "امسح الكود من تطبيق Binance لإتمام الدفع.\n"
                    "👤 الحساب: <code>HAMED_ANANY</code>\n"
+                   "أو إرسال على\n"
                    f"🔑 UID: <code>{esc(cfg.get('binance_uid') or '443417596')}</code>\n"
                    f"💱 عملة محفظتك: <b>{esc(currency)}</b>\n\n"
                    "تأكد من بيانات الدفع والمبلغ داخل تطبيق Binance قبل التأكيد.")
