@@ -3664,9 +3664,9 @@ def lookup_ip_country(country):
     # Kept as a small validator for the platform-provided ISO country code.
     return country if isinstance(country, str) and re.fullmatch(r"[A-Z]{2}", country) else None
 
-WALLET_COUNTRY_MINI_APP_HTML = """<!doctype html><html lang="ar" dir="rtl"><head>
+WALLET_COUNTRY_MINI_APP_HTML = """<!doctype html><html lang="en" dir="ltr"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>TopReach - تأكيد الدولة</title><script src="https://telegram.org/js/telegram-web-app.js"></script>
+<title>TopReach - Country confirmation</title><script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
 *{box-sizing:border-box}
 html,body{margin:0;min-height:100%;font-family:Arial,sans-serif;background:#111827;color:#f9fafb}
@@ -3683,13 +3683,13 @@ button:disabled{opacity:.65;cursor:wait}
 #status{min-height:24px;margin-top:16px;font-size:14px;line-height:1.7;color:#fca5a5;white-space:pre-wrap}
 </style></head>
 <body>
-<div id="app"><div><h2>TopReach</h2><p>خدماتك في مكان واحد</p></div></div>
+<div id="app"><div><h2>TopReach</h2><p id="tagline">Your services in one place</p></div></div>
 <div id="countryModal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
  <div class="modal-card">
   <div class="globe">🌍</div>
-  <h1 id="modalTitle">تأكيد دولة حسابك</h1>
-  <p>اضغط على الزر لتأكيد الدولة تلقائيًا وتحديد عملة محفظتك الصحيحة قبل عرض الخدمات ووسائل الدفع.</p>
-  <button id="confirmBtn" type="button">تأكيد ومتابعة</button>
+  <h1 id="modalTitle">Confirm your account country</h1>
+  <p id="modalDescription">Tap the button to automatically confirm your country and set your wallet currency before viewing services and payment methods.</p>
+  <button id="confirmBtn" type="button">Confirm and continue</button>
   <div id="status" aria-live="polite"></div>
  </div>
 </div>
@@ -3699,26 +3699,66 @@ button:disabled{opacity:.65;cursor:wait}
  const modal=document.getElementById('countryModal');
  const btn=document.getElementById('confirmBtn');
  const status=document.getElementById('status');
+ const telegramLanguage=String(tg&&tg.initDataUnsafe&&tg.initDataUnsafe.user&&tg.initDataUnsafe.user.language_code||'en').toLowerCase();
+ const isArabic=telegramLanguage==='ar'||telegramLanguage.startsWith('ar-');
+ const t=isArabic?{
+  title:'تأكيد دولة حسابك',
+  description:'اضغط على الزر لتأكيد الدولة تلقائيًا وتحديد عملة محفظتك الصحيحة قبل عرض الخدمات ووسائل الدفع.',
+  confirm:'تأكيد ومتابعة',loading:'جارٍ التحقق...',
+  checking:'يتم الآن تحديد الدولة وعملة المحفظة بأمان...',
+  success:'تم تأكيد الدولة بنجاح. عملة المحفظة: ',
+  done:'تم التأكيد',retry:'إعادة المحاولة',
+  open:'افتح الصفحة من داخل Telegram عبر زر TopReach.',
+  invalid:'بيانات Telegram غير صالحة أو انتهت صلاحيتها. افتح الصفحة من البوت مرة أخرى.',
+  unavailable:'تعذر تحديد الدولة من اتصال موثوق. لم يتم تغيير عملة محفظتك؛ حاول مرة أخرى.',
+  failed:'تعذر إكمال التحقق. حاول مرة أخرى.',
+  unexpected:'خطأ غير متوقع'
+ }:{
+  title:'Confirm your account country',
+  description:'Tap the button to automatically confirm your country and set your wallet currency before viewing services and payment methods.',
+  confirm:'Confirm and continue',loading:'Verifying...',
+  checking:'Securely detecting your country and wallet currency...',
+  success:'Country confirmed successfully. Wallet currency: ',
+  done:'Confirmed',retry:'Try again',
+  open:'Please open this page inside Telegram using the TopReach button.',
+  invalid:'Your Telegram session is invalid or expired. Please reopen this page from the bot.',
+  unavailable:'We could not determine your country from a trusted connection. Your wallet currency was not changed. Please try again.',
+  failed:'Verification could not be completed. Please try again.',
+  unexpected:'Unexpected error'
+ };
+ document.documentElement.lang=isArabic?'ar':'en';
+ document.documentElement.dir=isArabic?'rtl':'ltr';
+ document.title=isArabic?'TopReach - تأكيد الدولة':'TopReach - Country confirmation';
+ document.getElementById('tagline').textContent=isArabic?'خدماتك في مكان واحد':'Your services in one place';
+ document.getElementById('modalTitle').textContent=t.title;
+ document.getElementById('modalDescription').textContent=t.description;
+ btn.textContent=t.confirm;
  if(tg){tg.ready();tg.expand();}
+ function translatedError(message){
+  const m=String(message||'');
+  if(/بيانات Telegram غير صالحة|انتهت صلاحيتها/.test(m))return t.invalid;
+  if(/تعذر تحديد الدولة من اتصال موثوق/.test(m))return t.unavailable;
+  return t.failed;
+ }
  async function verify(){
-  if(!tg||!tg.initData){status.textContent='افتح الصفحة من داخل Telegram عبر زر TopReach.';return;}
+  if(!tg||!tg.initData){status.textContent=t.open;return;}
   btn.disabled=true;
-  btn.textContent='جارٍ التحقق...';
+  btn.textContent=t.loading;
   status.style.color='#fcd34d';
-  status.textContent='يتم الآن تحديد الدولة وعملة المحفظة بأمان...';
+  status.textContent=t.checking;
   try{
    const response=await fetch('/wallet-country',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({initData:tg.initData})});
    const data=await response.json();
-   if(!response.ok||!data.ok)throw new Error(data.message||'تعذر التحقق من الدولة.');
+   if(!response.ok||!data.ok)throw new Error(data.message||'verification_failed');
    status.style.color='#86efac';
-   status.textContent='تم تأكيد الدولة بنجاح. عملة المحفظة: '+data.currency;
-   btn.textContent='تم التأكيد';
+   status.textContent=t.success+data.currency;
+   btn.textContent=t.done;
    setTimeout(()=>{modal.style.display='none';if(tg&&typeof tg.close==='function')tg.close();},850);
   }catch(error){
    status.style.color='#fca5a5';
-   status.textContent='تعذر إكمال التحقق: '+(error.message||'خطأ غير متوقع')+' — اضغط لإعادة المحاولة.';
+   status.textContent=isArabic?'تعذر إكمال التحقق: '+(error.message||t.unexpected)+' — اضغط لإعادة المحاولة.':translatedError(error.message);
    btn.disabled=false;
-   btn.textContent='إعادة المحاولة';
+   btn.textContent=t.retry;
   }
  }
  btn.addEventListener('click',verify);
