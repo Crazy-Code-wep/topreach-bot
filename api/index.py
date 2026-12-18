@@ -2770,33 +2770,24 @@ def edit(cid, mid, text, kb=None):
     return sent
 
 # --- Customer language support (Arabic / English) ---
-def ip_default_language(country):
-    return "ar" if str(country or "").upper() == "EG" else "en"
+def telegram_default_language(language_code):
+    code = str(language_code or "").strip().lower().replace("_", "-")
+    return "ar" if code == "ar" or code.startswith("ar-") else "en"
 
-def apply_ip_default_language(user, country):
-    """Set a first-visit language without overwriting explicit or legacy choices."""
+def apply_telegram_default_language(user, language_code):
+    """Follow Telegram's UI language unless the user explicitly chose a bot language."""
     if not isinstance(user, dict) or user.get("language_source") == "user":
         return False
-    # Older records have no source marker. Preserve their saved language because
-    # it may be an intentional manual choice that cannot safely be reconstructed.
-    if user.get("language_source") is None and user.get("language") in ("ar", "en"):
-        return False
-    desired = ip_default_language(country)
-    changed = user.get("language") != desired or user.get("language_source") != "ip_default"
+    desired = telegram_default_language(language_code)
+    changed = user.get("language") != desired or user.get("language_source") != "telegram"
     user["language"] = desired
-    user["language_source"] = "ip_default"
+    user["language_source"] = "telegram"
     return changed
 
 def user_lang(uid):
     user = get_user(str(uid))
-    if user.get("language_source") == "ip_default" and user.get("wallet_country_verified") and user.get("wallet_country"):
-        return ip_default_language(user.get("wallet_country"))
     chosen = user.get("language")
-    if chosen in ("ar", "en"):
-        return chosen
-    if user.get("wallet_country_verified") and user.get("wallet_country"):
-        return ip_default_language(user.get("wallet_country"))
-    return "ar"
+    return chosen if chosen in ("ar", "en") else "en"
 
 def tr_text(value, lang):
     if lang != "en" or not isinstance(value, str):
@@ -3650,7 +3641,7 @@ def verify_telegram_webapp_init_data(init_data, max_age=600):
             return None
         user_data = json.loads(pairs.get("user", "{}"))
         uid = str(user_data.get("id", ""))
-        return {"uid": uid, "auth_date": auth_date} if uid.isdigit() else None
+        return {"uid": uid, "auth_date": auth_date, "language_code": str(user_data.get("language_code") or "")} if uid.isdigit() else None
     except Exception:
         return None
 
@@ -3793,7 +3784,7 @@ def wallet_country_mini_app():
     uid = verified["uid"]
     user = get_user(uid)
     if user.get("wallet_country_verified") and user.get("wallet_country") and user.get("wallet_currency") in ("EGP","USD"):
-        if apply_ip_default_language(user, user.get("wallet_country")):
+        if apply_telegram_default_language(user, verified.get("language_code")):
             save_user(user)
         resume_wallet_country_pending_action(uid, user)
         return jsonify({"ok":True,"country":user["wallet_country"],"currency":user["wallet_currency"],"already_verified":True})
@@ -3804,8 +3795,8 @@ def wallet_country_mini_app():
     user["wallet_country"] = country
     user["wallet_country_verified"] = True
     user["wallet_currency"] = currency
-    # Apply the country default only when no explicit or legacy language choice exists.
-    apply_ip_default_language(user, country)
+    # Bot language follows Telegram's UI language, independently of country/currency.
+    apply_telegram_default_language(user, verified.get("language_code"))
     user["wallet_country_verified_at"] = int(time.time())
     user["wallet_country_source"] = "vercel_ip_geoip"
     save_user(user)
@@ -3934,6 +3925,13 @@ def catch_all(path):
     if request.method == "GET": return jsonify({"ok": True})
     return webhook()
 def handle(upd):
+    # Telegram language is the default for every new/returning user; preserve manual bot-language choices.
+    telegram_user = (upd.get("callback_query") or {}).get("from") or (upd.get("message") or {}).get("from") or {}
+    telegram_uid = str(telegram_user.get("id") or "")
+    if telegram_uid.isdigit():
+        language_user = get_user(telegram_uid)
+        if apply_telegram_default_language(language_user, telegram_user.get("language_code")):
+            save_user(language_user)
     if "web_app_data" in upd.get("message", {}):
         m = upd["message"]; uid = str(m["from"]["id"]); cid = m["chat"]["id"]
         user = get_user(uid)
