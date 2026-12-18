@@ -734,7 +734,7 @@ def currency_menu_kb(uid):
     user = get_user(str(uid))
     rows = []
     if not user.get("wallet_country_verified"):
-        rows.append([{"text":"🌍 تحقق من دولة الحساب","callback_data":"wallet_country_verify"}])
+        rows.append([{"text":"🌍 تحديد الدولة تلقائيًا","web_app":{"url":WALLET_COUNTRY_APP_URL}}])
     rows.append([{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}])
     return rows
 def ensure_wallet_schema(user):
@@ -3667,9 +3667,9 @@ def lookup_ip_country(country):
 WALLET_COUNTRY_MINI_APP_HTML = """<!doctype html><html lang="ar" dir="rtl"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>TopReach - التحقق من الدولة</title><script src="https://telegram.org/js/telegram-web-app.js"></script>
-<style>*{box-sizing:border-box}body{margin:0;background:#111827;color:#f9fafb;font-family:Arial,sans-serif;min-height:100vh;display:grid;place-items:center;padding:22px}main{width:min(100%,440px);background:#1f2937;border:1px solid #374151;border-radius:20px;padding:26px;text-align:center}h2{color:#fbbf24}p{line-height:1.8;color:#d1d5db}button{border:0;border-radius:12px;padding:14px 20px;background:#f0b90b;color:#111827;font-weight:700;font-size:16px;width:100%}#status{margin-top:16px;white-space:pre-wrap;font-size:14px}</style></head>
-<body><main><h2>التحقق من دولة حسابك</h2><p>سيتم تحديد الدولة تلقائيًا من عنوان IP، ثم تثبيت عملة المحفظة المناسبة. لن نطلب منك اختيار الدولة يدويًا.</p><button id="verify">تحقق من الدولة</button><div id="status">افتح الصفحة من داخل Telegram لإكمال التحقق.</div></main>
-<script>(()=>{const tg=window.Telegram&&window.Telegram.WebApp,btn=document.getElementById('verify'),status=document.getElementById('status');if(tg){tg.ready();tg.expand();}btn.addEventListener('click',async()=>{if(!tg||!tg.initData){status.textContent='افتح الرابط من زر التحقق داخل بوت TopReach.';return;}btn.disabled=true;status.textContent='جارٍ التحقق...';try{const r=await fetch('/wallet-country',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({initData:tg.initData})});const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.message||'تعذر التحقق.');status.textContent='تم التحقق. الدولة: '+d.country+' | العملة: '+d.currency;btn.textContent='تم التحقق';}catch(e){status.textContent=e.message;btn.disabled=false;}});})();</script></body></html>"""
+<style>*{box-sizing:border-box}body{margin:0;background:#111827;color:#f9fafb;font-family:Arial,sans-serif;min-height:100vh;display:grid;place-items:center;padding:22px}main{width:min(100%,440px);background:#1f2937;border:1px solid #374151;border-radius:20px;padding:26px;text-align:center}h2{color:#fbbf24}p{line-height:1.8;color:#d1d5db}#status{margin-top:16px;white-space:pre-wrap;font-size:14px}</style></head>
+<body><main><h2>تحديد دولة الحساب</h2><p>جارٍ تحديد الدولة وعملة المحفظة تلقائيًا بشكل آمن...</p><div id="status">يرجى الانتظار.</div></main>
+<script>(()=>{const tg=window.Telegram&&window.Telegram.WebApp,status=document.getElementById('status');if(tg){tg.ready();tg.expand();}const run=async()=>{if(!tg||!tg.initData){status.textContent='افتح الصفحة من زر TopReach داخل Telegram.';return;}status.textContent='جارٍ تحديد الدولة...';try{const r=await fetch('/wallet-country',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({initData:tg.initData})});const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.message||'تعذر التحقق.');status.textContent='✅ تم تحديد الدولة بنجاح.\nالدولة: '+d.country+'\nعملة المحفظة: '+d.currency+'\n\nيمكنك الرجوع إلى البوت الآن.';}catch(e){status.textContent='⚠️ '+e.message;}};run();})();</script></body></html>"""
 
 @app.route("/wallet-country", methods=["GET", "POST"])
 def wallet_country_mini_app():
@@ -3971,7 +3971,7 @@ def handle_cb(uid, cid, mid, data):
     if (not is_admin(uid) and not has_verified_wallet_country(uid)
             and (data in ("menu_home", "menu_services", "menu_shop", "menu_api", "usrsearch_start")
                  or data.startswith(("plats_page:", "platp:", "plat:", "sub:", "sub_page:", "subk:", "subp:", "serv:", "servp:", "buy:", "usrsearch_", "api_")))):
-        edit(cid, mid, "🌍 لازم نتحقق من دولة حسابك الأول علشان نعرض الأسعار بعملة صحيحة ونحمي رصيدك.", [[{"text":"🌍 تحقق من الدولة","callback_data":"wallet_country_verify"}], [{"text":"⬅ القائمة الرئيسية","callback_data":"menu_topup"}]])
+        edit(cid, mid, "🌍 افتح التحقق الآمن مرة واحدة لتحديد دولة حسابك وعملة المحفظة تلقائيًا.", [[{"text":"🌍 تحديد الدولة تلقائيًا","web_app":{"url":WALLET_COUNTRY_APP_URL}}], [{"text":"⬅ القائمة الرئيسية","callback_data":"menu_topup"}]])
         return
     if data == "ai_support_end":
         clear_state(uid)
