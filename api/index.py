@@ -4172,7 +4172,7 @@ def handle_cb(uid, cid, mid, data):
         if not kb: edit(cid, mid, "🛒 <b>المتجر فاضي</b>"); return
         edit(cid, mid, "🏠 <b>القائمة - اختر المنصة:</b>", kb); return
     if data == "menu_topup":
-        rows = [[{"text":"🟡 Binance (متاح للجميع)","callback_data":"binance_deposit"}]]
+        rows = [[{"text":"🟡 Binance","callback_data":"binance_deposit"}]]
         if is_verified_egyptian(uid): rows.append([{"text":"🟣 Vodafone Cash","callback_data":"topup_vod"},{"text":"🟢 Etisalat Cash","callback_data":"topup_ets"}])
         else:
             rows.append([{"text":"🌍 تحقق من دولة الحساب","callback_data":"wallet_country_verify"}])
@@ -5113,7 +5113,7 @@ def handle_cb(uid, cid, mid, data):
         tg("deleteMessage", {"chat_id": cid, "message_id": mid})
         send(cid, f"🛒 <b>{esc(s['name'])}</b>\n\n{service_input_prompt(s)}")
     elif data == "menu_topup":
-        rows=[[{"text":"🟡 Binance (متاح للجميع)","callback_data":"binance_deposit"}]]
+        rows=[[{"text":"🟡 Binance","callback_data":"binance_deposit"}]]
         if is_verified_egyptian(uid): rows.append([{"text":"🟣 Vodafone Cash","callback_data":"topup_vod"},{"text":"🟢 Etisalat Cash","callback_data":"topup_ets"}])
         else:
             rows.append([{"text":"🌍 تحقق من دولة الحساب","callback_data":"wallet_country_verify"}])
@@ -5410,7 +5410,7 @@ def handle_text(uid, cid, text):
         if not kb: send(cid, "🛒 <b>المتجر فاضي</b>"); return
         send(cid, "🚀 <b>خدمات التزويد - اختر المنصة:</b>", kb); return
     if text in ("💰 شحن رصيد", "شحن رصيد", "💰 Add Funds", "Add Funds"):
-        rows=[[{"text":"🟡 Binance (متاح للجميع)","callback_data":"binance_deposit"}]]
+        rows=[[{"text":"🟡 Binance","callback_data":"binance_deposit"}]]
         if is_verified_egyptian(uid): rows.append([{"text":"🟣 Vodafone Cash","callback_data":"topup_vod"},{"text":"🟢 Etisalat Cash","callback_data":"topup_ets"}])
         else:
             rows.append([{"text":"🌍 تحقق من دولة الحساب","callback_data":"wallet_country_verify"}])
