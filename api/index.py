@@ -2648,12 +2648,13 @@ def import_all_supplier_services(replace_all=False):
         raise RuntimeError("تم حفظ المنتجات لكن تعذر حفظ إعدادات المزامنة؛ راجع اتصال قاعدة البيانات.")
     return added, skipped, 0, activated, len(catalog), price_updated, auto_linked, removed_service_count, refunded_removed_orders
 
-def api_settings_text():
+def api_settings_text(balance_override=None, currency_override=None):
     cfg = supplier_cfg(); mode = cfg.get("mode", "manual")
     key_state = "✅ محفوظ" if cfg.get("api_key") else "❌ غير مضاف"
     tested = "✅ تم الاختبار" if cfg.get("tested_at") else "لم يتم الاختبار بعد"
-    bal = cfg.get("balance")
-    bal_txt = f"\n💳 رصيد المورد: {esc(bal)} {esc(cfg.get('currency','USD'))}" if bal is not None else ""
+    bal = balance_override if balance_override is not None else cfg.get("balance")
+    bal_currency = currency_override or cfg.get("currency", "USD")
+    bal_txt = f"\n💳 رصيد المورد: {esc(bal)} {esc(bal_currency)}" if bal is not None else ""
     fx = cfg.get("usd_egp", 0)
     fx_mode = "تلقائي يومي (سعر السوق)" if cfg.get("usd_egp_auto") else "يدوي"
     fx_updated = int(cfg.get("usd_egp_updated_at", 0) or 0)
@@ -4567,7 +4568,7 @@ def handle_cb(uid, cid, mid, data):
             result=supplier_request("balance")
             if not isinstance(result,dict) or "balance" not in result: raise ValueError("استجابة الرصيد لا تحتوي على balance.")
             cfg=supplier_cfg(); cfg["balance"]=result.get("balance"); cfg["currency"]=result.get("currency","USD"); cfg["tested_at"]=int(time.time()); cfg["test_ok"]=True; save_supplier_cfg(cfg)
-            edit(cid,mid,api_settings_text()+"\n\n✅ <b>الاتصال ناجح.</b>",api_settings_kb())
+            edit(cid,mid,api_settings_text(result.get("balance"), result.get("currency", "USD"))+"\n\n✅ <b>الاتصال ناجح.</b>",api_settings_kb())
         except Exception as e:
             cfg=supplier_cfg(); cfg["test_ok"]=False; save_supplier_cfg(cfg)
             edit(cid,mid,api_settings_text()+f"\n\n❌ <b>فشل الاختبار:</b> {esc(str(e)[:300])}",api_settings_kb())
