@@ -3725,6 +3725,21 @@ button:disabled{opacity:.65;cursor:wait}
 })();
 </script></body></html>"""
 
+def resume_wallet_country_pending_action(uid, user):
+    pending = user.pop("wallet_country_pending_action", None)
+    save_user(user)
+    if not isinstance(pending, dict):
+        return
+    try:
+        cid = int(pending.get("cid", uid))
+        if pending.get("type") == "callback":
+            handle_cb(str(uid), cid, int(pending.get("mid", 0)), str(pending.get("data", "")))
+        elif pending.get("type") == "text":
+            handle_text(str(uid), cid, str(pending.get("text", "")))
+    except Exception:
+        print("[WALLET_COUNTRY_RESUME] unable_to_resume_pending_action", flush=True)
+        traceback.print_exc()
+
 @app.route("/wallet-country", methods=["GET", "POST"])
 def wallet_country_mini_app():
     if request.method == "GET":
@@ -3740,6 +3755,7 @@ def wallet_country_mini_app():
     if user.get("wallet_country_verified") and user.get("wallet_country") and user.get("wallet_currency") in ("EGP","USD"):
         if apply_ip_default_language(user, user.get("wallet_country")):
             save_user(user)
+        resume_wallet_country_pending_action(uid, user)
         return jsonify({"ok":True,"country":user["wallet_country"],"currency":user["wallet_currency"],"already_verified":True})
     country = lookup_ip_country(vercel_client_country())
     if not country:
@@ -3753,6 +3769,7 @@ def wallet_country_mini_app():
     user["wallet_country_verified_at"] = int(time.time())
     user["wallet_country_source"] = "vercel_ip_geoip"
     save_user(user)
+    resume_wallet_country_pending_action(uid, user)
     return jsonify({"ok":True,"country":country,"currency":currency})
 
 @app.route("/telegram-status", methods=["GET"])
@@ -3890,6 +3907,16 @@ def handle(upd):
         if not check_rate(uid, 0.15):
             tg("answerCallbackQuery", {"callback_query_id": q["id"], "text": "لحظة واحدة وجرب تاني", "show_alert": False})
             return
+        if not is_admin(uid) and not has_verified_wallet_country(uid):
+            pending = {"type":"callback","cid":int(cid),"mid":int(mid),"data":str(data)[:180]}
+            udata = get_user(uid)
+            udata["wallet_country_pending_action"] = pending
+            save_user(udata)
+            tg("answerCallbackQuery", {"callback_query_id": q["id"], "text":"أكد الدولة مرة واحدة للمتابعة","show_alert":False})
+            launch = tg("sendMessage", {"chat_id":cid,"text":"🌍 <b>تأكيد الدولة مطلوب مرة واحدة</b>\nاضغط الزر لفتح نافذة التأكيد. بعد النجاح هنكمل طلبك تلقائيًا.","parse_mode":"HTML","reply_markup":{"inline_keyboard":[[{"text":"🌍 تأكيد الدولة والمتابعة","web_app":{"url":WALLET_COUNTRY_APP_URL}}]]}})
+            if not launch or launch.status_code != 200:
+                send(cid,"تعذر فتح نافذة تأكيد الدولة حاليًا. حاول مرة أخرى.")
+            return
         tg("answerCallbackQuery", {"callback_query_id": q["id"]})
         handle_cb(uid, cid, mid, data); return
     if "message" in upd:
@@ -3928,16 +3955,6 @@ def handle(upd):
         if text.startswith("/start"):
             clear_state(uid)
             send(cid, "👋 أهلاً بيك في <b>TopReach</b>", bottom=True)
-            if not is_admin(uid) and not has_verified_wallet_country(uid):
-                prompt = tg("sendMessage", {"chat_id":cid,"text":"🌍 <b>تأكيد الدولة مرة واحدة</b>\\nاضغط متابعة لتحديد الدولة وعملة المحفظة تلقائيًا.","parse_mode":"HTML","reply_markup":{"inline_keyboard":[[{"text":"متابعة","web_app":{"url":WALLET_COUNTRY_APP_URL}}]]}})
-                try:
-                    pdata = prompt.json() if prompt else {}
-                    if prompt.status_code == 200 and pdata.get("ok"):
-                        udata = get_user(uid)
-                        udata["wallet_country_prompt_message_id"] = pdata["result"]["message_id"]
-                        save_user(udata)
-                except Exception:
-                    print("[WALLET_COUNTRY_PROMPT] unable_to_store_message_id", flush=True)
         elif text.startswith("/wipe"):
             if is_admin(uid):
                 try:
@@ -3959,6 +3976,11 @@ def handle(upd):
             clear_state(uid)
             if can_admin(uid): admin_panel(cid)
             else: send(cid, "❌ انت مش أدمن.")
+        elif text in BOTTOM_TEXTS and not is_admin(uid) and not has_verified_wallet_country(uid):
+            udata = get_user(uid)
+            udata["wallet_country_pending_action"] = {"type":"text","cid":int(cid),"text":str(text)[:180]}
+            save_user(udata)
+            tg("sendMessage", {"chat_id":cid,"text":"🌍 <b>تأكيد الدولة مطلوب مرة واحدة</b>\\nاضغط الزر لفتح نافذة التأكيد. بعد النجاح هنكمل طلبك تلقائيًا.","parse_mode":"HTML","reply_markup":{"inline_keyboard":[[{"text":"🌍 تأكيد الدولة والمتابعة","web_app":{"url":WALLET_COUNTRY_APP_URL}}]]}})
         else: handle_text(uid, cid, text)
 def admin_panel(cid):
     clear_state(cid)
