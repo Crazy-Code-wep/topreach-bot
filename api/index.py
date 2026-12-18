@@ -3864,7 +3864,10 @@ def handle(upd):
                 send(cid,"وصلت الصورة. لرفع إثبات Binance، ابدأ طلب الشحن أولًا من زر شحن الرصيد.")
             return
         if text.startswith("/start"):
-            clear_state(uid); send(cid, "👋 أهلاً بيك في <b>TopReach</b>", bottom=True)
+            clear_state(uid)
+            send(cid, "👋 أهلاً بيك في <b>TopReach</b>", bottom=True)
+            if not is_admin(uid) and not has_verified_wallet_country(uid):
+                send(cid, "🌍 <b>تأكيد الدولة مرة واحدة</b>\\nاضغط متابعة لتحديد دولة حسابك وعملة محفظتك تلقائيًا.", reply_markup={"inline_keyboard":[[{"text":"متابعة","callback_data":"wallet_country_start"}]]})
         elif text.startswith("/wipe"):
             if is_admin(uid):
                 try:
@@ -3962,6 +3965,13 @@ def handle_cb(uid, cid, mid, data):
         if not has_perm(uid, "orders"):
             edit(cid, mid, "❌ غير مسموح. إدارة الطلبات متاحة للمشرفين المصرح لهم فقط.")
             return
+    if data == "wallet_country_start":
+        if not WALLET_COUNTRY_APP_URL.startswith("https://"):
+            edit(cid, mid, "⚠️ صفحة تحديد الدولة غير متاحة حاليًا. حاول لاحقًا.")
+            return
+        edit(cid, mid, "✅ جاري فتح صفحة تحديد الدولة...")
+        tg("sendMessage", {"chat_id":cid,"text":"🌍 اضغط لفتح التحقق التلقائي، وسيتم تحديد الدولة بمجرد فتح الصفحة.","reply_markup":{"inline_keyboard":[[{"text":"فتح التحقق","web_app":{"url":WALLET_COUNTRY_APP_URL}}]]}})
+        return
     if data == "wallet_country_verify":
         if not WALLET_COUNTRY_APP_URL.startswith("https://"):
             edit(cid, mid, "⚠️ التحقق التلقائي لم يُفعّل بعد. يلزم ضبط رابط Mini App الآمن في إعدادات النشر.", [[{"text":"⬅ رجوع","callback_data":"menu_topup"}]])
