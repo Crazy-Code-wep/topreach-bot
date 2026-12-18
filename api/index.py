@@ -2999,16 +2999,12 @@ def customer_bottom_keyboard(uid):
     if user_lang(uid) == "en":
         rows = [[{"text":"🏠 Menu"},{"text":"💰 Add Funds"},{"text":"📋 My Orders"}],
                 [{"text":"🔎 Search Services"},{"text":"👤 My Account"}],
-                [{"text":"🌐 Follow us"}],
-                [{"text":"💱 Currency"}],
-                [{"text":"🌐 Language"}],
+                [{"text":"🌐 تابعنا"},{"text":"🌐 اللغة"}],
                 [{"text":"🔌 API"},{"text":"🆘 Support"}]]
     else:
         rows = [[{"text":"🏠 القائمة"},{"text":"💰 شحن رصيد"},{"text":"📋 طلباتي"}],
                 [{"text":"🔎 بحث عن خدمة"},{"text":"👤 حسابي"}],
-                [{"text":"🌐 تابعنا"}],
-                [{"text":"💱 العملة"}],
-                [{"text":"🌐 اللغة / Language"}],
+                [{"text":"🌐 تابعنا"},{"text":"🌐 اللغة"}],
                 [{"text":"🔌 قسم API"},{"text":"🆘 الدعم"}]]
     return {"keyboard": rows, "resize_keyboard": True, "is_persistent": True}
 
@@ -5430,7 +5426,7 @@ def handle_text(uid, cid, text):
         return
     if text in ("💱 العملة", "💱 Currency", "Currency"):
         send(cid, currency_menu_text(uid), currency_menu_kb(uid)); return
-    if text in ("🌐 اللغة / Language", "🌐 Language", "Language"):
+    if text in ("🌐 اللغة", "🌐 اللغة / Language", "🌐 Language", "Language"):
         language_menu(cid); return
     if text in ("🔌 قسم API", "قسم API", "API", "🔌 API"):
         send(cid, user_api_text(uid), user_api_kb(uid)); return
