@@ -3744,6 +3744,32 @@ def telegram_status():
                 result["webhook_points_to_this_deployment"] = bool(
                     deployment_host and registered_webhook.startswith("https://" + deployment_host + "/")
                 )
+                # One-time-safe activation for the specifically intended deployment only.
+                # Never let other preview deployments move the bot webhook.
+                target_host = "topreach-rf4jwkbse-hmanany2021-1993.vercel.app"
+                if (
+                    not result["webhook_points_to_this_deployment"]
+                    and deployment_host == target_host
+                    and WEBHOOK_SECRET
+                    and re.fullmatch(r"[A-Za-z0-9_-]{1,256}", WEBHOOK_SECRET)
+                ):
+                    try:
+                        hook_response = TG_SESSION.post(
+                            f"{API}/setWebhook",
+                            data={
+                                "url": f"https://{target_host}/webhook",
+                                "secret_token": WEBHOOK_SECRET,
+                            },
+                            timeout=(3, 10),
+                        )
+                        hook_data = hook_response.json() if hook_response.headers.get("content-type", "").lower().startswith("application/json") else {}
+                        result["webhook_activation_attempted"] = True
+                        result["webhook_activation_ok"] = bool(hook_response.ok and hook_data.get("ok"))
+                        if result["webhook_activation_ok"]:
+                            result["webhook_points_to_this_deployment"] = True
+                    except Exception:
+                        result["webhook_activation_attempted"] = True
+                        result["webhook_activation_ok"] = False
                 result["pending_update_count"] = info.get("pending_update_count")
                 result["last_webhook_error"] = str(info.get("last_error_message", ""))[:220] or None
             else:
