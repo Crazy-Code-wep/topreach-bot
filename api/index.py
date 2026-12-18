@@ -3665,11 +3665,65 @@ def lookup_ip_country(country):
     return country if isinstance(country, str) and re.fullmatch(r"[A-Z]{2}", country) else None
 
 WALLET_COUNTRY_MINI_APP_HTML = """<!doctype html><html lang="ar" dir="rtl"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>TopReach - التحقق من الدولة</title><script src="https://telegram.org/js/telegram-web-app.js"></script>
-<style>*{box-sizing:border-box}body{margin:0;background:#111827;color:#f9fafb;font-family:Arial,sans-serif;min-height:100vh;display:grid;place-items:center;padding:22px}main{width:min(100%,440px);background:#1f2937;border:1px solid #374151;border-radius:20px;padding:26px;text-align:center}h2{color:#fbbf24}p{line-height:1.8;color:#d1d5db}#status{margin-top:16px;white-space:pre-wrap;font-size:14px}</style></head>
-<body><main><h2>تحديد دولة الحساب</h2><p>جارٍ تحديد الدولة وعملة المحفظة تلقائيًا بشكل آمن...</p><div id="status">يرجى الانتظار.</div></main>
-<script>(()=>{const tg=window.Telegram&&window.Telegram.WebApp,status=document.getElementById('status');if(tg){tg.ready();tg.expand();}const run=async()=>{if(!tg||!tg.initData){status.textContent='افتح الصفحة من زر TopReach داخل Telegram.';return;}status.textContent='جارٍ تحديد الدولة...';try{const r=await fetch('/wallet-country',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({initData:tg.initData})});const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.message||'تعذر التحقق.');status.textContent='✅ تم تحديد الدولة بنجاح.\nالدولة: '+d.country+'\nعملة المحفظة: '+d.currency+'\n\nجارٍ الرجوع إلى البوت...';if(tg&&tg.sendData){tg.sendData(JSON.stringify({event:'wallet_country_done'}));setTimeout(()=>tg.close(),700);}}catch(e){status.textContent='⚠️ '+e.message;}};run();})();</script></body></html>"""
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>TopReach - تأكيد الدولة</title><script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;font-family:Arial,sans-serif;background:#111827;color:#f9fafb}
+body{min-height:100vh}
+#app{min-height:100vh;display:grid;place-items:center;padding:24px;text-align:center}
+#app h2{color:#fbbf24}
+#countryModal{position:fixed;inset:0;z-index:999999;background:rgba(3,7,18,.97);display:flex;align-items:center;justify-content:center;padding:22px;padding-top:calc(22px + env(safe-area-inset-top));padding-bottom:calc(22px + env(safe-area-inset-bottom))}
+.modal-card{width:min(100%,440px);background:#1f2937;border:1px solid #475569;border-radius:24px;padding:30px 24px;box-shadow:0 24px 80px rgba(0,0,0,.55);text-align:center}
+.globe{font-size:48px;margin-bottom:12px}
+h1{font-size:24px;margin:8px 0 12px;color:#fff}
+p{font-size:16px;line-height:1.9;color:#d1d5db;margin:0 0 22px}
+button{width:100%;border:0;border-radius:14px;padding:16px 18px;background:#fbbf24;color:#111827;font-size:17px;font-weight:700;cursor:pointer}
+button:disabled{opacity:.65;cursor:wait}
+#status{min-height:24px;margin-top:16px;font-size:14px;line-height:1.7;color:#fca5a5;white-space:pre-wrap}
+</style></head>
+<body>
+<div id="app"><div><h2>TopReach</h2><p>خدماتك في مكان واحد</p></div></div>
+<div id="countryModal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+ <div class="modal-card">
+  <div class="globe">🌍</div>
+  <h1 id="modalTitle">تأكيد دولة حسابك</h1>
+  <p>اضغط على الزر لتأكيد الدولة تلقائيًا وتحديد عملة محفظتك الصحيحة قبل عرض الخدمات ووسائل الدفع.</p>
+  <button id="confirmBtn" type="button">تأكيد ومتابعة</button>
+  <div id="status" aria-live="polite"></div>
+ </div>
+</div>
+<script>
+(()=> {
+ const tg=window.Telegram&&window.Telegram.WebApp;
+ const modal=document.getElementById('countryModal');
+ const btn=document.getElementById('confirmBtn');
+ const status=document.getElementById('status');
+ if(tg){tg.ready();tg.expand();}
+ async function verify(){
+  if(!tg||!tg.initData){status.textContent='افتح الصفحة من داخل Telegram عبر زر TopReach.';return;}
+  btn.disabled=true;
+  btn.textContent='جارٍ التحقق...';
+  status.style.color='#fcd34d';
+  status.textContent='يتم الآن تحديد الدولة وعملة المحفظة بأمان...';
+  try{
+   const response=await fetch('/wallet-country',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({initData:tg.initData})});
+   const data=await response.json();
+   if(!response.ok||!data.ok)throw new Error(data.message||'تعذر التحقق من الدولة.');
+   status.style.color='#86efac';
+   status.textContent='تم تأكيد الدولة بنجاح. عملة المحفظة: '+data.currency;
+   btn.textContent='تم التأكيد';
+   setTimeout(()=>{modal.style.display='none';if(tg&&typeof tg.close==='function')tg.close();},850);
+  }catch(error){
+   status.style.color='#fca5a5';
+   status.textContent='تعذر إكمال التحقق: '+(error.message||'خطأ غير متوقع')+'\nاضغط لإعادة المحاولة.';
+   btn.disabled=false;
+   btn.textContent='إعادة المحاولة';
+  }
+ }
+ btn.addEventListener('click',verify);
+})();
+</script></body></html>"""
 
 @app.route("/wallet-country", methods=["GET", "POST"])
 def wallet_country_mini_app():
