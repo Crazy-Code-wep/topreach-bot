@@ -3737,6 +3737,13 @@ def telegram_status():
             if wh_response.ok and isinstance(wh_data, dict) and wh_data.get("ok"):
                 info = wh_data.get("result", {})
                 result["webhook_configured"] = bool(info.get("url"))
+                # Compare Telegram's registered webhook host with this exact Vercel deployment.
+                # Never expose the full webhook URL or bot token in diagnostics.
+                deployment_host = os.environ.get("VERCEL_URL", "").strip().lower()
+                registered_webhook = str(info.get("url", "")).strip().lower()
+                result["webhook_points_to_this_deployment"] = bool(
+                    deployment_host and registered_webhook.startswith("https://" + deployment_host + "/")
+                )
                 result["pending_update_count"] = info.get("pending_update_count")
                 result["last_webhook_error"] = str(info.get("last_error_message", ""))[:220] or None
             else:
