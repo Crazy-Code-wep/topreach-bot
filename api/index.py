@@ -3737,19 +3737,20 @@ def telegram_status():
             if wh_response.ok and isinstance(wh_data, dict) and wh_data.get("ok"):
                 info = wh_data.get("result", {})
                 result["webhook_configured"] = bool(info.get("url"))
-                # Compare Telegram's registered webhook host with this exact Vercel deployment.
-                # Never expose the full webhook URL or bot token in diagnostics.
-                deployment_host = os.environ.get("VERCEL_URL", "").strip().lower()
+                # Use the stable production alias, not a one-off deployment hostname.
+                # Only the production deployment built from main may change Telegram's webhook.
                 registered_webhook = str(info.get("url", "")).strip().lower()
-                result["webhook_points_to_this_deployment"] = bool(
-                    deployment_host and registered_webhook.startswith("https://" + deployment_host + "/")
+                target_host = "topreach-bot.vercel.app"
+                is_production_main = (
+                    os.environ.get("VERCEL_ENV", "").strip().lower() == "production"
+                    and os.environ.get("VERCEL_GIT_COMMIT_REF", "").strip() == "main"
                 )
-                # One-time-safe activation for the specifically intended deployment only.
-                # Never let other preview deployments move the bot webhook.
-                target_host = "topreach-rf4jwkbse-hmanany2021-1993.vercel.app"
+                result["webhook_points_to_this_deployment"] = bool(
+                    registered_webhook.startswith("https://" + target_host + "/")
+                )
                 if (
                     not result["webhook_points_to_this_deployment"]
-                    and deployment_host == target_host
+                    and is_production_main
                     and WEBHOOK_SECRET
                     and re.fullmatch(r"[A-Za-z0-9_-]{1,256}", WEBHOOK_SECRET)
                 ):
