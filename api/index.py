@@ -1,4 +1,5 @@
-import os, json, requests, html, time, hmac, re, unicodedata, functools, traceback, io
+import os, json, requests, html, time, hmac, re, unicodedata, functools, traceback, io, base64, ipaddress
+from urllib.parse import parse_qsl
 from flask import Flask, request, jsonify
 app = Flask(__name__)
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
@@ -371,17 +372,62 @@ def db_set(k, v):
     if REDIS_DOWN or not redis: return
     try: _db_backend_set(k, json.dumps(v, ensure_ascii=False))
     except: REDIS_DOWN = True
+
+def db_set_strict(k, v):
+    """Persist critical records or fail; never report success from memory cache alone."""
+    global REDIS_DOWN
+    if not redis or REDIS_DOWN:
+        raise RuntimeError("Database connection is unavailable; financial write refused.")
+    raw = json.dumps(v, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    try:
+        _db_backend_set(k, raw)
+        stored = _db_backend_get(k)
+        if isinstance(stored, bytes):
+            stored = stored.decode("utf-8")
+        if stored != raw:
+            raise RuntimeError("Database read-after-write verification failed.")
+        MEM[k] = v
+        MEM_TS[k] = time.monotonic()
+    except Exception:
+        REDIS_DOWN = True
+        raise
 def wipe_all():
-    db_set("topreach:services", [])
-    db_set("topreach:custom_plats", {})
-    db_set("topreach:hidden_plats", [])
-    db_set("topreach:hidden_subs", [])
-    db_set("topreach:deleted_plats", [])
-    db_set("topreach:pending_orders", [])
-    db_set("topreach:pending_topup", [])
-    db_set("topreach:all_orders", [])
-    db_set("topreach:all_topups", [])
-    db_set("topreach:counter", 0)
+    """Clear the storefront only; never erase customer balances or financial history."""
+    global SERVICES_MEM, SERVICES_MEM_TS
+    if not redis or REDIS_DOWN:
+        raise RuntimeError("قاعدة البيانات غير متاحة؛ لم يتم مسح أي بيانات.")
+
+    def read_fresh_list(key):
+        raw = _db_backend_get(key)
+        if isinstance(raw, bytes):
+            raw = raw.decode("utf-8")
+        value = json.loads(raw) if raw else []
+        if not isinstance(value, list):
+            raise RuntimeError("تعذر التحقق من سجل {}؛ أوقفنا المسح لحماية الطلبات.".format(key))
+        return value
+
+    pending_orders = read_fresh_list("topreach:pending_orders")
+    all_orders = read_fresh_list("topreach:all_orders")
+    open_statuses = {"pending", "waiting_supplier", "processing"}
+    if pending_orders or any(
+        isinstance(item, dict) and str(item.get("status") or "").lower() in open_statuses
+        for item in all_orders
+    ):
+        raise RuntimeError("لا يمكن مسح المتجر أثناء وجود طلبات معلقة أو قيد التنفيذ. عالج الطلبات أولًا.")
+
+    # Keep wallets, top-ups, order history, and the global counter intact.
+    # Only storefront/catalog presentation data is cleared.
+    values = (
+        ("topreach:services", []),
+        ("topreach:custom_plats", {}),
+        ("topreach:hidden_plats", []),
+        ("topreach:hidden_subs", []),
+        ("topreach:deleted_plats", []),
+    )
+    for key, value in values:
+        db_set_strict(key, value)
+    SERVICES_MEM = []
+    SERVICES_MEM_TS = time.monotonic()
 PLAT_EMOJI = {"Instagram":"📸","TikTok":"🎶","Facebook":"👥","YouTube":"▶","Telegram":"✈","WhatsApp":"💬","Twitter":"𝕏","Kwai":"🧡","Threads":"🧵","Spotify":"🎧","SoundCloud":"☁️","Snapchat":"👻","Twitch":"🟣","Discord":"🎮","Pinterest":"📌","LinkedIn":"💼","Reddit":"👽","Kick":"🎥","Shopee":"🛍️","Roblox":"🎮","VK":"💙","GitHub":"🐙","Audiomack":"🎵","Google Maps":"📍","Google":"🔎","Canva":"🎨","Microsoft":"🪟","Apple":"🍎","Amazon":"📦","Netflix":"🎬","Android App":"📱","Website Traffic":"🌐"}
 PLAT_AR = {"Instagram":"إنستجرام","TikTok":"تيك توك","Facebook":"فيسبوك","YouTube":"يوتيوب","Telegram":"تليجرام","WhatsApp":"واتساب","Twitter":"إكس","Kwai":"كواي","Threads":"ثريدز","Spotify":"سبوتيفاي","SoundCloud":"ساوند كلاود","Snapchat":"سناب شات","Twitch":"تويتش","Discord":"ديسكورد","Pinterest":"بينتريست","LinkedIn":"لينكد إن","Reddit":"ريديت","Kick":"Kick","Shopee":"Shopee","Roblox":"Roblox","VK":"VK","GitHub":"GitHub","Audiomack":"Audiomack","Google Maps":"خرائط جوجل","Google":"جوجل","Canva":"Canva","Microsoft":"Microsoft","Apple":"Apple","Amazon":"Amazon","Netflix":"Netflix","Android App":"تطبيقات أندرويد","Website Traffic":"زيارات المواقع"}
 PLAT_ALIASES = {"instagram":"Instagram","tik tok":"TikTok","tiktok":"TikTok","facebook":"Facebook","youtube":"YouTube","telegram":"Telegram","whatsapp":"WhatsApp","whats app":"WhatsApp","whats-app":"WhatsApp","واتساب":"WhatsApp","واتس اب":"WhatsApp","twitter":"Twitter","x":"Twitter","x (twitter)":"Twitter","kwai":"Kwai","threads":"Threads","spotify":"Spotify","soundcloud":"SoundCloud","snapchat":"Snapchat","twitch":"Twitch","discord":"Discord","pinterest":"Pinterest","linkedin":"LinkedIn","reddit":"Reddit","kick.com":"Kick","kick":"Kick","shopee":"Shopee","roblox":"Roblox","vk":"VK","vkontakte":"VK","vk.com":"VK","github":"GitHub","audiomack":"Audiomack","audio mack":"Audiomack","google maps":"Google Maps","google map":"Google Maps","canva":"Canva","google":"Google","microsoft":"Microsoft","office 365":"Microsoft","microsoft 365":"Microsoft","apple":"Apple","app store":"Apple","itunes":"Apple","amazon":"Amazon","amazon music":"Amazon","netflix":"Netflix","android app":"Android App","android":"Android App","google play":"Android App","play store":"Android App","website traffic":"Website Traffic","website":"Website Traffic"}
@@ -641,7 +687,21 @@ def find_admin_service(key):
     return None
 def user_currency(uid):
     user = get_user(str(uid))
-    return "USD" if user.get("currency") == "USD" else "EGP"
+    # Currency is controlled by verified country onboarding, never by a user-selected display toggle.
+    if user.get("wallet_country_verified") and user.get("wallet_currency") in ("EGP", "USD"):
+        return user["wallet_currency"]
+    return "EGP"
+
+def is_verified_egyptian(uid):
+    user = get_user(str(uid))
+    return bool(user.get("wallet_country_verified") and str(user.get("wallet_country") or "").upper() == "EG" and user.get("wallet_currency") == "EGP")
+
+def has_verified_wallet_country(uid):
+    user = get_user(str(uid))
+    return bool(user.get("wallet_country_verified") and user.get("wallet_country") and user.get("wallet_currency") in ("EGP", "USD"))
+
+def egypt_topup_unavailable_text():
+    return "وسائل Vodafone Cash وEtisalat Cash متاحة للحسابات المصرية بعد التحقق من الدولة. افتح إعداد الدولة أولًا؛ لن نعرض وسائل دفع محلية لحساب غير موثّق."
 def currency_fx_rate():
     cfg = supplier_cfg()
     # Customer currency conversion uses the unmarked market rate.
@@ -660,29 +720,768 @@ def amount_from_egp(amount, currency):
 def money(amount_egp, currency):
     value = amount_from_egp(amount_egp, currency)
     return f"{value:.2f} {'USD' if currency == 'USD' else 'EGP'}"
+def wallet_money(amount, currency):
+    value = round(float(amount or 0), 2)
+    return f"{value:.2f} {'USD' if currency == 'USD' else 'EGP'}"
+
 def currency_menu_text(uid):
-    cur = user_currency(uid)
-    rate = currency_fx_rate()
-    rate_line = f"\nسعر التحويل الحالي: 1 USD = {rate:.2f} EGP" if rate > 0 else "\nسعر الدولار غير متاح حاليًا."
-    return f"💱 <b>عملة حسابك</b>\nالعملة الحالية: <b>{cur}</b>\n\nاختر العملة التي تريد عرض رصيدك وأسعار الخدمات بها.{rate_line}"
+    user = get_user(str(uid))
+    if user.get("wallet_country_verified") and user.get("wallet_currency") in ("EGP", "USD"):
+        cur = user["wallet_currency"]
+        return f"💱 <b>عملة حسابك</b>\nالدولة المثبتة: <b>{esc(user.get('wallet_country', ''))}</b>\nعملة المحفظة: <b>{cur}</b>\n\n🔒 العملة مرتبطة بدولة الحساب ولا يمكن تغييرها يدويًا."
+    return "💱 <b>تحديد عملة الحساب</b>\nلم يتم التحقق من دولة حسابك بعد. اضغط الزر لتحديد الدولة تلقائيًا من اتصالك وتثبيت عملة المحفظة."
 def currency_menu_kb(uid):
-    cur = user_currency(uid)
-    return [[{"text": ("✅ " if cur == "EGP" else "") + "🇪🇬 الجنيه المصري (EGP)", "callback_data":"currency_set:EGP"}],
-            [{"text": ("✅ " if cur == "USD" else "") + "🇺🇸 الدولار الأمريكي (USD)", "callback_data":"currency_set:USD"}],
-            [{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]]
+    user = get_user(str(uid))
+    rows = []
+    if not user.get("wallet_country_verified"):
+        rows.append([{"text":"🌍 تحقق من دولة الحساب","callback_data":"wallet_country_verify"}])
+    rows.append([{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}])
+    return rows
+def ensure_wallet_schema(user):
+    """Create isolated EGP/USD ledgers while preserving legacy balances as EGP."""
+    if not isinstance(user, dict):
+        raise ValueError("Invalid user record")
+    if int(user.get("wallet_schema_version", 0) or 0) >= 1 and isinstance(user.get("wallets"), dict):
+        changed = False
+        for currency in ("EGP", "USD"):
+            bucket = user["wallets"].get(currency)
+            if bucket is None:
+                user["wallets"][currency] = {"available": 0.0, "held": 0.0}
+                changed = True
+                continue
+            if not isinstance(bucket, dict):
+                raise ValueError("Wallet currency bucket is corrupted.")
+            for field in ("available", "held"):
+                if field not in bucket:
+                    bucket[field] = 0.0
+                    changed = True
+                    continue
+                try:
+                    value = float(bucket[field] or 0)
+                except (TypeError, ValueError):
+                    raise ValueError("Wallet balance is not numeric.")
+                if value < 0 or value != value or value in (float("inf"), float("-inf")):
+                    raise ValueError("Wallet balance is invalid; financial operation refused.")
+                normalized = round(value, 2)
+                if bucket[field] != normalized:
+                    bucket[field] = normalized
+                    changed = True
+        return changed
+    try:
+        legacy_available = max(0.0, float(user.get("topup", 0) or 0))
+        legacy_held = max(0.0, float(user.get("held", 0) or 0))
+    except (TypeError, ValueError):
+        legacy_available, legacy_held = 0.0, 0.0
+    # Historical bot accounting is EGP even when the user selected USD for display.
+    user["wallets"] = {
+        "EGP": {"available": round(legacy_available, 2), "held": round(legacy_held, 2)},
+        "USD": {"available": 0.0, "held": 0.0},
+    }
+    user["wallet_schema_version"] = 1
+    user["wallet_currency"] = "EGP"
+    user["wallet_country_verified"] = False
+    return True
+
+def wallet_balance(user, currency="EGP", bucket="available"):
+    if currency not in ("EGP", "USD") or bucket not in ("available", "held"):
+        raise ValueError("Unsupported wallet currency or bucket")
+    ensure_wallet_schema(user)
+    return round(float(user["wallets"][currency][bucket] or 0), 2)
+
+def wallet_sync_legacy_fields(user):
+    # Compatibility fields are a read-only mirror of the EGP ledger.
+    ensure_wallet_schema(user)
+    user["topup"] = wallet_balance(user, "EGP", "available")
+    user["held"] = wallet_balance(user, "EGP", "held")
+
+def wallet_credit(user, amount, currency):
+    if currency not in ("EGP", "USD"):
+        raise ValueError("Unsupported wallet currency")
+    amount = round(float(amount), 2)
+    if amount <= 0:
+        raise ValueError("Credit amount must be positive")
+    ensure_wallet_schema(user)
+    user["wallets"][currency]["available"] = round(wallet_balance(user, currency) + amount, 2)
+    wallet_sync_legacy_fields(user)
+
+def wallet_reserve(user, amount, currency):
+    if currency not in ("EGP", "USD"):
+        raise ValueError("Unsupported wallet currency")
+    amount = round(float(amount), 2)
+    if amount <= 0 or wallet_balance(user, currency) < amount:
+        return False
+    user["wallets"][currency]["available"] = round(wallet_balance(user, currency) - amount, 2)
+    user["wallets"][currency]["held"] = round(wallet_balance(user, currency, "held") + amount, 2)
+    wallet_sync_legacy_fields(user)
+    return True
+
+def wallet_release(user, amount, currency, refund=False):
+    if currency not in ("EGP", "USD"):
+        raise ValueError("Unsupported wallet currency")
+    amount = round(float(amount), 2)
+    if amount <= 0:
+        raise ValueError("Release amount must be positive")
+    ensure_wallet_schema(user)
+    held = wallet_balance(user, currency, "held")
+    if held + 0.00001 < amount:
+        raise ValueError("Held wallet balance is insufficient")
+    user["wallets"][currency]["held"] = round(max(0.0, held - amount), 2)
+    if refund:
+        wallet_credit(user, amount, currency)
+    else:
+        wallet_sync_legacy_fields(user)
+
 def get_user(uid):
-    u = db_get(f"topreach:user:{uid}", None)
-    if not isinstance(u, dict):
-        u = {"id": str(uid), "topup": 0, "held": 0, "orders": []}
-        db_set(f"topreach:user:{uid}", u)
-        us = db_get("topreach:users", [])
-        if str(uid) not in us: us.append(str(uid)); db_set("topreach:users", us)
-        return u
-    if "held" not in u: u["held"] = 0
-    if "topup" not in u: u["topup"] = 0
-    if "orders" not in u: u["orders"] = []
-    return u
-def save_user(u): db_set(f"topreach:user:{u['id']}", u)
+    key = f"topreach:user:{uid}"
+    for _attempt in range(3):
+        u = db_get(key, None)
+        changed = False
+        if not isinstance(u, dict):
+            u = {"id": str(uid), "topup": 0, "held": 0, "orders": []}
+            changed = True
+            us = db_get("topreach:users", [])
+            if str(uid) not in us:
+                us.append(str(uid))
+                db_set("topreach:users", us)
+        if "held" not in u:
+            u["held"] = 0
+            changed = True
+        if "topup" not in u:
+            u["topup"] = 0
+            changed = True
+        if "orders" not in u:
+            u["orders"] = []
+            changed = True
+        if ensure_wallet_schema(u):
+            changed = True
+        if not changed:
+            return u
+
+        # Legacy schema migration is a user-record write: use the same CAS
+        # protection as normal wallet saves so a stale read cannot overwrite
+        # a concurrent top-up, order reservation, or language update.
+        if not redis or REDIS_DOWN:
+            MEM[key] = u
+            MEM_TS[key] = time.monotonic()
+            return u
+        try:
+            save_user(u)
+            return u
+        except ValueError:
+            # Another request updated this account after our read. Drop the
+            # cached snapshot and rebuild the migration from the latest row.
+            MEM.pop(key, None)
+            MEM_TS.pop(key, None)
+            continue
+        except RuntimeError:
+            if not redis or REDIS_DOWN:
+                MEM[key] = u
+                MEM_TS[key] = time.monotonic()
+                return u
+            raise
+    raise RuntimeError("تعذر تحديث بيانات الحساب بسبب تغييرات متزامنة. حاول مرة أخرى.")
+def save_user(u):
+    """Compare-and-set user records to reject stale concurrent wallet writes."""
+    global REDIS_DOWN
+    if not isinstance(u, dict) or not u.get("id"):
+        raise ValueError("Invalid user record")
+    if not redis or REDIS_DOWN:
+        raise RuntimeError("Database connection is unavailable; user write refused.")
+    key = f"topreach:user:{u['id']}"
+    expected = int(u.get("_record_version", 0) or 0)
+    updated = dict(u)
+    updated["_record_version"] = expected + 1
+    raw = json.dumps(updated, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    script = """
+local raw = redis.call('GET', KEYS[1])
+local current = 0
+if raw then
+  local ok, obj = pcall(cjson.decode, raw)
+  if not ok then return -1 end
+  current = tonumber(obj._record_version or 0) or 0
+end
+if current ~= tonumber(ARGV[1]) then return 0 end
+redis.call('SET', KEYS[1], ARGV[2])
+return 1
+"""
+    try:
+        result = redis.eval(script, keys=[key], args=[str(expected), raw])
+        if int(result) == 0:
+            # A CAS conflict means another valid write won; it is not a Redis outage.
+            # Keep the caller's stale object rejected, but allow fresh reads/retries.
+            raise ValueError("User record changed concurrently; reload before retrying.")
+        if int(result) != 1:
+            raise RuntimeError("User record compare-and-set failed.")
+        stored = _db_backend_get(key)
+        if isinstance(stored, bytes):
+            stored = stored.decode("utf-8")
+        if stored != raw:
+            raise RuntimeError("User record verification failed after save.")
+        u["_record_version"] = expected + 1
+        MEM[key] = u
+        MEM_TS[key] = time.monotonic()
+    except ValueError:
+        raise
+    except Exception:
+        REDIS_DOWN = True
+        raise
+
+
+def create_order_atomic(uid, order_data, idempotency_key):
+    """Create a pending order and reserve wallet funds in one Redis transaction."""
+    global REDIS_DOWN
+    if not redis or REDIS_DOWN:
+        raise RuntimeError("قاعدة البيانات غير متاحة؛ لم يتم إنشاء الطلب أو حجز الرصيد.")
+    uid = str(uid)
+    idem_key = "topreach:order_confirm:" + uid + ":" + str(idempotency_key)
+    payload = json.dumps(order_data, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    script = r'''
+local uid = tostring(ARGV[2])
+local previous = redis.call('GET', KEYS[5])
+if previous then
+  local decoded = cjson.decode(previous)
+  local prior = decoded.order or {}
+  local requested = cjson.decode(ARGV[1])
+  if tostring(prior.uid or '') ~= tostring(requested.uid or '')
+     or tostring(prior.sid or '') ~= tostring(requested.sid or '')
+     or tostring(prior.link or '') ~= tostring(requested.link or '')
+     or tostring(prior.qty or '') ~= tostring(requested.qty or '')
+     or tostring(prior.wallet_currency or '') ~= tostring(requested.wallet_currency or '')
+     or math.abs((tonumber(prior.wallet_total) or 0) - (tonumber(requested.wallet_total) or 0)) > 0.000001
+     or tostring(prior.comments or '') ~= tostring(requested.comments or '') then
+    return cjson.encode({ok=false, code='idempotency_conflict'})
+  end
+  decoded.duplicate = true
+  return cjson.encode(decoded)
+end
+local user_raw = redis.call('GET', KEYS[1])
+if not user_raw then return cjson.encode({ok=false, code='user_missing'}) end
+local ok_user, user = pcall(cjson.decode, user_raw)
+if not ok_user or type(user) ~= 'table' then return cjson.encode({ok=false, code='invalid_user'}) end
+if tostring(user.id or uid) ~= uid then return cjson.encode({ok=false, code='user_mismatch'}) end
+local order = cjson.decode(ARGV[1])
+if tostring(order.uid or '') ~= uid then return cjson.encode({ok=false, code='order_user_mismatch'}) end
+local currency = tostring(order.wallet_currency or '')
+local amount = tonumber(order.wallet_total)
+if (currency ~= 'EGP' and currency ~= 'USD') or not amount or amount <= 0 then
+  return cjson.encode({ok=false, code='invalid_amount_or_currency'})
+end
+local rounded_amount = math.floor(amount * 100 + 0.5) / 100
+if math.abs(amount - rounded_amount) > 0.000001 then
+  return cjson.encode({ok=false, code='wallet_amount_precision'})
+end
+if user.wallet_country_verified ~= true or tostring(user.wallet_currency or '') ~= currency then
+  return cjson.encode({ok=false, code='wallet_country_or_currency_unverified'})
+end
+amount = rounded_amount
+if tonumber(user.wallet_schema_version or 0) < 1 or type(user.wallets) ~= 'table' then
+  local old_available = math.max(0, tonumber(user.topup or 0) or 0)
+  local old_held = math.max(0, tonumber(user.held or 0) or 0)
+  user.wallets = {EGP={available=old_available,held=old_held},USD={available=0,held=0}}
+  user.wallet_schema_version = 1
+  user.wallet_currency = 'EGP'
+  user.wallet_country_verified = false
+  user.wallet_country = nil
+  user.wallet_country_source = nil
+  user._record_version = (tonumber(user._record_version or 0) or 0) + 1
+  user.topup = user.wallets.EGP.available
+  user.held = user.wallets.EGP.held
+  redis.call('SET', KEYS[1], cjson.encode(user))
+  return cjson.encode({ok=false, code='wallet_schema_migrated_reverify_country'})
+end
+if type(user.wallets.EGP) ~= 'table' then user.wallets.EGP = {available=0,held=0} end
+if type(user.wallets.USD) ~= 'table' then user.wallets.USD = {available=0,held=0} end
+local available = tonumber(user.wallets[currency].available)
+local held = tonumber(user.wallets[currency].held or 0)
+if not available or not held or available < 0 or held < 0 or available ~= available or held ~= held then
+  return cjson.encode({ok=false, code='invalid_wallet_balance'})
+end
+if available + 0.000001 < amount then
+  return cjson.encode({ok=false, code='insufficient_funds', available=available})
+end
+local pending_raw = redis.call('GET', KEYS[2])
+local all_raw = redis.call('GET', KEYS[3])
+local pending = pending_raw and cjson.decode(pending_raw) or {}
+local all = all_raw and cjson.decode(all_raw) or {}
+if type(pending) ~= 'table' or type(all) ~= 'table' then return cjson.encode({ok=false, code='invalid_order_lists'}) end
+local no = redis.call('INCR', KEYS[4])
+order.no = no
+user.wallets[currency].available = math.floor((available - amount) * 100 + 0.5) / 100
+local held = tonumber(user.wallets[currency].held)
+if not held or held < 0 or held ~= held then return cjson.encode({ok=false,code='invalid_wallet_balance'}) end
+user.wallets[currency].held = math.floor((held + amount) * 100 + 0.5) / 100
+user.topup = math.floor((tonumber(user.wallets.EGP.available or 0) or 0) * 100 + 0.5) / 100
+user.held = math.floor((tonumber(user.wallets.EGP.held or 0) or 0) * 100 + 0.5) / 100
+user._record_version = (tonumber(user._record_version or 0) or 0) + 1
+table.insert(pending, order)
+table.insert(all, order)
+redis.call('SET', KEYS[1], cjson.encode(user))
+redis.call('SET', KEYS[2], cjson.encode(pending))
+redis.call('SET', KEYS[3], cjson.encode(all))
+local result = {ok=true, order=order, available=user.wallets[currency].available, held=user.wallets[currency].held}
+redis.call('SET', KEYS[5], cjson.encode(result))
+return cjson.encode(result)
+'''
+    try:
+        raw = redis.eval(script, keys=[f"topreach:user:{uid}", "topreach:pending_orders", "topreach:all_orders", "topreach:counter", idem_key], args=[payload, uid])
+        if isinstance(raw, bytes): raw = raw.decode("utf-8")
+        result = json.loads(raw) if isinstance(raw, str) else raw
+        if not isinstance(result, dict) or not result.get("ok"):
+            return result if isinstance(result, dict) else {"ok": False, "code": "invalid_response"}
+        user_raw = _db_backend_get(f"topreach:user:{uid}")
+        if isinstance(user_raw, bytes): user_raw = user_raw.decode("utf-8")
+        MEM[f"topreach:user:{uid}"] = json.loads(user_raw)
+        MEM_TS[f"topreach:user:{uid}"] = time.monotonic()
+        for key in ("topreach:pending_orders", "topreach:all_orders"):
+            value = _db_backend_get(key)
+            if isinstance(value, bytes): value = value.decode("utf-8")
+            MEM[key] = json.loads(value) if value else []
+            MEM_TS[key] = time.monotonic()
+        return result
+    except Exception:
+        REDIS_DOWN = True
+        raise
+
+def settle_order_atomic(no, action, actual_cost=None, reason=None):
+    """Complete or refund one order exactly once with its wallet ledger."""
+    global REDIS_DOWN
+    if action not in ("completed", "refunded", "refunded_service_removed"):
+        raise ValueError("Unsupported order settlement action")
+    if not redis or REDIS_DOWN:
+        raise RuntimeError("قاعدة البيانات غير متاحة؛ تم إيقاف التسوية المالية.")
+    all_raw = _db_backend_get("topreach:all_orders")
+    if isinstance(all_raw, bytes): all_raw = all_raw.decode("utf-8")
+    snapshot = json.loads(all_raw) if all_raw else []
+    row = next((x for x in snapshot if isinstance(x, dict) and str(x.get("no")) == str(no)), None)
+    if not row or not row.get("uid"): return {"ok": False, "code": "order_missing"}
+    uid = str(row["uid"])
+    actual = "" if actual_cost is None else str(round(float(actual_cost), 2))
+    script = r'''
+local user_raw = redis.call('GET', KEYS[1])
+local all_raw = redis.call('GET', KEYS[2])
+local pending_raw = redis.call('GET', KEYS[3])
+if not user_raw or not all_raw then return cjson.encode({ok=false,code='record_missing'}) end
+local user = cjson.decode(user_raw)
+if tostring(user.id or ARGV[2]) ~= ARGV[2] then return cjson.encode({ok=false,code='user_mismatch'}) end
+local all = cjson.decode(all_raw)
+local pending = pending_raw and cjson.decode(pending_raw) or {}
+local target = nil
+for _, item in ipairs(all) do if tostring(item.no) == ARGV[1] then target = item; break end end
+if not target or tostring(target.uid or '') ~= ARGV[2] then return cjson.encode({ok=false,code='order_missing'}) end
+if target.status == 'completed' or target.status == 'refunded' or target.status == 'refunded_service_removed' then
+  return cjson.encode({ok=false,code='already_settled',order=target})
+end
+-- The active order must also exist in the pending queue with matching financial identity.
+-- Refuse settlement on split-brain records instead of releasing/returning funds from stale data.
+local pending_target = nil
+for _, item in ipairs(pending) do
+  if tostring(item.no) == ARGV[1] then pending_target = item; break end
+end
+if not pending_target or tostring(pending_target.uid or '') ~= ARGV[2]
+   or tostring(pending_target.wallet_currency or 'EGP') ~= tostring(target.wallet_currency or 'EGP')
+   or math.abs((tonumber(pending_target.wallet_total or pending_target.total) or 0) - (tonumber(target.wallet_total or target.total) or 0)) > 0.000001
+   or tostring(pending_target.status or '') ~= tostring(target.status or '') then
+  return cjson.encode({ok=false,code='order_records_mismatch'})
+end
+local action = ARGV[3]
+if action == 'completed' and target.status ~= 'processing' then return cjson.encode({ok=false,code='not_processing'}) end
+-- Provider orders may only be financially completed after SMMXServer confirms completion.
+if action == 'completed' and tostring(target.supplier or '') == 'smmxserver' then
+  local supplier_id = tostring(target.supplier_order_id or '')
+  local supplier_status = string.lower(tostring(target.supplier_status or ''))
+  if supplier_id == '' or (supplier_status ~= 'completed' and supplier_status ~= 'complete') then
+    return cjson.encode({ok=false,code='supplier_completion_unconfirmed'})
+  end
+end
+if action == 'refunded_service_removed' and target.status ~= 'pending' then return cjson.encode({ok=false,code='not_untouched_pending'}) end
+if action == 'refunded' and tostring(target.supplier or '') == 'smmxserver' then
+  local supplier_id = tostring(target.supplier_order_id or '')
+  local status = string.lower(tostring(target.supplier_status or ''))
+  if (target.status == 'waiting_supplier' or target.status == 'processing') and supplier_id == '' then
+    return cjson.encode({ok=false,code='supplier_submission_ambiguous'})
+  end
+  if supplier_id ~= '' and status ~= 'canceled' and status ~= 'cancelled'
+     and status ~= 'refunded' and status ~= 'failed' then
+    return cjson.encode({ok=false,code='supplier_order_not_cancelled'})
+  end
+end
+local currency = tostring(target.wallet_currency or 'EGP')
+local amount = tonumber(target.wallet_total or target.total or 0)
+if (currency ~= 'EGP' and currency ~= 'USD') or not amount or amount <= 0 then return cjson.encode({ok=false,code='invalid_wallet_amount'}) end
+if tonumber(user.wallet_schema_version or 0) < 1 or type(user.wallets) ~= 'table' then
+  local old_available = math.max(0, tonumber(user.topup or 0) or 0)
+  local old_held = math.max(0, tonumber(user.held or 0) or 0)
+  user.wallets = {EGP={available=old_available,held=old_held},USD={available=0,held=0}}
+  user.wallet_schema_version = 1
+end
+if type(user.wallets.EGP) ~= 'table' then user.wallets.EGP = {available=0,held=0} end
+if type(user.wallets.USD) ~= 'table' then user.wallets.USD = {available=0,held=0} end
+local held = tonumber(user.wallets[currency].held)
+local available = tonumber(user.wallets[currency].available)
+if not held or not available or held < 0 or available < 0 or held ~= held or available ~= available then
+  return cjson.encode({ok=false,code='invalid_wallet_balance'})
+end
+if held + 0.000001 < amount then return cjson.encode({ok=false,code='insufficient_held_balance',held=held,required=amount}) end
+user.wallets[currency].held = math.floor(math.max(0, held - amount) * 100 + 0.5) / 100
+if action ~= 'completed' then
+  local available = tonumber(user.wallets[currency].available or 0) or 0
+  user.wallets[currency].available = math.floor((available + amount) * 100 + 0.5) / 100
+  target.profit = 0
+  target.refunded_at = tonumber(ARGV[4])
+  target.refund_reason = ARGV[5]
+  if type(user.orders) ~= 'table' then user.orders = {} end
+  local found = false
+  for _, summary in ipairs(user.orders) do
+    if tostring(summary.no) == ARGV[1] then summary.status='refunded'; summary.refund_reason=ARGV[5]; found=true; break end
+  end
+  if not found then table.insert(user.orders, {name=target.name,total=amount,status='refunded',no=target.no,currency=currency,refund_reason=ARGV[5]}) end
+else
+  local cost = tonumber(ARGV[6])
+  if not cost or cost < 0 then return cjson.encode({ok=false,code='invalid_actual_cost'}) end
+  target.actual_cost = cost
+  target.profit = math.floor((tonumber(target.total or 0) - cost) * 100 + 0.5) / 100
+  target.completed_at = tonumber(ARGV[4])
+  if type(user.orders) ~= 'table' then user.orders = {} end
+  local found = false
+  for _, summary in ipairs(user.orders) do
+    if tostring(summary.no) == ARGV[1] then summary.status='completed'; summary.profit=target.profit; found=true; break end
+  end
+  if not found then table.insert(user.orders, {name=target.name,total=amount,status='completed',no=target.no,profit=target.profit,currency=currency}) end
+end
+target.status = action
+user.topup = math.floor((tonumber(user.wallets.EGP.available or 0) or 0) * 100 + 0.5) / 100
+user.held = math.floor((tonumber(user.wallets.EGP.held or 0) or 0) * 100 + 0.5) / 100
+user._record_version = (tonumber(user._record_version or 0) or 0) + 1
+local new_pending = {}
+for _, item in ipairs(pending) do if tostring(item.no) ~= ARGV[1] then table.insert(new_pending, item) end end
+local pending_json = (#new_pending == 0) and '[]' or cjson.encode(new_pending)
+redis.call('SET', KEYS[1], cjson.encode(user))
+redis.call('SET', KEYS[2], cjson.encode(all))
+redis.call('SET', KEYS[3], pending_json)
+return cjson.encode({ok=true,order=target,uid=ARGV[2],wallet_currency=currency,wallet_total=amount})
+'''
+    try:
+        raw = redis.eval(script, keys=[f"topreach:user:{uid}", "topreach:all_orders", "topreach:pending_orders"], args=[str(no), uid, action, str(int(time.time())), str(reason or action), actual])
+        if isinstance(raw, bytes): raw = raw.decode("utf-8")
+        result = json.loads(raw) if isinstance(raw, str) else raw
+        if not isinstance(result, dict) or not result.get("ok"):
+            return result if isinstance(result, dict) else {"ok": False, "code": "invalid_response"}
+        user_raw = _db_backend_get(f"topreach:user:{uid}")
+        if isinstance(user_raw, bytes): user_raw = user_raw.decode("utf-8")
+        MEM[f"topreach:user:{uid}"] = json.loads(user_raw)
+        MEM_TS[f"topreach:user:{uid}"] = time.monotonic()
+        for key in ("topreach:all_orders", "topreach:pending_orders"):
+            value = _db_backend_get(key)
+            if isinstance(value, bytes): value = value.decode("utf-8")
+            MEM[key] = json.loads(value) if value else []
+            MEM_TS[key] = time.monotonic()
+        return result
+    except Exception:
+        REDIS_DOWN = True
+        raise
+
+
+
+def update_supplier_status_atomic(no, uid, supplier_status, actual_cost=None, remains=None, partial_notice_sent=None):
+    """Persist supplier status and optional cost to both order queues atomically."""
+    global REDIS_DOWN
+    if not redis or REDIS_DOWN:
+        raise RuntimeError("قاعدة البيانات غير متاحة؛ لم يتم تحديث حالة المورد.")
+    status = str(supplier_status or "Unknown")[:80]
+    cost = ""
+    if actual_cost is not None:
+        value = float(actual_cost)
+        if value < 0 or value != value or value in (float("inf"), float("-inf")):
+            raise ValueError("Invalid supplier actual cost.")
+        cost = str(round(value, 2))
+    remains_value = "" if remains is None else str(remains)[:100]
+    notice = "" if partial_notice_sent is None else ("1" if partial_notice_sent else "0")
+    script = r'''
+local all_raw = redis.call('GET', KEYS[1])
+local pending_raw = redis.call('GET', KEYS[2])
+if not all_raw then return cjson.encode({ok=false,code='order_list_missing'}) end
+local all = cjson.decode(all_raw)
+local pending = pending_raw and cjson.decode(pending_raw) or {}
+local target = nil
+for _, item in ipairs(all) do
+  if tostring(item.no) == ARGV[1] then target = item; break end
+end
+if not target or tostring(target.uid or '') ~= ARGV[2] then
+  return cjson.encode({ok=false,code='order_missing'})
+end
+if tostring(target.supplier or '') ~= 'smmxserver' or tostring(target.supplier_order_id or '') == '' then
+  return cjson.encode({ok=false,code='supplier_order_missing'})
+end
+target.supplier_status = ARGV[3]
+if ARGV[4] ~= '' then target.actual_cost = tonumber(ARGV[4]) end
+if ARGV[5] ~= '' then target.supplier_remains = ARGV[5] end
+if ARGV[6] ~= '' then target.partial_notice_sent = (ARGV[6] == '1') end
+for _, item in ipairs(pending) do
+  if tostring(item.no) == ARGV[1] and tostring(item.uid or '') == ARGV[2] then
+    item.supplier_status = ARGV[3]
+    if ARGV[4] ~= '' then item.actual_cost = tonumber(ARGV[4]) end
+    if ARGV[5] ~= '' then item.supplier_remains = ARGV[5] end
+    if ARGV[6] ~= '' then item.partial_notice_sent = (ARGV[6] == '1') end
+  end
+end
+redis.call('SET', KEYS[1], cjson.encode(all))
+redis.call('SET', KEYS[2], (#pending == 0) and '[]' or cjson.encode(pending))
+return cjson.encode({ok=true,order=target})
+'''
+    try:
+        raw = redis.eval(script, keys=["topreach:all_orders", "topreach:pending_orders"],
+                         args=[str(no), str(uid), status, cost, remains_value, notice])
+        if isinstance(raw, bytes):
+            raw = raw.decode("utf-8")
+        result = json.loads(raw) if isinstance(raw, str) else raw
+        if not isinstance(result, dict) or not result.get("ok"):
+            return result if isinstance(result, dict) else {"ok": False, "code": "invalid_response"}
+        for key in ("topreach:all_orders", "topreach:pending_orders"):
+            value = _db_backend_get(key)
+            if isinstance(value, bytes):
+                value = value.decode("utf-8")
+            MEM[key] = json.loads(value) if value else []
+            MEM_TS[key] = time.monotonic()
+        return result
+    except Exception:
+        REDIS_DOWN = True
+        raise
+
+
+def mark_order_processing_atomic(no, uid):
+    """Move a manually handled or recoverable supplier order to processing atomically."""
+    global REDIS_DOWN
+    if not redis or REDIS_DOWN:
+        raise RuntimeError("قاعدة البيانات غير متاحة؛ لم يتم تغيير حالة الطلب.")
+    script = r'''
+local all_raw = redis.call('GET', KEYS[1])
+local pending_raw = redis.call('GET', KEYS[2])
+if not all_raw then return cjson.encode({ok=false,code='order_list_missing'}) end
+local all = cjson.decode(all_raw)
+local pending = pending_raw and cjson.decode(pending_raw) or {}
+local target = nil
+for _, item in ipairs(all) do
+  if tostring(item.no) == ARGV[1] then target = item; break end
+end
+if not target or tostring(target.uid or '') ~= ARGV[2] then
+  return cjson.encode({ok=false,code='order_missing'})
+end
+if target.status ~= 'pending' and target.status ~= 'waiting_supplier' then
+  return cjson.encode({ok=false,code='invalid_order_status'})
+end
+local supplier = tostring(target.supplier or '')
+local supplier_id = tostring(target.supplier_order_id or '')
+if supplier == 'smmxserver' and supplier_id == '' then
+  return cjson.encode({ok=false,code='supplier_submission_unconfirmed'})
+end
+if target.status == 'pending' and supplier ~= '' and supplier ~= 'manual' then
+  return cjson.encode({ok=false,code='supplier_submission_unconfirmed'})
+end
+target.status = 'processing'
+target.sent_to_supplier_at = tonumber(ARGV[3])
+for _, item in ipairs(pending) do
+  if tostring(item.no) == ARGV[1] and tostring(item.uid or '') == ARGV[2] then
+    item.status = 'processing'
+    item.sent_to_supplier_at = tonumber(ARGV[3])
+  end
+end
+redis.call('SET', KEYS[1], cjson.encode(all))
+redis.call('SET', KEYS[2], (#pending == 0) and '[]' or cjson.encode(pending))
+return cjson.encode({ok=true,order=target})
+'''
+    try:
+        raw = redis.eval(
+            script,
+            keys=["topreach:all_orders", "topreach:pending_orders"],
+            args=[str(no), str(uid), str(int(time.time()))],
+        )
+        if isinstance(raw, bytes):
+            raw = raw.decode("utf-8")
+        result = json.loads(raw) if isinstance(raw, str) else raw
+        if not isinstance(result, dict) or not result.get("ok"):
+            return result if isinstance(result, dict) else {"ok": False, "code": "invalid_response"}
+        for key in ("topreach:all_orders", "topreach:pending_orders"):
+            value = _db_backend_get(key)
+            if isinstance(value, bytes):
+                value = value.decode("utf-8")
+            MEM[key] = json.loads(value) if value else []
+            MEM_TS[key] = time.monotonic()
+        return result
+    except Exception:
+        REDIS_DOWN = True
+        raise
+
+
+def update_supplier_submission_atomic(no, uid, outcome, supplier_order_id="", actual_cost=None, error=None):
+    """Atomically attach a supplier order ID or mark an ambiguous submission."""
+    global REDIS_DOWN
+    if outcome not in ("attached", "uncertain"):
+        raise ValueError("Unsupported supplier submission outcome")
+    if not redis or REDIS_DOWN:
+        raise RuntimeError("قاعدة البيانات غير متاحة؛ حالة إرسال المورد لم تُحدّث.")
+    supplier_order_id = str(supplier_order_id or "").strip()[:120]
+    if outcome == "attached" and not supplier_order_id:
+        raise ValueError("Supplier order ID is required.")
+    actual = ""
+    if actual_cost is not None:
+        actual_value = float(actual_cost)
+        if actual_value < 0 or actual_value != actual_value or actual_value in (float("inf"), float("-inf")):
+            raise ValueError("Invalid supplier actual cost.")
+        actual = str(round(actual_value, 2))
+    script = r'''
+local all_raw = redis.call('GET', KEYS[1])
+local pending_raw = redis.call('GET', KEYS[2])
+if not all_raw then return cjson.encode({ok=false,code='order_list_missing'}) end
+local all = cjson.decode(all_raw)
+local pending = pending_raw and cjson.decode(pending_raw) or {}
+local target = nil
+for _, item in ipairs(all) do
+  if tostring(item.no) == ARGV[1] then target = item; break end
+end
+if not target or tostring(target.uid or '') ~= ARGV[2] then
+  return cjson.encode({ok=false,code='order_missing'})
+end
+if tostring(target.supplier or '') ~= 'smmxserver' then
+  return cjson.encode({ok=false,code='not_smmxserver_order'})
+end
+local existing_id = tostring(target.supplier_order_id or '')
+if ARGV[3] == 'attached' then
+  if existing_id ~= '' then
+    if existing_id == ARGV[4] then return cjson.encode({ok=true,duplicate=true,order=target}) end
+    return cjson.encode({ok=false,code='supplier_id_conflict'})
+  end
+  if target.status ~= 'pending' and target.status ~= 'waiting_supplier' and target.status ~= 'processing' then
+    return cjson.encode({ok=false,code='invalid_order_status'})
+  end
+  target.supplier_order_id = ARGV[4]
+  target.status = 'processing'
+  target.api_submitted_at = tonumber(ARGV[6])
+  if ARGV[5] ~= '' then target.actual_cost = tonumber(ARGV[5]) end
+  for _, item in ipairs(pending) do
+    if tostring(item.no) == ARGV[1] and tostring(item.uid or '') == ARGV[2] then
+      item.supplier_order_id = ARGV[4]
+      item.status = 'processing'
+      item.api_submitted_at = tonumber(ARGV[6])
+      if ARGV[5] ~= '' then item.actual_cost = tonumber(ARGV[5]) end
+    end
+  end
+else
+  if existing_id ~= '' then
+    return cjson.encode({ok=true,attached=true,order=target})
+  end
+  if target.status ~= 'pending' and target.status ~= 'waiting_supplier' then
+    return cjson.encode({ok=false,code='invalid_order_status'})
+  end
+  target.status = 'waiting_supplier'
+  target.api_error = ARGV[7]
+  for _, item in ipairs(pending) do
+    if tostring(item.no) == ARGV[1] and tostring(item.uid or '') == ARGV[2] then
+      item.status = 'waiting_supplier'
+      item.api_error = ARGV[7]
+    end
+  end
+end
+local pending_json = (#pending == 0) and '[]' or cjson.encode(pending)
+redis.call('SET', KEYS[1], cjson.encode(all))
+redis.call('SET', KEYS[2], pending_json)
+return cjson.encode({ok=true,order=target})
+'''
+    try:
+        raw = redis.eval(
+            script,
+            keys=["topreach:all_orders", "topreach:pending_orders"],
+            args=[str(no), str(uid), outcome, supplier_order_id, actual, str(int(time.time())), str(error or "")[:300]],
+        )
+        if isinstance(raw, bytes):
+            raw = raw.decode("utf-8")
+        result = json.loads(raw) if isinstance(raw, str) else raw
+        if not isinstance(result, dict) or not result.get("ok"):
+            return result if isinstance(result, dict) else {"ok": False, "code": "invalid_response"}
+        for key in ("topreach:all_orders", "topreach:pending_orders"):
+            value = _db_backend_get(key)
+            if isinstance(value, bytes):
+                value = value.decode("utf-8")
+            MEM[key] = json.loads(value) if value else []
+            MEM_TS[key] = time.monotonic()
+        return result
+    except Exception:
+        REDIS_DOWN = True
+        raise
+
+
+def create_topup_atomic(topup_data, idempotency_key, unique_reference=None):
+    """Create one pending top-up and reserve its reference atomically."""
+    global REDIS_DOWN
+    if not redis or REDIS_DOWN:
+        raise RuntimeError("قاعدة البيانات غير متاحة؛ لم يتم تسجيل طلب الشحن.")
+    payload = json.dumps(topup_data, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    idem_key = "topreach:topup_idem:" + str(idempotency_key)
+    unique_key = "topreach:topup_reference:" + str(unique_reference) if unique_reference else idem_key
+    script = r'''
+local previous = redis.call('GET', KEYS[4])
+if previous then
+  local decoded = cjson.decode(previous)
+  local prior = decoded and decoded.topup
+  local requested = cjson.decode(ARGV[1])
+  if type(prior) ~= 'table' or type(requested) ~= 'table' then
+    return cjson.encode({ok=false,code='idempotency_conflict'})
+  end
+  for key, value in pairs(requested) do
+    if key ~= 'no' and key ~= 'created_at' and prior[key] ~= value then
+      return cjson.encode({ok=false,code='idempotency_conflict'})
+    end
+  end
+  decoded.duplicate = true
+  return cjson.encode(decoded)
+end
+if KEYS[5] ~= KEYS[4] and redis.call('GET', KEYS[5]) then
+  return cjson.encode({ok=false,code='duplicate_reference'})
+end
+local pending_raw = redis.call('GET', KEYS[1])
+local all_raw = redis.call('GET', KEYS[2])
+local pending = pending_raw and cjson.decode(pending_raw) or {}
+local all = all_raw and cjson.decode(all_raw) or {}
+if type(pending) ~= 'table' or type(all) ~= 'table' then return cjson.encode({ok=false,code='invalid_topup_lists'}) end
+local item = cjson.decode(ARGV[1])
+local amount = tonumber(item.amount)
+local currency = tostring(item.currency or '')
+if not amount or amount <= 0 or (currency ~= 'EGP' and currency ~= 'USD') then return cjson.encode({ok=false,code='invalid_amount_or_currency'}) end
+local rounded_amount = math.floor(amount * 100 + 0.5) / 100
+if math.abs(amount - rounded_amount) > 0.000001 or rounded_amount <= 0 then
+  return cjson.encode({ok=false,code='invalid_amount_precision'})
+end
+item.amount = rounded_amount
+item.no = redis.call('INCR', KEYS[3])
+item.status = 'pending'
+table.insert(pending, item)
+table.insert(all, item)
+redis.call('SET', KEYS[1], cjson.encode(pending))
+redis.call('SET', KEYS[2], cjson.encode(all))
+local result = {ok=true,topup=item}
+redis.call('SET', KEYS[4], cjson.encode(result), 'EX', 86400)
+if KEYS[5] ~= KEYS[4] then redis.call('SET', KEYS[5], tostring(item.no)) end
+return cjson.encode(result)
+'''
+    try:
+        raw = redis.eval(script, keys=["topreach:pending_topup", "topreach:all_topups", "topreach:counter", idem_key, unique_key], args=[payload])
+        if isinstance(raw, bytes): raw = raw.decode("utf-8")
+        result = json.loads(raw) if isinstance(raw, str) else raw
+        if result.get("ok"):
+            for key in ("topreach:pending_topup", "topreach:all_topups"):
+                value = _db_backend_get(key)
+                if isinstance(value, bytes): value = value.decode("utf-8")
+                MEM[key] = json.loads(value) if value else []
+                MEM_TS[key] = time.monotonic()
+            counter = _db_backend_get("topreach:counter")
+            if isinstance(counter, bytes): counter = counter.decode("utf-8")
+            try: MEM["topreach:counter"] = int(counter)
+            except (TypeError, ValueError): pass
+            MEM_TS["topreach:counter"] = time.monotonic()
+        return result
+    except Exception:
+        REDIS_DOWN = True
+        raise
+
 def get_state(uid):
     s = db_get(f"topreach:state:{uid}", {})
     return s if isinstance(s, dict) else {}
@@ -695,15 +1494,29 @@ def clear_state(uid):
 def get_list(k):
     v = db_get(k, [])
     return v if isinstance(v, list) else []
-def save_list(k, v): db_set(k, v)
+def save_list(k, v):
+    # Financial queues must never report success when Redis persistence failed.
+    if k in ("topreach:pending_orders", "topreach:pending_topup",
+             "topreach:all_orders", "topreach:all_topups"):
+        db_set_strict(k, v)
+    else:
+        db_set(k, v)
+
 def next_no():
-    c = db_get("topreach:counter", 0)
-    try: c = int(c)
-    except: c = 0
-    c += 1
-    if c <= 0: c = 1
-    db_set("topreach:counter", c)
-    return c
+    # Redis INCR is atomic across concurrent webhook/server instances.
+    global REDIS_DOWN
+    if not redis or REDIS_DOWN:
+        raise RuntimeError("Database connection is unavailable; order numbering refused.")
+    try:
+        number = int(redis.incr("topreach:counter"))
+        if number <= 0:
+            raise RuntimeError("Invalid order counter.")
+        MEM["topreach:counter"] = number
+        MEM_TS["topreach:counter"] = time.monotonic()
+        return number
+    except Exception:
+        REDIS_DOWN = True
+        raise
 def ensure_numbers():
     changed = False
     for key in ["topreach:pending_orders", "topreach:pending_topup", "topreach:all_orders", "topreach:all_topups"]:
@@ -739,13 +1552,192 @@ def update_all_topup(no, status):
         if int(x.get("no", -1)) == int(no):
             x["status"] = status
     save_list("topreach:all_topups", lst)
+def process_topup_admin(no, action):
+    """Atomically approve/reject one top-up, including wallet credit and list updates."""
+    if action not in ("done", "rejected"):
+        raise ValueError("Unsupported top-up action")
+    if not redis or REDIS_DOWN:
+        raise RuntimeError("قاعدة البيانات غير متاحة؛ تم إيقاف العملية لحماية الرصيد.")
+    pending_raw = _db_backend_get("topreach:pending_topup")
+    if isinstance(pending_raw, bytes):
+        pending_raw = pending_raw.decode("utf-8")
+    pending_snapshot = json.loads(pending_raw) if pending_raw else []
+    if not isinstance(pending_snapshot, list):
+        pending_snapshot = []
+    request_row = next((row for row in pending_snapshot if isinstance(row, dict) and str(row.get("no")) == str(no)), None)
+    if not isinstance(request_row, dict) or not request_row.get("uid"):
+        return {"ok": False, "code": "pending_record_missing"}
+    uid = str(request_row["uid"])
+    script = r'''
+local pending = cjson.decode(redis.call('GET', KEYS[2]) or '[]')
+local all = cjson.decode(redis.call('GET', KEYS[3]) or '[]')
+local target = nil
+local uid = nil
+for _, item in ipairs(all) do
+  if tostring(item.no) == ARGV[1] then target = item; break end
+end
+if not target or target.status ~= 'pending' then
+  return cjson.encode({ok=false, code='already_processed'})
+end
+local pending_target = nil
+for _, item in ipairs(pending) do
+  if tostring(item.no) == ARGV[1] then pending_target = item; uid = tostring(item.uid or ''); break end
+end
+if not pending_target or uid == nil or uid == '' or uid ~= tostring(target.uid or '') then
+  return cjson.encode({ok=false, code='pending_record_missing'})
+end
+if math.abs((tonumber(pending_target.amount) or 0) - (tonumber(target.amount) or 0)) > 0.000001
+   or tostring(pending_target.currency or 'EGP') ~= tostring(target.currency or 'EGP')
+   or tostring(pending_target.uid or '') ~= tostring(target.uid or '')
+   or tostring(pending_target.method or '') ~= tostring(target.method or '')
+   or tostring(pending_target.network or '') ~= tostring(target.network or '')
+   or tostring(pending_target.transaction_id or '') ~= tostring(target.transaction_id or '')
+   or tostring(pending_target.proof or '') ~= tostring(target.proof or '')
+   or tostring(pending_target.proof_file_id or '') ~= tostring(target.proof_file_id or '')
+   or tostring(pending_target.proof_caption or '') ~= tostring(target.proof_caption or '') then
+  return cjson.encode({ok=false, code='topup_records_mismatch'})
+end
+local user_raw = redis.call('GET', KEYS[1])
+if not user_raw then return cjson.encode({ok=false,code='user_missing'}) end
+local user = cjson.decode(user_raw)
+if tostring(user.id or uid) ~= uid then
+  return cjson.encode({ok=false, code='user_mismatch'})
+end
+if ARGV[2] == 'done' then
+  local amount = tonumber(target.amount)
+  local currency = tostring(target.currency or 'EGP')
+  if not amount or amount <= 0 or (currency ~= 'EGP' and currency ~= 'USD') then
+    return cjson.encode({ok=false, code='invalid_amount_or_currency'})
+  end
+  local method = tostring(target.method or '')
+  if method == 'Binance' then
+    local proof_text = tostring(target.proof or '')
+    local proof_photo = tostring(target.proof_file_id or '')
+    local has_proof = (#proof_text >= 5 and #proof_text <= 300) or #proof_photo >= 10
+    -- Binance uses manual proof review only; network and transaction IDs are never required.
+    if not has_proof then
+      return cjson.encode({ok=false,code='invalid_binance_proof'})
+    end
+  elseif method == 'فودافون كاش' or method == 'اتصالات كاش' then
+    if currency ~= 'EGP' or #tostring(target.proof or '') < 5 or #tostring(target.proof or '') > 100 then
+      return cjson.encode({ok=false,code='invalid_local_payment_reference'})
+    end
+  else
+    return cjson.encode({ok=false,code='unsupported_topup_method'})
+  end
+  if tonumber(user.wallet_schema_version or 0) < 1 or type(user.wallets) ~= 'table' then
+    local old_available = math.max(0, tonumber(user.topup or 0) or 0)
+    local old_held = math.max(0, tonumber(user.held or 0) or 0)
+    user.wallets = {EGP={available=old_available, held=old_held}, USD={available=0, held=0}}
+    user.wallet_schema_version = 1
+    user.wallet_currency = 'EGP'
+    user.wallet_country_verified = false
+  end
+  if type(user.wallets.EGP) ~= 'table' then user.wallets.EGP = {available=0, held=0} end
+  if type(user.wallets.USD) ~= 'table' then user.wallets.USD = {available=0, held=0} end
+  if user.wallet_country_verified ~= true or tostring(user.wallet_currency or '') ~= currency then
+    return cjson.encode({ok=false,code='wallet_country_or_currency_unverified'})
+  end
+  local current = tonumber(user.wallets[currency].available)
+  if not current or current < 0 or current ~= current then
+    return cjson.encode({ok=false,code='invalid_wallet_balance'})
+  end
+  user.wallets[currency].available = math.floor((current + amount) * 100 + 0.5) / 100
+  user.topup = math.floor((tonumber(user.wallets.EGP.available or 0) or 0) * 100 + 0.5) / 100
+  user._record_version = (tonumber(user._record_version or 0) or 0) + 1
+  user.held = math.floor((tonumber(user.wallets.EGP.held or 0) or 0) * 100 + 0.5) / 100
+  target.status = 'done'
+  target.approved_at = tonumber(ARGV[3])
+else
+  target.status = 'rejected'
+  target.rejected_at = tonumber(ARGV[3])
+end
+local updated_pending = {}
+for _, item in ipairs(pending) do
+  if tostring(item.no) ~= ARGV[1] then table.insert(updated_pending, item) end
+end
+local pending_json = (#updated_pending == 0) and '[]' or cjson.encode(updated_pending)
+redis.call('SET', KEYS[2], pending_json)
+redis.call('SET', KEYS[3], cjson.encode(all))
+if ARGV[2] == 'done' then redis.call('SET', KEYS[1], cjson.encode(user)) end
+return cjson.encode({ok=true, topup=target, uid=uid})
+'''
+    raw = redis.eval(
+        script,
+        keys=[f"topreach:user:{uid}", "topreach:pending_topup", "topreach:all_topups"],
+        args=[str(no), action, str(int(time.time()))],
+    )
+    if isinstance(raw, bytes):
+        raw = raw.decode("utf-8")
+    result = json.loads(raw) if isinstance(raw, str) else raw
+    if not isinstance(result, dict) or not result.get("ok"):
+        code = result.get("code", "unknown") if isinstance(result, dict) else "invalid_response"
+        return {"ok": False, "code": code}
+    topup = result.get("topup") or {}
+    result_uid = str(result.get("uid") or "")
+    if not result_uid:
+        raise RuntimeError("Atomic top-up result did not include the user ID.")
+    if action == "done":
+        user_raw = _db_backend_get(f"topreach:user:{result_uid}")
+        if isinstance(user_raw, bytes):
+            user_raw = user_raw.decode("utf-8")
+        if not user_raw:
+            raise RuntimeError("Approved wallet record could not be reloaded.")
+        MEM[f"topreach:user:{result_uid}"] = json.loads(user_raw)
+        MEM_TS[f"topreach:user:{result_uid}"] = time.monotonic()
+    for key in ("topreach:pending_topup", "topreach:all_topups"):
+        value = _db_backend_get(key)
+        if isinstance(value, bytes):
+            value = value.decode("utf-8")
+        MEM[key] = json.loads(value) if value else []
+        MEM_TS[key] = time.monotonic()
+    return {"ok": True, "topup": topup, "uid": result_uid}
+
+
 def fmt_full_order(x):
     comments = str(x.get("comments") or "").strip()
     comments_line = f"\n💬 التعليقات المخصصة:\n{esc(comments[:3000])}" if comments else ""
-    return f"📦 <b>طلب #{x.get('no')}</b>\n🛒 {esc(x.get('name'))}\n🔗 {esc(x.get('link'))}\n📊 الكمية: {esc(x.get('qty'))}{comments_line}\n💰 سعر العميل: {esc(x.get('total'))} ج\n🔑 كود الخدمة لدى المزود: <code>{esc(x.get('supplier_service_id') or 'غير مربوط')}</code>\n💸 تكلفة المورد: {esc(x.get('actual_cost', x.get('supplier_cost', 0)))} ج\n🧾 رقم طلب المورد: {esc(x.get('supplier_order_id', '—'))}\n🆔 العميل: <code>{esc(x.get('uid'))}</code>\n📌 الحالة: {esc(x.get('status'))}\n📈 الربح المحقق: {esc(x.get('profit', 'لم يُحسب بعد'))} ج"
+    currency = x.get("wallet_currency", x.get("currency", "EGP"))
+    customer_total = wallet_money(x.get("wallet_total", x.get("total", 0)), currency)
+    return f"📦 <b>طلب #{x.get('no')}</b>\n🛒 {esc(x.get('name'))}\n🔗 {esc(x.get('link'))}\n📊 الكمية: {esc(x.get('qty'))}{comments_line}\n💰 سعر العميل: {esc(customer_total)}\n🔑 كود الخدمة لدى المزود: <code>{esc(x.get('supplier_service_id') or 'غير مربوط')}</code>\n💸 تكلفة المورد: {esc(x.get('actual_cost', x.get('supplier_cost', 0)))} EGP\n🧾 رقم طلب المورد: {esc(x.get('supplier_order_id', '—'))}\n🆔 العميل: <code>{esc(x.get('uid'))}</code>\n📌 الحالة: {esc(x.get('status'))}\n📈 الربح المحقق: {esc(x.get('profit', 'لم يُحسب بعد'))} EGP"
 def fmt_full_topup(x):
-    return f"💳 <b>شحن #{x.get('no')}</b>\n🆔 العميل: <code>{esc(x.get('uid'))}</code>\n💰 المبلغ: {esc(x.get('amount'))} ج\n💳 الطريقة: {esc(x.get('method'))}\n🔑 إثبات: {esc(x.get('proof'))}\n📌 الحالة: {esc(x.get('status'))}"
+    cur=x.get("currency","EGP")
+    if x.get("method") == "Binance":
+        proof = "📷 صورة إثبات مرفقة" if x.get("proof_file_id") else f"🧾 إثبات: {esc(x.get('proof') or 'غير مرفق')}"
+        extra = "\n" + proof
+    else:
+        extra = f"\n🔑 إثبات: {esc(x.get('proof'))}"
+    return f"💳 <b>شحن #{x.get('no')}</b>\n🆔 العميل: <code>{esc(x.get('uid'))}</code>\n💰 المبلغ: {esc(x.get('amount'))} {cur}\n💳 الطريقة: {esc(x.get('method'))}{extra}\n📌 الحالة: {esc(x.get('status'))}"
 TG_SESSION = requests.Session()
+
+# User-supplied Binance Pay QR image (cropped to the scannable QR area).
+BINANCE_QR_B64 = "iVBORw0KGgoAAAANSUhEUgAAAWgAAAFoAQAAAABSnlx4AAACNElEQVR42u2aS2oEMRBDpZD7X1lZ1M/bgAYS0BCIZ1qr14WsKpvCLz5fiDrqqKOO+m+ovwGAtRZFiAIoYJfzNARdvKGmTqFxEyL7VWjfSQh6eINFVRSWuvr/Pg1Bs1pV0eoVyLGaEPyIWoKK81S1QvATflJYqS5yUbOAcNBD0MN7XYOi2lZEsdIJQ9DLe+uXIAb4/q4Q9KmpzSeVtEVtJCwzB3Ydghbex5lDvc3l2qAQdNY3prifDZOqqq4Xkfr2qQmCkFSRsPyjk/i+gRA0q8lxbQIiGzafGUoImtTC7IpiFbPEKvb4t1/dGUTqrr5z4XSa6zAhaFGr+smdTAkCwcb/RPAQtPQ7ZdU1/S66hNDGwonkIWjLg5OzK39ru03NcDa8rWqpmvjuLXsYqy56gP1bCLrqeyPI1TqwR2tT4CFo6ucn8x14Tk6c6WD6S/O8qjZJ3EEad46SeZU1n2wmmVkgoav8O18LQVe/I7ZJVyBUtfOqA7Y7xQxBl7oNXMd25iaTCkPQpu69Uc8e2aNCsQcpmQ9a8zcrcO8Ipah39AbE5G/vfjkj2MooW+nsuaySv628277vrFjX+3APNUPQlb/nCxf8U+TpL937ZX2msaw630ks5y8EXX6yHbz23ib1XIQYmwlBk3/zfIN7y0dzfpn8bc8ng/0JI3MJou6Fx78/oe5MyHEXknxa+hB05UFsRbNbnR7SQrwQE4Ie3nwKvAP3XkXm8zwErfk7TKKOOuqo/436B0CVMfQDIVMbAAAAAElFTkSuQmCC"
+BINANCE_QR_UID = "443417596"
+
+def send_binance_qr(chat_id, cfg, currency):
+    try:
+        configured_uid = str(cfg.get("binance_uid") or BINANCE_QR_UID).strip()
+        if configured_uid != BINANCE_QR_UID:
+            print("[BINANCE_QR_CONFIG] configured UID does not match the embedded QR", flush=True)
+            return False
+        image_bytes = base64.b64decode(BINANCE_QR_B64, validate=True)
+        caption = ("🟡 <b>Binance Pay</b>\n"
+                   "امسح الكود من تطبيق Binance لإتمام الدفع.\n"
+                   "👤 الحساب: <code>HAMED_ANANY</code>\n"
+                   f"🔑 UID: <code>{esc(cfg.get('binance_uid') or '443417596')}</code>\n"
+                   f"💱 عملة محفظتك: <b>{esc(currency)}</b>\n\n"
+                   "تأكد من بيانات الدفع والمبلغ داخل تطبيق Binance قبل التأكيد.")
+        response = TG_SESSION.post(
+            API + "/sendPhoto",
+            data={"chat_id": str(chat_id), "caption": caption, "parse_mode": "HTML"},
+            files={"photo": ("binance-payment-qr.png", image_bytes, "image/png")},
+            timeout=(5, 20),
+        )
+        result = response.json() if response is not None else {}
+        return bool(response and response.ok and result.get("ok"))
+    except Exception as exc:
+        print("[BINANCE_QR_ERROR] " + type(exc).__name__, flush=True)
+        return False
 
 @log_slow("telegram_api")
 def tg(m, d):
@@ -756,6 +1748,21 @@ def tg(m, d):
 
 # --- SMMXServer API integration (manual by default) ---
 SMMXServer_URL = "https://smmxserver.com/api/v2"
+
+# Payment configuration is kept separate from provider credentials and is editable by the main admin.
+def payment_cfg():
+    cfg = db_get("topreach:payments:config", {})
+    if not isinstance(cfg, dict):
+        cfg = {}
+    if "binance_uid" not in cfg:
+        cfg["binance_uid"] = "443417596"
+        db_set("topreach:payments:config", cfg)
+    return cfg
+
+def save_payment_cfg(cfg):
+    if not isinstance(cfg, dict):
+        raise ValueError("Invalid payment configuration")
+    db_set("topreach:payments:config", cfg)
 def supplier_cfg():
     v = db_get("topreach:supplier:smmxserver", None)
     if isinstance(v, dict):
@@ -801,30 +1808,22 @@ def purge_legacy_supplier_data():
     legacy_orders = [x for x in all_orders + pending if isinstance(x, dict) and str(x.get("supplier", "")).strip().lower() == "jtsmmpanel"]
     unique_orders = {}
     for order in legacy_orders:
-        unique_orders[str(order.get("no") or id(order))] = order
-    legacy_orders = list(unique_orders.values())
-    legacy_nos = {str(x.get("no")) for x in legacy_orders if x.get("no") is not None}
+        no = str(order.get("no", "")).strip()
+        if no:
+            unique_orders[no] = order
+    legacy_nos = set(unique_orders)
     refunded_count = 0
-    for order in legacy_orders:
+    for no, order in unique_orders.items():
         uid = str(order.get("uid", "")).strip()
+        status = str(order.get("status", "")).strip().lower()
         if not uid:
+            raise RuntimeError("تعذر تنظيف الطلب القديم #{}: لا يوجد معرف عميل محفوظ؛ أوقفنا العملية لحماية الأرصدة.".format(no))
+        if status in ("completed", "refunded", "refunded_service_removed"):
             continue
-        try:
-            user = get_user(uid)
-            status = str(order.get("status", "")).strip().lower()
-            if status not in ("completed", "refunded"):
-                amount = max(0.0, float(order.get("total", 0) or 0))
-                held = max(0.0, float(user.get("held", 0) or 0))
-                if amount > 0:
-                    user["held"] = round(max(0.0, held - amount), 2)
-                    user["topup"] = round(float(user.get("topup", 0) or 0) + amount, 2)
-                    refunded_count += 1
-            rows = user.get("orders", [])
-            if isinstance(rows, list):
-                user["orders"] = [row for row in rows if not (isinstance(row, dict) and str(row.get("no")) in legacy_nos)]
-            save_user(user)
-        except (TypeError, ValueError):
-            continue
+        settled = settle_order_atomic(no, "refunded", reason="legacy_supplier_removed")
+        if not settled.get("ok"):
+            raise RuntimeError("تعذر استرداد الطلب القديم #{} ذريًا: {}. أوقفنا تنظيف بيانات المورد لحماية الأرصدة.".format(no, settled.get("code", "unknown")))
+        refunded_count += 1
     save_list("topreach:all_orders", [x for x in all_orders if not (isinstance(x, dict) and str(x.get("supplier", "")).strip().lower() == "jtsmmpanel")])
     save_list("topreach:pending_orders", [x for x in pending if not (isinstance(x, dict) and (str(x.get("supplier", "")).strip().lower() == "jtsmmpanel" or str(x.get("no")) in legacy_nos))])
     services = get_services()
@@ -1061,16 +2060,75 @@ def supplier_sale_price(cost, margin=None, minimum_profit=None):
     profit = 3.0 if minimum_profit is None else max(0.0, float(minimum_profit))
     return round(cost + profit, 2)
 
-def api_reseller_unit_price(item):
-    """API wholesale rate per 1,000; never changes the retail price."""
+def service_unit_price(item, currency="EGP", api=False):
+    """Return the per-1,000 price in the customer's wallet currency."""
+    if currency not in ("EGP", "USD"):
+        raise ValueError("Unsupported customer currency")
     try:
-        cost = float(item.get("cost", 0) or 0)
+        cost_egp = max(0.0, float(item.get("cost", 0) or 0))
     except (TypeError, ValueError):
-        cost = 0.0
-    if cost > 0:
-        return supplier_sale_price(cost, minimum_profit=2.0)
-    # Without a recorded supplier cost, do not discount an unknown-cost service.
-    return round(float(item.get("price", 0) or 0), 2)
+        cost_egp = 0.0
+    try:
+        supplier_usd = max(0.0, float(item.get("supplier_rate_usd", 0) or 0))
+    except (TypeError, ValueError):
+        supplier_usd = 0.0
+    fx = currency_fx_rate()
+    if supplier_usd > 0:
+        # Preserve the provider's native USD rate for international customers.
+        if cost_egp <= 0:
+            cost_egp = supplier_rate_egp(supplier_usd)
+        if cost_egp <= 0:
+            raise ValueError("EGP supplier conversion is unavailable.")
+        cost_usd = supplier_usd
+    elif cost_egp > 0:
+        if fx <= 0:
+            raise ValueError("USD exchange rate is unavailable.")
+        cost_usd = cost_egp / fx
+    else:
+        # Services without a known supplier cost retain their configured sale price.
+        configured_egp = max(0.0, float(item.get("price", 0) or 0))
+        if currency == "USD":
+            if fx <= 0:
+                raise ValueError("USD exchange rate is unavailable.")
+            return configured_egp / fx
+        return round(configured_egp, 2)
+    if currency == "USD":
+        return cost_usd + (0.05 if api else 0.08)
+    return cost_egp + (2.0 if api else 3.0)
+
+def service_catalog_sort_key(item, currency="EGP"):
+    """Sort customer catalog entries by the displayed retail unit price, low to high."""
+    try:
+        price = round(float(service_unit_price(item, currency, api=False)), 2)
+    except (TypeError, ValueError, OverflowError):
+        price = float("inf")
+    return (price, str(item.get("name", "")).casefold(), str(item.get("id", "")))
+
+def api_reseller_unit_price(item, currency="EGP"):
+    """API wholesale rate per 1,000: EGP +2 or USD +0.05."""
+    return service_unit_price(item, currency, api=True)
+
+def order_amounts(item, quantity, currency="EGP", api=False):
+    """Calculate final wallet debit and EGP reporting value without FX double-markup."""
+    unit_price = service_unit_price(item, currency, api=api)
+    wallet_total = round(unit_price * float(quantity) / 1000.0, 2)
+    if currency == "USD":
+        fx = currency_fx_rate()
+        # For SMMX USD-priced services, use the same supplier FX as actual-cost
+        # accounting. Manual EGP-cost services use the unmarked market FX.
+        if float(item.get("supplier_rate_usd", 0) or 0) > 0:
+            try:
+                accounting_fx = float(supplier_cfg().get("usd_egp", 0) or fx)
+            except (TypeError, ValueError):
+                accounting_fx = fx
+        else:
+            accounting_fx = fx
+        if accounting_fx <= 0:
+            raise ValueError("Accounting exchange rate is unavailable.")
+        total_egp = round(wallet_total * accounting_fx, 2)
+    else:
+        total_egp = wallet_total
+    return total_egp, wallet_total, unit_price
 def _service_match_key(value):
     value = ar_service_text(value).lower()
     value = re.sub(r"[^\w\u0600-\u06ff]+", " ", value)
@@ -1272,8 +2330,21 @@ def unmatched_local_services():
         and not str(z.get("supplier_service_id") or "").strip()
     ]
 
+def refund_pending_orders_before_service_removal(service_records):
+    """Refund untouched SMMXServer orders before their service records disappear."""
+    removed_provider_ids = {
+        str(item.get("supplier_service_id") or "").strip()
+        for item in service_records
+        if isinstance(item, dict)
+        and str(item.get("supplier") or "").strip().lower() == "smmxserver"
+        and str(item.get("supplier_service_id") or "").strip()
+    }
+    if not removed_provider_ids:
+        return 0
+    return refund_pending_orders_for_removed_services(removed_provider_ids)
+
 def refund_pending_orders_for_removed_services(removed_service_ids):
-    """Refund queued orders whose SMMXServer service disappeared; never refund submitted orders."""
+    """Atomically refund only untouched pending orders for removed provider services."""
     removed_ids = {str(x).strip() for x in removed_service_ids if str(x).strip()}
     if not removed_ids:
         return 0
@@ -1281,21 +2352,29 @@ def refund_pending_orders_for_removed_services(removed_service_ids):
     all_orders = get_list("topreach:all_orders")
     all_by_no = {str(x.get("no")): x for x in all_orders if isinstance(x, dict) and x.get("no") is not None}
     refunded = 0
-    refunded_nos = set()
-    notifications = []
     for queued in pending:
         if not isinstance(queued, dict):
             continue
         no = str(queued.get("no") or "").strip()
         order = all_by_no.get(no, queued)
-        sid = str(order.get("supplier_service_id") or queued.get("supplier_service_id") or "").strip()
-        status = str(order.get("status") or queued.get("status") or "").strip().lower()
-        # Only untouched queue entries are safe to refund. Submitted/processing
-        # orders may still be running at the supplier, even if their product vanished.
-        if (not no or sid not in removed_ids
-                or order.get("supplier") != "smmxserver"
-                or status != "pending"
-                or str(order.get("supplier_order_id") or "").strip()):
+        order_sid = str(order.get("supplier_service_id") or "").strip()
+        queued_sid = str(queued.get("supplier_service_id") or "").strip()
+        order_supplier = str(order.get("supplier") or "").strip().lower()
+        queued_supplier = str(queued.get("supplier") or "").strip().lower()
+        order_status = str(order.get("status") or "").strip().lower()
+        queued_status = str(queued.get("status") or "").strip().lower()
+        # Both persisted order copies must agree that this is an untouched
+        # provider order. A supplier ID in either copy means it may have
+        # reached the provider and must never be auto-refunded here.
+        has_supplier_order_id = bool(
+            str(order.get("supplier_order_id") or "").strip()
+            or str(queued.get("supplier_order_id") or "").strip()
+        )
+        if (not no or not order_sid or order_sid not in removed_ids
+                or queued_sid != order_sid
+                or order_supplier != "smmxserver" or queued_supplier != "smmxserver"
+                or order_status != "pending" or queued_status != "pending"
+                or has_supplier_order_id):
             continue
         uid = str(order.get("uid") or queued.get("uid") or "").strip()
         if not uid:
@@ -1306,54 +2385,16 @@ def refund_pending_orders_for_removed_services(removed_service_ids):
             amount = 0.0
         if amount <= 0:
             raise RuntimeError("تعذر استرداد الطلب #{}: مبلغ الطلب غير صالح؛ أوقفنا حذف الخدمات لحماية الرصيد.".format(no))
-        user = get_user(uid)
-        refund_ids = user.get("service_removed_refunds", [])
-        if not isinstance(refund_ids, list):
-            refund_ids = []
-        if no not in {str(x) for x in refund_ids}:
-            held = max(0.0, float(user.get("held", 0) or 0))
-            user["held"] = round(max(0.0, held - amount), 2)
-            user["topup"] = round(float(user.get("topup", 0) or 0) + amount, 2)
-            refund_ids.append(no)
-            user["service_removed_refunds"] = refund_ids[-5000:]
-            rows = user.get("orders", [])
-            if not isinstance(rows, list):
-                rows = []
-            summary = next((x for x in rows if isinstance(x, dict) and str(x.get("no")) == no), None)
-            if summary:
-                summary.update({"status": "refunded", "refund_reason": "supplier_service_removed"})
-            else:
-                rows.append({
-                    "no": order.get("no"), "name": order.get("name", "خدمة محذوفة"),
-                    "total": amount, "status": "refunded",
-                    "currency": order.get("currency", "EGP"),
-                    "refund_reason": "supplier_service_removed"
-                })
-            user["orders"] = rows
-            save_user(user)
-        for row in all_orders:
-            if isinstance(row, dict) and str(row.get("no")) == no:
-                row["status"] = "refunded_service_removed"
-                row["profit"] = 0
-                row["refund_reason"] = "supplier_service_removed"
-                row["refunded_at"] = int(time.time())
-        refunded_nos.add(no)
+        settled = settle_order_atomic(no, "refunded_service_removed", reason="supplier_service_removed")
+        if not settled.get("ok"):
+            raise RuntimeError("تعذر استرداد الطلب #{} ذريًا: {}. أوقفنا حذف الخدمات لحماية الرصيد.".format(no, settled.get("code", "unknown")))
+        wallet_amount = float(settled.get("wallet_total", order.get("wallet_total", amount)) or amount)
+        wallet_currency = str(settled.get("wallet_currency", order.get("wallet_currency", "EGP")))
         refunded += 1
-        notifications.append((uid, no, amount, str(order.get("currency") or "EGP")))
-    if refunded_nos:
-        save_list("topreach:all_orders", all_orders)
-        save_list("topreach:pending_orders", [
-            x for x in pending
-            if not (isinstance(x, dict) and str(x.get("no") or "") in refunded_nos)
-        ])
-        for uid, no, amount, currency in notifications:
-            try:
-                send(uid,
-                     "⚠️ تم إلغاء طلبك #{} لأن الخدمة حُذفت من المورد.\n"
-                     "↩️ تم فك حجز المبلغ وإرجاع {} إلى رصيدك في TopReach.".format(
-                         no, money(amount, currency)))
-            except Exception as exc:
-                print("[SERVICE_REMOVED_REFUND_NOTIFY_ERROR] {} {}".format(no, type(exc).__name__), flush=True)
+        try:
+            send(uid, "⚠️ تم إلغاء طلبك #{} لأن الخدمة حُذفت من المورد.\n↩️ تم فك حجز المبلغ وإرجاع {} إلى رصيدك في TopReach.".format(no, wallet_money(wallet_amount, wallet_currency)))
+        except Exception as exc:
+            print("[SERVICE_REMOVED_REFUND_NOTIFY_ERROR] {} {}".format(no, type(exc).__name__), flush=True)
     return refunded
 
 def import_all_supplier_services(replace_all=False):
@@ -1727,10 +2768,33 @@ def edit(cid, mid, text, kb=None):
     return sent
 
 # --- Customer language support (Arabic / English) ---
+def ip_default_language(country):
+    return "ar" if str(country or "").upper() == "EG" else "en"
+
+def apply_ip_default_language(user, country):
+    """Set a first-visit language without overwriting explicit or legacy choices."""
+    if not isinstance(user, dict) or user.get("language_source") == "user":
+        return False
+    # Older records have no source marker. Preserve their saved language because
+    # it may be an intentional manual choice that cannot safely be reconstructed.
+    if user.get("language_source") is None and user.get("language") in ("ar", "en"):
+        return False
+    desired = ip_default_language(country)
+    changed = user.get("language") != desired or user.get("language_source") != "ip_default"
+    user["language"] = desired
+    user["language_source"] = "ip_default"
+    return changed
+
 def user_lang(uid):
-    # Respect the saved language for every account, including admins/moderators.
-    # Accounts without a preference continue to use Arabic by default.
-    return "en" if get_user(str(uid)).get("language") == "en" else "ar"
+    user = get_user(str(uid))
+    if user.get("language_source") == "ip_default" and user.get("wallet_country_verified") and user.get("wallet_country"):
+        return ip_default_language(user.get("wallet_country"))
+    chosen = user.get("language")
+    if chosen in ("ar", "en"):
+        return chosen
+    if user.get("wallet_country_verified") and user.get("wallet_country"):
+        return ip_default_language(user.get("wallet_country"))
+    return "ar"
 
 def tr_text(value, lang):
     if lang != "en" or not isinstance(value, str):
@@ -2025,7 +3089,7 @@ def format_average_time(value):
     return " و".join(parts) if parts else "أقل من دقيقة"
 def service_card(s, uid=None):
     currency = user_currency(uid) if uid is not None else "EGP"
-    shown_price = money(s.get("price", 0), currency)
+    shown_price = wallet_money(service_unit_price(s, currency), currency)
     # For SMMXServer, use the supplier's description when present.
     # The TopReach sentence is only a display fallback when the supplier has no description.
     internal_markers = ("خدمة مستوردة", "smmxserver", "زيادة سعر افتراضية", "معرف المورد")
@@ -2206,7 +3270,7 @@ def customer_service_search_page(uid, cid, query, page=0, edit_mid=None):
     save_state(uid, {"step": "service_search_results", "query": str(query)[:100], "page": page})
     kb = []
     for item in services[page * page_size:(page + 1) * page_size]:
-        shown_price = money(item.get("price", 0), user_currency(uid))
+        shown_price = wallet_money(service_unit_price(item, user_currency(uid)), user_currency(uid))
         kb.append([{"text": f"{plat_emoji(item.get('platform', ''))} {str(item.get('name', 'خدمة'))[:45]} - {shown_price}/1000",
                    "callback_data": f"usrsearch_serv:{item.get('id')}"}])
     if total_pages > 1:
@@ -2220,7 +3284,7 @@ def customer_service_search_page(uid, cid, query, page=0, edit_mid=None):
     kb.append([{"text": "🔎 بحث جديد" if user_lang(uid) != "en" else "🔎 New search", "callback_data": "usrsearch_start"}])
     kb.append([{"text": "⬅ القائمة الرئيسية" if user_lang(uid) != "en" else "⬅ Main menu", "callback_data": "menu_home"}])
     if services:
-        body = f"🔎 <b>نتائج البحث عن:</b> {esc(query)}\\nعدد النتائج: {len(services)}\\nالصفحة: {page+1}/{total_pages}" if user_lang(uid) != "en" else f"🔎 <b>Search results for:</b> {esc(query)}\\nResults: {len(services)}\\nPage: {page+1}/{total_pages}"
+        body = f"🔎 <b>نتائج البحث عن:</b> {esc(query)}\nعدد النتائج: {len(services)}\nالصفحة: {page+1}/{total_pages}" if user_lang(uid) != "en" else f"🔎 <b>Search results for:</b> {esc(query)}\nResults: {len(services)}\nPage: {page+1}/{total_pages}"
     else:
         body = f"❌ مفيش خدمات مطابقة لـ <b>{esc(query)}</b>." if user_lang(uid) != "en" else f"❌ No services matched <b>{esc(query)}</b>."
     if edit_mid is None:
@@ -2295,7 +3359,7 @@ def user_api_text(uid, show_key=False):
     return (
         "🔌 <b>TopReach API</b>\n\n"
         f"الحالة: {'🟢 مفعّل' if has_key and user.get('api_enabled', True) else '⚪ غير مفعّل'}\n"
-        f"💰 رصيد API: <b>{esc(money(user.get('topup', 0), user_currency(uid)))}</b>\n"
+        f"💰 رصيد API: <b>{esc(wallet_money(wallet_balance(user, user_currency(uid), 'available'), user_currency(uid)))}</b>\n"
         "يتم استخدام نفس رصيد حسابك العادي؛ أي طلب من موقعك يُخصم من محفظتك هنا.\n\n"
         f"🔗 API URL:\n<code>{esc(request.host_url.rstrip('/') + '/api/v2')}</code>\n"
         "🔐 المصادقة: <code>key</code> أو <code>Authorization: Bearer</code>"
@@ -2344,6 +3408,8 @@ def customer_smm_api():
     uid, user = found
     action = str(payload.get("action", "")).strip().lower()
     services = get_services()
+    if action in ("services", "balance", "add") and not has_verified_wallet_country(uid):
+        return api_json_error("Verify your country in the TopReach Telegram bot before using wallet or order API actions", 403)
 
     if action == "services":
         result = []
@@ -2351,7 +3417,7 @@ def customer_smm_api():
             if item.get("hidden"):
                 continue
             try:
-                rate = round(amount_from_egp(api_reseller_unit_price(item), user_currency(uid)), 4)
+                rate = round(api_reseller_unit_price(item, user_currency(uid)), 4)
                 minimum, maximum = int(item.get("min", 1)), int(item.get("max", 100000))
             except (TypeError, ValueError):
                 continue
@@ -2371,7 +3437,7 @@ def customer_smm_api():
 
     if action == "balance":
         cur = user_currency(uid)
-        return jsonify({"balance": round(amount_from_egp(float(user.get("topup", 0) or 0), cur), 2), "currency": cur})
+        return jsonify({"balance": wallet_balance(user, cur, "available"), "currency": cur})
 
     if action == "add":
         sid = str(payload.get("service", "")).strip()
@@ -2393,11 +3459,12 @@ def customer_smm_api():
             return api_json_error("A whole-number quantity is required")
         if is_custom_comments and (not comments or len(comments) != qty):
             return api_json_error("For Custom Comments, send one comment per line and quantity must equal the number of comments")
+        wallet_cur = user_currency(uid)
         try:
             minimum, maximum = int(item.get("min", 1)), int(item.get("max", 100000))
-            unit_price = api_reseller_unit_price(item)
+            unit_price = api_reseller_unit_price(item, wallet_cur)
         except (TypeError, ValueError):
-            return api_json_error("Service configuration is invalid", 409)
+            return api_json_error("Service configuration or exchange rate is invalid", 409)
         if qty < minimum or qty > maximum:
             return api_json_error(f"Quantity must be between {minimum} and {maximum}")
         if service_input_type(item) == "link":
@@ -2405,27 +3472,20 @@ def customer_smm_api():
                 return api_json_error("A valid https URL is required")
         elif len(link) > 200 or "://" in link or any(ch.isspace() for ch in link):
             return api_json_error("Send a username or ID without spaces or URL scheme")
-        client_ref = str(payload.get("client_order_id", "")).strip()[:100]
-        if client_ref:
-            old = next((x for x in get_list("topreach:all_orders")
-                        if str(x.get("uid")) == uid and x.get("api_source")
-                        and str(x.get("api_client_order_id", "")) == client_ref), None)
-            if old:
-                return jsonify({"order": old.get("no"), "status": old.get("status"), "duplicate": True})
-        total = round(unit_price * qty / 1000, 2)
-        total_currency = round(amount_from_egp(total, user_currency(uid)), 2)
-        if total <= 0:
+        payload_client_ref = str(payload.get("client_order_id", "")).strip()
+        header_client_ref = str(request.headers.get("Idempotency-Key", "")).strip()
+        if len(payload_client_ref) > 100 or len(header_client_ref) > 100:
+            return api_json_error("client_order_id / Idempotency-Key must be at most 100 characters")
+        if payload_client_ref and header_client_ref and payload_client_ref != header_client_ref:
+            return api_json_error("client_order_id and Idempotency-Key must match when both are supplied")
+        client_ref = payload_client_ref or header_client_ref
+        if client_ref and not re.fullmatch(r"[A-Za-z0-9._:-]{1,100}", client_ref):
+            return api_json_error("client_order_id / Idempotency-Key contains unsupported characters")
+        total, total_currency, unit_price = order_amounts(item, qty, wallet_cur, api=True)
+        if total_currency <= 0:
             return api_json_error("Order amount is invalid", 409)
-        current = get_user(uid)
-        available = round(float(current.get("topup", 0) or 0), 2)
-        if available < total:
-            return api_json_error("Not enough balance", 402)
-        current["topup"] = round(available - total, 2)
-        current["held"] = round(float(current.get("held", 0) or 0) + total, 2)
-        save_user(current)
-        no = next_no()
         order = {
-            "no": no, "uid": uid, "sid": sid, "name": item.get("name", ""),
+            "uid": uid, "sid": sid, "name": item.get("name", ""),
             "link": link, "qty": qty, "total": total,
             **({"comments": "\n".join(comments)} if is_custom_comments else {}),
             "estimated_cost": round(float(item.get("cost", 0) or 0) * qty / 1000, 2),
@@ -2433,12 +3493,22 @@ def customer_smm_api():
             "supplier_service_id": item.get("supplier_service_id", ""),
             "api_enabled": False, "supplier_order_id": "", "status": "pending",
             "api_source": True, "api_client_order_id": client_ref,
-            "api_unit_price_per_1000": unit_price, "currency": user_currency(uid), "api_total_currency": total_currency, "pricing_tier": "reseller_25pct_min_1_5"
+            "api_unit_price_per_1000": unit_price, "currency": wallet_cur, "wallet_currency": wallet_cur,
+            "wallet_total": total_currency, "api_total_currency": total_currency, "pricing_tier": "api_fixed_markup_usd_0_05" if wallet_cur == "USD" else "api_fixed_markup_egp_2"
         }
-        pending = get_list("topreach:pending_orders")
-        pending.append(order)
-        save_list("topreach:pending_orders", pending)
-        save_all_order(dict(order))
+        # A caller-supplied idempotency reference makes network retries safe.
+        # Without one, preserve the legacy behavior and treat each call as a new request.
+        idem = "api:" + client_ref if client_ref else "api-call:" + str(time.time_ns())
+        created = create_order_atomic(uid, order, idem)
+        if not created.get("ok"):
+            if created.get("code") == "insufficient_funds":
+                return api_json_error("Not enough balance", 402)
+            return api_json_error("Could not safely create order; no balance was reserved", 503)
+        if created.get("duplicate"):
+            existing = created.get("order", {})
+            return jsonify({"order": existing.get("no"), "status": existing.get("status"), "duplicate": True}), 200
+        order = created["order"]
+        no = order["no"]
 
         cfg = supplier_cfg()
         if cfg.get("mode") == "automatic" and item.get("supplier") == "smmxserver" and item.get("api_enabled") and item.get("supplier_service_id") and service_provider_kind(item) in ("default", "custom_comments"):
@@ -2456,32 +3526,27 @@ def customer_smm_api():
                 result = supplier_request("add", **add_params)
                 if not isinstance(result, dict) or not result.get("order"):
                     raise ValueError(str(result.get("error", "Supplier did not return an order ID")) if isinstance(result, dict) else "Unexpected supplier response")
-                all_orders = get_list("topreach:all_orders")
-                for row in all_orders:
-                    if int(row.get("no", -1)) == int(no):
-                        row["supplier_order_id"] = str(result.get("order"))
-                        row["status"] = "processing"
-                        row["api_submitted_at"] = int(time.time())
-                        charge = result.get("charge")
-                        if charge is not None:
-                            try:
-                                row["actual_cost"] = round(float(charge) * float(cfg.get("usd_egp", 0)), 2)
-                            except (TypeError, ValueError):
-                                pass
-                save_list("topreach:all_orders", all_orders)
-                pending = get_list("topreach:pending_orders")
-                for row in pending:
-                    if int(row.get("no", -1)) == int(no):
-                        row["status"] = "processing"
-                save_list("topreach:pending_orders", pending)
+                charge_egp = None
+                if result.get("charge") is not None:
+                    try:
+                        fx = float(cfg.get("usd_egp", 0) or 0)
+                        if fx > 0:
+                            charge_egp = round(float(result.get("charge")) * fx, 2)
+                    except (TypeError, ValueError, OverflowError):
+                        charge_egp = None
+                attached = update_supplier_submission_atomic(
+                    no, uid, "attached", supplier_order_id=result.get("order"), actual_cost=charge_egp
+                )
+                if not attached.get("ok"):
+                    raise RuntimeError("Supplier accepted the order but TopReach could not atomically save its supplier ID: " + str(attached.get("code", "unknown")))
             except Exception as exc:
-                all_orders = get_list("topreach:all_orders")
-                for row in all_orders:
-                    if int(row.get("no", -1)) == int(no):
-                        row["status"] = "waiting_supplier"
-                        row["api_error"] = str(exc)[:300]
-                save_list("topreach:all_orders", all_orders)
-        send(ADMIN_ID, f"🌐 <b>طلب API جديد #{no}</b>\nالمستخدم: <code>{esc(uid)}</code>\nالخدمة: {esc(item.get('name'))}\nالكمية: {qty}\nالإجمالي: {total:.2f} ج")
+                try:
+                    uncertain = update_supplier_submission_atomic(no, uid, "uncertain", error=str(exc))
+                    if uncertain.get("attached"):
+                        print("[SUPPLIER_ORDER_ALREADY_ATTACHED] " + str(no), flush=True)
+                except Exception as update_exc:
+                    print("[SUPPLIER_SUBMISSION_STATE_ERROR] {} {}".format(no, type(update_exc).__name__), flush=True)
+        send(ADMIN_ID, f"🌐 <b>طلب API جديد #{no}</b>\nالمستخدم: <code>{esc(uid)}</code>\nالخدمة: {esc(item.get('name'))}\nالكمية: {qty}\nالإجمالي: {esc(wallet_money(total_currency, wallet_cur))}")
         return jsonify({"order": no, "charge": total_currency, "currency": user_currency(uid)}), 200
 
     if action == "refill_status":
@@ -2564,6 +3629,80 @@ def customer_smm_api():
             return api_json_error(str(exc)[:300], 502)
 
     return api_json_error("Unknown action")
+
+# --- Secure Telegram Mini App country verification ---
+WALLET_COUNTRY_APP_URL = os.environ.get("WALLET_COUNTRY_APP_URL", "").strip() or "https://topreach-bot.vercel.app/wallet-country"
+
+def verify_telegram_webapp_init_data(init_data, max_age=600):
+    if not BOT_TOKEN or not isinstance(init_data, str) or len(init_data) > 8192:
+        return None
+    try:
+        pairs = dict(parse_qsl(init_data, keep_blank_values=True, strict_parsing=True))
+        supplied_hash = pairs.pop("hash", "")
+        if not re.fullmatch(r"[0-9a-f]{64}", supplied_hash):
+            return None
+        auth_date = int(pairs.get("auth_date", "0"))
+        now = int(time.time())
+        if auth_date <= 0 or auth_date > now + 30 or now - auth_date > max_age:
+            return None
+        check_string = "\n".join(f"{k}={v}" for k, v in sorted(pairs.items()))
+        secret_key = hmac.new(b"WebAppData", BOT_TOKEN.encode("utf-8"), digestmod="sha256").digest()
+        expected_hash = hmac.new(secret_key, check_string.encode("utf-8"), digestmod="sha256").hexdigest()
+        if not hmac.compare_digest(expected_hash, supplied_hash):
+            return None
+        user_data = json.loads(pairs.get("user", "{}"))
+        uid = str(user_data.get("id", ""))
+        return {"uid": uid, "auth_date": auth_date} if uid.isdigit() else None
+    except Exception:
+        return None
+
+def vercel_client_country():
+    # Vercel injects this country code from the visitor IP at its edge.
+    # Never accept a country code sent by the Mini App client.
+    country = request.headers.get("x-vercel-ip-country", "").strip().upper()
+    return country if re.fullmatch(r"[A-Z]{2}", country) else None
+
+def lookup_ip_country(country):
+    # Kept as a small validator for the platform-provided ISO country code.
+    return country if isinstance(country, str) and re.fullmatch(r"[A-Z]{2}", country) else None
+
+WALLET_COUNTRY_MINI_APP_HTML = """<!doctype html><html lang="ar" dir="rtl"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TopReach - التحقق من الدولة</title><script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>*{box-sizing:border-box}body{margin:0;background:#111827;color:#f9fafb;font-family:Arial,sans-serif;min-height:100vh;display:grid;place-items:center;padding:22px}main{width:min(100%,440px);background:#1f2937;border:1px solid #374151;border-radius:20px;padding:26px;text-align:center}h2{color:#fbbf24}p{line-height:1.8;color:#d1d5db}button{border:0;border-radius:12px;padding:14px 20px;background:#f0b90b;color:#111827;font-weight:700;font-size:16px;width:100%}#status{margin-top:16px;white-space:pre-wrap;font-size:14px}</style></head>
+<body><main><h2>التحقق من دولة حسابك</h2><p>سيتم تحديد الدولة تلقائيًا من عنوان IP، ثم تثبيت عملة المحفظة المناسبة. لن نطلب منك اختيار الدولة يدويًا.</p><button id="verify">تحقق من الدولة</button><div id="status">افتح الصفحة من داخل Telegram لإكمال التحقق.</div></main>
+<script>(()=>{const tg=window.Telegram&&window.Telegram.WebApp,btn=document.getElementById('verify'),status=document.getElementById('status');if(tg){tg.ready();tg.expand();}btn.addEventListener('click',async()=>{if(!tg||!tg.initData){status.textContent='افتح الرابط من زر التحقق داخل بوت TopReach.';return;}btn.disabled=true;status.textContent='جارٍ التحقق...';try{const r=await fetch('/wallet-country',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({initData:tg.initData})});const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.message||'تعذر التحقق.');status.textContent='تم التحقق. الدولة: '+d.country+' | العملة: '+d.currency;btn.textContent='تم التحقق';}catch(e){status.textContent=e.message;btn.disabled=false;}});})();</script></body></html>"""
+
+@app.route("/wallet-country", methods=["GET", "POST"])
+def wallet_country_mini_app():
+    if request.method == "GET":
+        return WALLET_COUNTRY_MINI_APP_HTML, 200, {"Content-Type":"text/html; charset=utf-8", "Cache-Control":"no-store"}
+    payload = request.get_json(silent=True) or {}
+    if not isinstance(payload, dict):
+        return jsonify({"ok":False,"message":"بيانات الطلب غير صالحة."}), 400
+    verified = verify_telegram_webapp_init_data(payload.get("initData", ""))
+    if not verified:
+        return jsonify({"ok":False,"message":"بيانات Telegram غير صالحة أو انتهت صلاحيتها. افتح الصفحة من البوت مرة أخرى."}), 401
+    uid = verified["uid"]
+    user = get_user(uid)
+    if user.get("wallet_country_verified") and user.get("wallet_country") and user.get("wallet_currency") in ("EGP","USD"):
+        if apply_ip_default_language(user, user.get("wallet_country")):
+            save_user(user)
+        return jsonify({"ok":True,"country":user["wallet_country"],"currency":user["wallet_currency"],"already_verified":True})
+    country = lookup_ip_country(vercel_client_country())
+    if not country:
+        return jsonify({"ok":False,"message":"تعذر تحديد الدولة من اتصال موثوق. لم يتم تغيير عملة محفظتك؛ حاول مرة أخرى."}), 503
+    currency = "EGP" if country == "EG" else "USD"
+    user["wallet_country"] = country
+    user["wallet_country_verified"] = True
+    user["wallet_currency"] = currency
+    # Apply the country default only when no explicit or legacy language choice exists.
+    apply_ip_default_language(user, country)
+    user["wallet_country_verified_at"] = int(time.time())
+    user["wallet_country_source"] = "vercel_ip_geoip"
+    save_user(user)
+    return jsonify({"ok":True,"country":country,"currency":currency})
+
 @app.route("/telegram-status", methods=["GET"])
 def telegram_status():
     # Read-only diagnostics: never return or log the bot token or webhook URL.
@@ -2598,6 +3737,39 @@ def telegram_status():
             if wh_response.ok and isinstance(wh_data, dict) and wh_data.get("ok"):
                 info = wh_data.get("result", {})
                 result["webhook_configured"] = bool(info.get("url"))
+                # Compare Telegram's registered webhook host with this exact Vercel deployment.
+                # Never expose the full webhook URL or bot token in diagnostics.
+                deployment_host = os.environ.get("VERCEL_URL", "").strip().lower()
+                registered_webhook = str(info.get("url", "")).strip().lower()
+                result["webhook_points_to_this_deployment"] = bool(
+                    deployment_host and registered_webhook.startswith("https://" + deployment_host + "/")
+                )
+                # One-time-safe activation for the specifically intended deployment only.
+                # Never let other preview deployments move the bot webhook.
+                target_host = "topreach-rf4jwkbse-hmanany2021-1993.vercel.app"
+                if (
+                    not result["webhook_points_to_this_deployment"]
+                    and deployment_host == target_host
+                    and WEBHOOK_SECRET
+                    and re.fullmatch(r"[A-Za-z0-9_-]{1,256}", WEBHOOK_SECRET)
+                ):
+                    try:
+                        hook_response = TG_SESSION.post(
+                            f"{API}/setWebhook",
+                            data={
+                                "url": f"https://{target_host}/webhook",
+                                "secret_token": WEBHOOK_SECRET,
+                            },
+                            timeout=(3, 10),
+                        )
+                        hook_data = hook_response.json() if hook_response.headers.get("content-type", "").lower().startswith("application/json") else {}
+                        result["webhook_activation_attempted"] = True
+                        result["webhook_activation_ok"] = bool(hook_response.ok and hook_data.get("ok"))
+                        if result["webhook_activation_ok"]:
+                            result["webhook_points_to_this_deployment"] = True
+                    except Exception:
+                        result["webhook_activation_attempted"] = True
+                        result["webhook_activation_ok"] = False
                 result["pending_update_count"] = info.get("pending_update_count")
                 result["last_webhook_error"] = str(info.get("last_error_message", ""))[:220] or None
             else:
@@ -2665,14 +3837,52 @@ def handle(upd):
         if m.get("document"):
             handle_restore_upload(uid, cid, m["document"])
             return
+        if m.get("photo"):
+            photos = m.get("photo") or []
+            photo_id = str(photos[-1].get("file_id") or "") if photos else ""
+            st = get_state(uid)
+            if st.get("step") == "binance_proof":
+                if not photo_id:
+                    send(cid,"❌ لم أتمكن من قراءة الصورة. ابعتها مرة تانية.")
+                    return
+                if not has_verified_wallet_country(uid) or st.get("currency") != user_currency(uid):
+                    clear_state(uid); send(cid,"❌ تحقق الدولة غير صالح. أعد التحقق قبل الشحن.")
+                    return
+                proof_key=__import__("hashlib").sha256(photo_id.encode("utf-8")).hexdigest()
+                tobj={"uid":uid,"amount":round(float(st["amount"]),2),"currency":st["currency"],"method":"Binance","proof_file_id":photo_id,"proof_caption":str(m.get("caption") or "")[:300],"status":"pending","created_at":int(time.time())}
+                created=create_topup_atomic(tobj,"binance:"+uid+":"+proof_key,unique_reference="binance:"+proof_key)
+                if not created.get("ok"):
+                    send(cid,"❌ الصورة مسجلة بالفعل أو تعذر تسجيل الطلب. لم يتم إنشاء طلب مكرر.")
+                    return
+                tobj=created["topup"]
+                if created.get("duplicate"):
+                    send(cid,f"✅ طلب الشحن #{tobj['no']} مسجل بالفعل.")
+                    return
+                clear_state(uid)
+                send(cid,f"⏳ تم استلام صورة إثبات Binance للطلب #{tobj['no']} بقيمة {tobj['amount']:.2f} {tobj['currency']}. سيتم مراجعتها يدويًا قبل إضافة الرصيد.")
+                tg("sendPhoto",{"chat_id":str(ADMIN_ID),"photo":photo_id,"caption":f"🟡 طلب Binance #{tobj['no']}\nالعميل: {uid}\nالمبلغ: {tobj['amount']:.2f} {tobj['currency']}\nراجع الصورة ثم وافق أو ارفض من طلبات الشحن.","reply_markup":{"inline_keyboard":[[{"text":"فتح طلبات الشحن","callback_data":"admin_topup"}]]}})
+            else:
+                send(cid,"وصلت الصورة. لرفع إثبات Binance، ابدأ طلب الشحن أولًا من زر شحن الرصيد.")
+            return
         if text.startswith("/start"):
             clear_state(uid); send(cid, "👋 أهلاً بيك في <b>TopReach</b>", bottom=True)
         elif text.startswith("/wipe"):
-            if is_admin(uid): wipe_all(); send(cid, "✅ اتمسح كل حاجة.")
+            if is_admin(uid):
+                try:
+                    wipe_all()
+                    send(cid, "✅ تم مسح بيانات المتجر فقط. أرصدة العملاء وسجل الطلبات والشحنات محفوظة.")
+                except Exception as exc:
+                    send(cid, "⚠️ لم يتم مسح المتجر: " + esc(str(exc)))
             else: send(cid, "❌ انت مش أدمن.")
         elif text.startswith("/reset"):
-            if is_admin(uid): wipe_all(); send(cid, "✅ اتمسحت كل الخدمات.")
-            else: send(cid, "❌ انت مش أدمن.")
+            if is_admin(uid):
+                try:
+                    wipe_all()
+                    send(cid, "✅ تم مسح بيانات المتجر فقط. أرصدة العملاء وسجل الطلبات والشحنات محفوظة.")
+                except Exception as exc:
+                    send(cid, "⚠️ لم يتم مسح المتجر: " + esc(str(exc)))
+            else:
+                send(cid, "❌ انت مش أدمن.")
         elif text.startswith("/admin"):
             clear_state(uid)
             if can_admin(uid): admin_panel(cid)
@@ -2694,6 +3904,7 @@ def admin_panel(cid):
     if has_perm(uid, "orders"): kb.append([{"text": f"📦 إدارة الطلبات ({len(po)})", "callback_data": "admin_orders"}])
     if is_admin(uid):
         kb.append([{"text": "🔌 إدارة المورد و API", "callback_data": "admin_api"}])
+        kb.append([{"text": "💳 إعدادات الدفع", "callback_data": "admin_payments"}])
         kb.append([{"text": "🔑 مستخدمو API", "callback_data": "admin_api_users"}])
         kb.append([{"text": "📊 الأرباح والتقارير", "callback_data": "admin_profit"}])
     if is_admin(uid):
@@ -2742,6 +3953,27 @@ def broadcast_send_batch(cid, campaign):
         send(cid, f"✅ <b>انتهى إرسال الرسالة الجماعية</b>\n\n👥 إجمالي المستخدمين: {len(users)}\n✅ تم الإرسال بنجاح: {sent_count}\n⚠️ تعذّر الإرسال: {failed_count}", [[{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}]])
 
 def handle_cb(uid, cid, mid, data):
+    # Enforce permissions at the callback handler, not only by hiding admin buttons.
+    # Telegram callback_data can be forged or replayed by any user.
+    if data == "admin_topup" or data.startswith(("at_ok:", "at_no:")):
+        if not has_perm(uid, "topup"):
+            edit(cid, mid, "❌ غير مسموح. إدارة الشحن متاحة للمشرفين المصرح لهم فقط.")
+            return
+    if data == "admin_orders" or data.startswith("ao_"):
+        if not has_perm(uid, "orders"):
+            edit(cid, mid, "❌ غير مسموح. إدارة الطلبات متاحة للمشرفين المصرح لهم فقط.")
+            return
+    if data == "wallet_country_verify":
+        if not WALLET_COUNTRY_APP_URL.startswith("https://"):
+            edit(cid, mid, "⚠️ التحقق التلقائي لم يُفعّل بعد. يلزم ضبط رابط Mini App الآمن في إعدادات النشر.", [[{"text":"⬅ رجوع","callback_data":"menu_topup"}]])
+            return
+        edit(cid, mid, "🌍 <b>التحقق من دولة الحساب</b>\nاضغط الزر لفتح صفحة التحقق الآمنة.", [[{"text":"🌍 تحقق من الدولة","web_app":{"url":WALLET_COUNTRY_APP_URL}}], [{"text":"⬅ رجوع","callback_data":"menu_topup"}]])
+        return
+    if (not is_admin(uid) and not has_verified_wallet_country(uid)
+            and (data in ("menu_home", "menu_services", "menu_shop", "menu_api", "usrsearch_start")
+                 or data.startswith(("plats_page:", "platp:", "plat:", "sub:", "sub_page:", "subk:", "subp:", "serv:", "servp:", "buy:", "usrsearch_", "api_")))):
+        edit(cid, mid, "🌍 لازم نتحقق من دولة حسابك الأول علشان نعرض الأسعار بعملة صحيحة ونحمي رصيدك.", [[{"text":"🌍 تحقق من الدولة","callback_data":"wallet_country_verify"}], [{"text":"⬅ القائمة الرئيسية","callback_data":"menu_topup"}]])
+        return
     if data == "ai_support_end":
         clear_state(uid)
         edit(cid, mid, "✅ تم إنهاء محادثة الدعم الذكي. لو احتجت مساعدة تقدر تفتح الدعم مرة أخرى.", [[{"text":"🏠 القائمة الرئيسية","callback_data":"menu_home"}]])
@@ -2792,20 +4024,29 @@ def handle_cb(uid, cid, mid, data):
             else:
                 edit(cid, mid, "❌ تم إلغاء الرسالة الجماعية قبل إرسالها.")
             return
+    if data == "admin_payments":
+        if not is_admin(uid):
+            edit(cid, mid, "❌ إعدادات الدفع متاحة للأدمن الرئيسي فقط."); return
+        cfg = payment_cfg()
+        edit(cid, mid,
+             "💳 <b>إعدادات وسائل الدفع</b>\n\n"
+             f"🟡 Binance UID الحالي: <code>{esc(cfg.get('binance_uid') or 'غير محدد')}</code>\n\n"
+             "معرّف الاستقبال محفوظ في إعدادات الدفع ويمكن تغييره لاحقًا. اعتماد أي شحن سيظل يدويًا بعد التحقق من وصول الأموال.",
+             [[{"text":"✏️ تغيير Binance UID","callback_data":"payment_set_binance_uid"}],
+              [{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}]])
+        return
+    if data == "payment_set_binance_uid":
+        if not is_admin(uid):
+            edit(cid, mid, "❌ الإعداد متاح للأدمن الرئيسي فقط."); return
+        save_state(uid, {"step":"payment_binance_uid"})
+        edit(cid, mid, "ابعت Binance UID الجديد (أرقام فقط). تنبيه: صورة QR الحالية مرتبطة بالـ UID 443417596؛ تغيير UID سيوقف إرسال QR إلى أن تُحدّث الصورة المطابقة.")
+        return
     if data == "currency_menu":
         edit(cid, mid, currency_menu_text(uid), currency_menu_kb(uid)); return
     if data.startswith("currency_set:"):
-        chosen = data.split(":", 1)[1]
-        if chosen not in ("EGP", "USD"): return
-        if chosen == "USD" and currency_fx_rate() <= 0:
-            ok, error = refresh_usd_egp(force=True)
-            if not ok or currency_fx_rate() <= 0:
-                edit(cid, mid, "⚠️ تعذر الحصول على سعر صرف الدولار الآن. حاول مرة أخرى لاحقًا.", currency_menu_kb(uid)); return
-        account = get_user(uid)
-        account["currency"] = chosen
-        account["currency_updated_at"] = int(time.time())
-        save_user(account)
-        edit(cid, mid, "✅ تم حفظ عملتك: " + chosen + "\nيمكنك تغييرها في أي وقت من زرار العملة.", currency_menu_kb(uid))
+        edit(cid, mid,
+             "🔒 العملة لا يمكن تغييرها يدويًا. سيتم تحديدها تلقائيًا حسب دولة الحساب بعد التحقق من الموقع.",
+             [[{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]])
         return
     if data == "lang_menu":
         language_menu(cid); return
@@ -2815,6 +4056,7 @@ def handle_cb(uid, cid, mid, data):
             return
         account = get_user(uid)
         account["language"] = chosen
+        account["language_source"] = "user"
         save_user(account)
         edit(cid, mid,
              "✅ تم تغيير اللغة إلى العربية." if chosen == "ar" else "✅ Language changed to English.",
@@ -2822,9 +4064,14 @@ def handle_cb(uid, cid, mid, data):
         # Refresh the persistent reply keyboard in the selected language.
         send(cid, "🌐 اللغة / Language", bottom=True)
         return
-    adm = ("admin_", "ao_filter:", "cat_view:", "cat_toggle:", "cat_del:", "cat_rename:", "cat_emoji:", "cat_add_new", "ao_ok:", "ao_no:", "mplat:", "mserv:", "mdel:", "medit_", "at_ok:", "at_no:", "del:", "sub_toggle:", "svc_toggle:", "svc_input:", "mod_", "admin_mods", "ao_view:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_profit", "admin_api", "api_", "admin_api_users", "api_user_toggle:", "db_backup", "db_restore_start", "db_restore_confirm", "db_restore_cancel")
+    adm = ("admin_", "ao_filter:", "cat_view:", "cat_toggle:", "cat_del:", "cat_rename:", "cat_emoji:", "cat_add_new", "ao_ok:", "ao_no:", "mplat:", "mserv:", "mdel:", "medit_", "at_ok:", "at_no:", "del:", "sub_toggle:", "svc_toggle:", "svc_input:", "mod_", "admin_mods", "ao_view:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_profit", "admin_api", "api_", "admin_api_users", "admin_payments", "payment_set_binance_uid", "api_user_toggle:", "db_backup", "db_restore_start", "db_restore_confirm", "db_restore_cancel")
     if data.startswith(adm) and data not in ("api_status", "api_generate"):
-        if data.startswith(("mod_", "admin_mods", "admin_wipe", "admin_cleanup", "admin_profit", "admin_api", "api_user_toggle:", "db_backup", "db_restore_start", "db_restore_confirm", "db_restore_cancel")) and not is_admin(uid):
+        # Supplier API credentials, FX settings, imports, and provider mode are owner-only.
+        # Keep customer-facing API key callbacks available to the account owner.
+        customer_api_callbacks = ("api_show", "api_hide", "api_rotate_confirm", "api_rotate_yes", "api_rotate_no")
+        if data.startswith("api_") and data not in customer_api_callbacks and not is_admin(uid):
+            edit(cid, mid, "❌ إعدادات المورد متاحة لمالك البوت فقط."); return
+        if data.startswith(("mod_", "admin_mods", "admin_wipe", "admin_cleanup", "admin_profit", "admin_api", "admin_payments", "payment_set_binance_uid", "api_user_toggle:", "db_backup", "db_restore_start", "db_restore_confirm", "db_restore_cancel")) and not is_admin(uid):
             edit(cid, mid, "❌ انت مش أدمن."); return
         if data.startswith(("ao_ok:", "ao_no:", "ao_view:", "ao_filter:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_orders")) and not has_perm(uid, "orders"):
             edit(cid, mid, "❌ ماعندكش صلاحية الطلبات."); return
@@ -2881,7 +4128,7 @@ def handle_cb(uid, cid, mid, data):
         for user_id in users[-40:][::-1]:
             account = get_user(str(user_id))
             if account.get("api_key_hash"):
-                rows.append([{"text":f"{'🟢' if account.get('api_enabled', True) else '🔴'} {user_id} — رصيد {float(account.get('topup',0) or 0):.2f} ج","callback_data":f"api_user_toggle:{user_id}"}])
+                rows.append([{"text":f"{'🟢' if account.get('api_enabled', True) else '🔴'} {user_id} — EGP {wallet_balance(account, 'EGP'):.2f} / USD {wallet_balance(account, 'USD'):.2f}","callback_data":f"api_user_toggle:{user_id}"}])
         rows.append([{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}])
         edit(cid,mid,"🔑 <b>مستخدمو API</b>\nاضغط على المستخدم لتفعيل أو إيقاف مفتاحه.",rows); return
     if data.startswith("api_user_toggle:"):
@@ -2923,22 +4170,40 @@ def handle_cb(uid, cid, mid, data):
         if not kb: edit(cid, mid, "🛒 <b>المتجر فاضي</b>"); return
         edit(cid, mid, "🏠 <b>القائمة - اختر المنصة:</b>", kb); return
     if data == "menu_topup":
-        edit(cid, mid, "💰 <b>شحن رصيد</b>\nاختار وسيلة الشحن:", [[{"text": "🟣 فودافون كاش", "callback_data": "topup_vod"}, {"text": "🟢 اتصالات كاش", "callback_data": "topup_ets"}], [{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
+        rows = [[{"text":"🟡 Binance (متاح للجميع)","callback_data":"binance_deposit"}]]
+        if is_verified_egyptian(uid): rows.append([{"text":"🟣 Vodafone Cash","callback_data":"topup_vod"},{"text":"🟢 Etisalat Cash","callback_data":"topup_ets"}])
+        else:
+            rows.append([{"text":"🌍 تحقق من دولة الحساب","callback_data":"wallet_country_verify"}])
+            rows.append([{"text":"ℹ️ وسائل الدفع المحلية للمصريين فقط","callback_data":"topup_local_info"}])
+        rows.append([{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}])
+        edit(cid, mid, "💰 <b>شحن رصيد</b>\nاختار وسيلة الشحن:", rows); return
+    if data == "topup_local_info":
+        edit(cid, mid, egypt_topup_unavailable_text(), [[{"text":"⬅ رجوع","callback_data":"menu_topup"}]]); return
+    if data == "binance_deposit":
+        user=get_user(uid)
+        if not user.get("wallet_country_verified") or user.get("wallet_currency") not in ("EGP","USD"):
+            edit(cid,mid,"🟡 <b>شحن عبر Binance</b>\nBinance متاح للمصريين وغير المصريين، لكن لازم نتحقق من دولة حسابك أولًا لتحديد عملة المحفظة الصحيحة وحماية رصيدك. أكمل التحقق من الدولة ثم ارجع للشحن.",[[{"text":"🌍 تحقق من الدولة","callback_data":"wallet_country_verify"}],[{"text":"⬅ رجوع","callback_data":"menu_topup"}]]); return
+        cfg=payment_cfg(); cur=user_currency(uid); save_state(uid,{"step":"binance_amount","currency":cur})
+        edit(cid,mid,f"🟡 <b>شحن عبر Binance</b>\nعملة محفظتك: <b>{cur}</b>\n\n📷 أرسلت لك صورة QR الخاصة بالدفع بالأسفل. امسحها من تطبيق Binance وتأكد من ظهور الحساب HAMED_ANANY قبل التحويل.\n\nابعت مبلغ الإيداع بعملة {cur} بعد مراجعة تفاصيل الدفع داخل التطبيق.",[[{"text":"⬅ إلغاء","callback_data":"menu_topup"}]])
+        if not send_binance_qr(cid,cfg,cur):
+            clear_state(uid)
+            send(cid,"⚠️ تعذر إرسال صورة QR المطابقة لإعدادات Binance. تم إيقاف طلب الشحن؛ لم يتم تسجيل أي عملية. راجع إعدادات UID وصورة QR.")
+        return
     if data == "menu_orders":
         account = get_user(uid)
         pending = [x for x in get_list("topreach:pending_orders") if str(x.get("uid")) == str(uid)]
         txt = ""
         if pending:
-            txt += "⏳ <b>طلبات معلقة:</b>\n" + "\n".join([f"- #{esc(x.get('no'))} {esc(x.get('name','خدمة'))} - {esc(money(x.get('total',0), x.get('currency','EGP')))} (محجوز)" for x in pending]) + "\n\n"
+            txt += "⏳ <b>طلبات معلقة:</b>\n" + "\n".join([f"- #{esc(x.get('no'))} {esc(x.get('name','خدمة'))} - {esc(wallet_money(x.get('wallet_total', x.get('total',0)), x.get('wallet_currency', x.get('currency','EGP'))))} (محجوز)" for x in pending]) + "\n\n"
         if not account.get("orders") and not pending:
             txt = "📦 مفيش طلبات."
         elif account.get("orders"):
-            txt += "✅ <b>طلبات مكتملة:</b>\n" + "\n".join([f"- #{esc(o.get('no'))} {esc(o.get('name','خدمة'))} - {esc(money(o.get('total',0), o.get('currency','EGP')))}" for o in account.get("orders", [])])
+            txt += "✅ <b>طلبات مكتملة:</b>\n" + "\n".join([f"- #{esc(o.get('no'))} {esc(o.get('name','خدمة'))} - {esc(wallet_money(o.get('total',0), o.get('currency','EGP')))}" for o in account.get("orders", [])])
         edit(cid, mid, txt, [[{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
     if data == "account_back":
         account = get_user(uid)
         cur = user_currency(uid)
-        edit(cid,mid,f"👤 <b>حسابك</b>\n🆔 <code>{esc(uid)}</code>\n💱 العملة: {cur}\n💰 <b>رصيدك:</b> {esc(money(account.get('topup',0), cur))}\n🔒 الرصيد المحجوز: {esc(money(account.get('held',0), cur))}",[[{"text":"🔌 قسم API","callback_data":"menu_api"}],[{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]]); return
+        edit(cid,mid,f"👤 <b>حسابك</b>\n🆔 <code>{esc(uid)}</code>\n💱 العملة: {cur}\n💰 <b>رصيدك:</b> {esc(wallet_money(wallet_balance(account, cur, 'available'), cur))}\n🔒 الرصيد المحجوز: {esc(wallet_money(wallet_balance(account, cur, 'held'), cur))}",[[{"text":"🔌 قسم API","callback_data":"menu_api"}],[{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]]); return
     if data == "admin_mods":
         edit(cid, mid, f"👥 <b>المشرفين: {len(get_mods())}</b>\n\nالأدمن فقط يقدر يضيف ويحذف مشرفين.", mods_kb()); return
     if data == "mod_add":
@@ -2971,7 +4236,13 @@ def handle_cb(uid, cid, mid, data):
         if not mid2: edit(cid, mid, "حصلت مشكلة، ابدأ من جديد."); return
         mods = get_mods(); mods[str(mid2)] = {"perms": perms}; save_mods(mods); clear_state(uid)
         edit(cid, mid, f"✅ اتضاف المشرف {esc(mid2)}", mods_kb()); return
-    if data == "admin_wipe": wipe_all(); edit(cid, mid, "✅ اتمسح كل حاجة.")
+    if data == "admin_wipe":
+        try:
+            wipe_all()
+        except Exception as exc:
+            edit(cid, mid, "⚠️ لم يتم مسح المتجر: " + esc(str(exc)))
+            return
+        edit(cid, mid, "✅ تم مسح بيانات المتجر فقط. أرصدة العملاء وسجل الطلبات والشحنات محفوظة.")
     elif data == "admin_cleanup":
         seen = set(); out = []
         for s in get_services():
@@ -2998,7 +4269,16 @@ def handle_cb(uid, cid, mid, data):
         else: hid.append(p)
         save_hidden(hid); edit(cid, mid, f"✅ تم {'إخفاء' if p in hid else 'إظهار'} {esc(p)}", [[{"text": "⬅ المنصات", "callback_data": "admin_cats"}]])
     elif data.startswith("cat_del:"):
-        p = data[8:]; save_services([x for x in get_services() if x["platform"] != p])
+        p = data[8:]
+        current_services = get_services()
+        removed_services = [x for x in current_services if x.get("platform") == p]
+        try:
+            refund_pending_orders_before_service_removal(removed_services)
+        except Exception as exc:
+            print("[CATEGORY_SERVICE_REFUND_BLOCKED] {} {}".format(p, type(exc).__name__), flush=True)
+            edit(cid, mid, "⚠️ لم يتم حذف المنصة؛ تعذر إتمام مراجعة/استرداد الطلبات المعلقة بأمان.")
+            return
+        save_services([x for x in current_services if x.get("platform") != p])
         cc = get_custom()
         if p in cc: del cc[p]; save_custom(cc)
         hid = get_hidden()
@@ -3082,7 +4362,21 @@ def handle_cb(uid, cid, mid, data):
         s = next((x for x in get_services() if str(x.get("id")) == str(sid)), None)
         if not s: edit(cid, mid, "الخدمة مش موجودة."); return
         edit(cid, mid, f"✅ تم {'إخفاء' if now_hidden else 'إظهار'} الخدمة: {esc(s['name'])}", [[{"text": "⬅ رجوع للخدمة", "callback_data": f"mserv:{sid}"}]])
-    elif data.startswith("mdel:"): save_services([x for x in get_services() if x["id"] != data[5:]]); edit(cid, mid, "✅ اتحذفت.")
+    elif data.startswith("mdel:"):
+        sid = data[5:]
+        current_services = get_services()
+        target_service = next((x for x in current_services if str(x.get("id")) == sid), None)
+        if not target_service:
+            edit(cid, mid, "الخدمة مش موجودة.")
+            return
+        try:
+            refund_pending_orders_before_service_removal([target_service])
+        except Exception as exc:
+            print("[SERVICE_REFUND_BLOCKED] {} {}".format(sid, type(exc).__name__), flush=True)
+            edit(cid, mid, "⚠️ لم يتم حذف الخدمة؛ تعذر إتمام مراجعة/استرداد الطلبات المعلقة بأمان.")
+            return
+        save_services([x for x in current_services if str(x.get("id")) != sid])
+        edit(cid, mid, "✅ اتحذفت.")
     elif data.startswith("medit_price:"): save_state(uid, {"step": "edit_price", "sid": data[12:]}); edit(cid, mid, "ابعت السعر الجديد لكل 1000:")
     elif data.startswith("medit_cost:"): save_state(uid, {"step": "edit_cost", "sid": data[11:]}); edit(cid, mid, "💸 ابعت تكلفة المورد لكل 1000 بالجنيه (اكتب 0 لو غير محددة):")
     elif data.startswith("medit_desc:"): save_state(uid, {"step": "edit_desc", "sid": data[11:]}); edit(cid, mid, "📝 ابعت وصف الإدارة الذي تريد عرضه للعملاء (حد أقصى 500 حرف).\nلمسح وصف الإدارة والعودة لوصف المورد/النص البديل، ابعت علامة - فقط:")
@@ -3122,7 +4416,7 @@ def handle_cb(uid, cid, mid, data):
         status_labels = {
             "pending": "⏳ انتظار", "waiting_supplier": "⏳ انتظار",
             "processing": "🔄 تنفيذ", "completed": "✅ مكتمل",
-            "refunded": "↩️ مسترد", "cancelled": "❌ ملغى",
+            "refunded": "↩️ مسترد", "refunded_service_removed": "↩️ مسترد لحذف الخدمة", "cancelled": "❌ ملغى",
             "canceled": "❌ ملغى", "rejected": "❌ مرفوض", "failed": "❌ فشل",
         }
         for x in selected:
@@ -3135,9 +4429,13 @@ def handle_cb(uid, cid, mid, data):
         no = data[8:]; x = next((z for z in get_list("topreach:all_orders") if str(z.get('no')) == no), None)
         if not x: edit(cid, mid, "الطلب غير موجود."); return
         kb = []
-        if x.get("status") in ("pending", "waiting_supplier"):
+        if x.get("status") == "pending":
             kb.append([{"text":"📨 تم إرسال الطلب للمورد / قيد التنفيذ", "callback_data":f"ao_proc:{no}"}])
             kb.append([{"text":"❌ إلغاء + رد الرصيد", "callback_data":f"ao_refund:{no}"}])
+        elif x.get("status") == "waiting_supplier":
+            if not (x.get("supplier") == "smmxserver" and not x.get("supplier_order_id")):
+                kb.append([{"text":"📨 تأكيد بدء التنفيذ", "callback_data":f"ao_proc:{no}"}])
+                kb.append([{"text":"❌ إلغاء + رد الرصيد", "callback_data":f"ao_refund:{no}"}])
         elif x.get("status") == "processing":
             is_supplier_order=x.get("supplier") == "smmxserver" and x.get("supplier_order_id")
             if is_supplier_order:
@@ -3149,17 +4447,29 @@ def handle_cb(uid, cid, mid, data):
                 kb.append([{"text":"❌ إلغاء + رد الرصيد", "callback_data":f"ao_refund:{no}"}])
             kb.append([{"text":"✅ اكتمل التنفيذ وتسجيل التكلفة", "callback_data":f"ao_done:{no}"}])
         kb.append([{"text":"⬅ سجل الطلبات", "callback_data":"admin_orders"}])
-        edit(cid, mid, fmt_full_order(x), kb)
+        order_text = fmt_full_order(x)
+        if x.get("status") == "waiting_supplier" and x.get("supplier") == "smmxserver" and not x.get("supplier_order_id"):
+            order_text += "\n\n⚠️ نتيجة إرسال الطلب للمورد غير مؤكدة. راجع لوحة SMMXServer قبل تغيير الحالة أو رد الرصيد؛ المبلغ سيظل محجوزًا."
+        edit(cid, mid, order_text, kb)
     elif data.startswith("ao_proc:"):
-        no=data[8:]; orders=get_list("topreach:all_orders"); x=next((z for z in orders if str(z.get('no'))==no),None)
-        if not x or x.get("status") not in ("pending", "waiting_supplier"):
-            edit(cid,mid,"لا يمكن تغيير حالة الطلب."); return
-        x["status"]="processing"; x["sent_to_supplier_at"]=int(time.time()); save_list("topreach:all_orders",orders)
-        pend=get_list("topreach:pending_orders")
-        for po in pend:
-            if str(po.get("no"))==no: po["status"]="processing"
-        save_list("topreach:pending_orders",pend)
-        send(str(x["uid"]),f"🔄 طلبك #{no} قيد التنفيذ الآن.")
+        no=data[8:]
+        orders=get_list("topreach:all_orders")
+        x=next((z for z in orders if str(z.get("no"))==no),None)
+        if not x:
+            edit(cid,mid,"الطلب غير موجود."); return
+        try:
+            changed=mark_order_processing_atomic(no, x.get("uid"))
+        except Exception:
+            edit(cid,mid,"⚠️ تعذر تحديث حالة الطلب بسبب مشكلة في قاعدة البيانات. لم يتم تأكيد التغيير."); return
+        if not changed.get("ok"):
+            messages = {
+                "supplier_submission_unconfirmed": "⚠️ لا يمكن تأكيد التنفيذ قبل التأكد من تسجيل الطلب لدى المورد.",
+                "invalid_order_status": "لا يمكن تغيير حالة الطلب؛ ربما تمت معالجته بالفعل.",
+                "order_missing": "الطلب غير موجود أو لم يعد متاحًا.",
+            }
+            edit(cid,mid,messages.get(changed.get("code"),"تعذر تحديث حالة الطلب.")); return
+        order=changed["order"]
+        send(str(order["uid"]),f"🔄 طلبك #{no} قيد التنفيذ الآن.")
         edit(cid,mid,"✅ تم تحديث الطلب إلى قيد التنفيذ.",[[{"text":"⬅ الطلب", "callback_data":f"ao_view:{no}"}]])
     elif data.startswith("ao_api_status:"):
         no=data.split(":",1)[1]; orders=get_list("topreach:all_orders"); x=next((z for z in orders if str(z.get("no"))==no),None)
@@ -3171,23 +4481,41 @@ def handle_cb(uid, cid, mid, data):
             result=supplier_request("status",order=str(x.get("supplier_order_id")))
             info = result if isinstance(result, dict) and "status" in result else (result.get(str(x.get("supplier_order_id")), {}) if isinstance(result, dict) else {})
             if not isinstance(info,dict) or info.get("error"): raise ValueError(info.get("error","استجابة حالة غير مفهومة") if isinstance(info,dict) else "استجابة غير مفهومة")
-            supplier_status=str(info.get("status","Unknown")); x["supplier_status"]=supplier_status
-            try:
-                usd=float(info.get("charge",0) or 0); fx=float(supplier_cfg().get("usd_egp",0) or 0)
-                if usd>=0 and fx>0: x["actual_cost"]=round(usd*fx,2)
-            except: pass
-            if supplier_status.strip().lower() in ("completed","complete"):
-                actual=float(x.get("actual_cost") or 0); x["profit"]=round(float(x.get("total",0))-actual,2); x["status"]="completed"; x["completed_at"]=int(time.time())
-                pend=get_list("topreach:pending_orders"); save_list("topreach:pending_orders",[z for z in pend if str(z.get("no"))!=no])
-                u=get_user(str(x["uid"])); u["held"]=max(0,float(u.get("held",0))-float(x.get("total",0))); u.setdefault("orders",[]).append({"name":x["name"],"total":x["total"],"status":"completed","no":x.get("no"),"profit":x["profit"],"currency":x.get("currency","EGP")}); save_user(u)
-                save_list("topreach:all_orders",orders)
-                send(str(x["uid"]),f"✅ اكتمل طلبك #{no} بنجاح! شكرًا لثقتك في TopReach.")
-                edit(cid,mid,f"✅ اكتمل الطلب #{no} بنجاح.\nحالة التنفيذ: {esc(supplier_status)}\nتكلفة المورد: {actual:.2f} ج\nالربح: {x['profit']:.2f} ج",[[{"text":"⬅ سجل الطلبات","callback_data":"admin_orders"}]])
+            supplier_status=str(info.get("status","Unknown"))
+            reported_cost = None
+            if isinstance(info, dict) and info.get("charge") is not None:
+                try:
+                    supplier_charge_usd = float(info.get("charge"))
+                    fx = float(supplier_cfg().get("usd_egp",0) or 0)
+                    if supplier_charge_usd >= 0 and fx > 0:
+                        reported_cost = round(supplier_charge_usd * fx, 2)
+                except (TypeError, ValueError, OverflowError):
+                    reported_cost = None
+            notice_flag = True if supplier_status.strip().lower() == "partial" and not x.get("partial_notice_sent") else None
+            status_update = update_supplier_status_atomic(
+                no, x["uid"], supplier_status, actual_cost=reported_cost,
+                remains=info.get("remains"), partial_notice_sent=notice_flag
+            )
+            if not status_update.get("ok"):
+                edit(cid,mid,"⚠️ تعذر حفظ حالة المورد في قاعدة البيانات. لم يتم تغيير التسوية المالية.")
                 return
-            if supplier_status.strip().lower() == "partial" and not x.get("partial_notice_sent"):
+            x = status_update["order"]
+            if supplier_status.strip().lower() in ("completed","complete"):
+                if x.get("actual_cost") is None:
+                    save_state(uid, {"step":"order_actual_cost","order_no":no})
+                    edit(cid,mid,"⚠️ المورد أكد اكتمال الطلب، لكن لم يرسل تكلفة فعلية ولا توجد تكلفة محفوظة. ابعت التكلفة الفعلية بالجنيه لتسوية الطلب بأمان.")
+                    return
+                actual=float(x["actual_cost"])
+                settled = settle_order_atomic(no, "completed", actual_cost=actual)
+                if not settled.get("ok"):
+                    edit(cid,mid,"⚠️ المورد أفاد باكتمال التنفيذ، لكن تسوية المحفظة لم تتم. الطلب لم يُغلق ماليًا؛ راجع السجل قبل أي إجراء.")
+                    return
+                settled_order = settled["order"]
+                send(str(x["uid"]),f"✅ اكتمل طلبك #{no} بنجاح! شكرًا لثقتك في TopReach.")
+                edit(cid,mid,f"✅ اكتمل الطلب #{no} بنجاح.\nحالة التنفيذ: {esc(supplier_status)}\nتكلفة المورد: {actual:.2f}\nالربح: {float(settled_order.get('profit',0)):.2f}",[[{"text":"⬅ سجل الطلبات","callback_data":"admin_orders"}]])
+                return
+            if supplier_status.strip().lower() == "partial" and notice_flag:
                 send(str(x["uid"]),f"⚠️ تم تنفيذ جزء من طلبك #{no}. جارٍ مراجعة الكمية المنفذة وتسوية الرصيد المتبقي.")
-                x["partial_notice_sent"] = True
-            save_list("topreach:all_orders",orders)
             edit(cid,mid,fmt_full_order(x)+f"\n\n🔄 حالة التنفيذ الحالية: <b>{esc(supplier_status)}</b>\nالمتبقي: {esc(info.get('remains','غير متاح'))}",[[{"text":"🔄 إعادة الاستعلام","callback_data":f"ao_api_status:{no}"}],[{"text":"⬅ الطلب","callback_data":f"ao_view:{no}"}]])
         except Exception as e:
             edit(cid,mid,f"❌ تعذر الاستعلام عن حالة الطلب: {esc(str(e)[:250])}",[[{"text":"⬅ الطلب","callback_data":f"ao_view:{no}"}]])
@@ -3201,15 +4529,20 @@ def handle_cb(uid, cid, mid, data):
         save_state(uid,{"step":"order_actual_cost","order_no":no}); edit(cid,mid,f"💸 ابعت التكلفة الفعلية التي دفعتها للمورد للطلب #{no} بالجنيه.\nاكتب 0 إذا لم تدفع تكلفة.")
     elif data.startswith("ao_refund:"):
         no=data[10:]; orders=get_list("topreach:all_orders"); x=next((z for z in orders if str(z.get('no'))==no),None)
-        if not x or x.get("status") in ("completed", "refunded"):
+        if not x or x.get("status") in ("completed", "refunded", "refunded_service_removed"):
             edit(cid,mid,"الطلب غير قابل للاسترداد أو تمت معالجته."); return
+        if x.get("supplier") == "smmxserver" and x.get("status") == "waiting_supplier" and not x.get("supplier_order_id"):
+            edit(cid,mid,"⚠️ لا يمكن رد الرصيد الآن؛ نتيجة الإرسال للمورد غير مؤكدة وقد يكون الطلب وصل بالفعل. راجع سجل SMMXServer أولًا وسجّل نتيجة مؤكدة قبل أي استرداد."); return
         if x.get("supplier") == "smmxserver" and x.get("supplier_order_id") and str(x.get("supplier_status","")).strip().lower() not in ("canceled","cancelled","refunded","failed"):
             edit(cid,mid,"⚠️ لا يمكن رد رصيد العميل الآن: طلب المورد ما زال قائمًا، والتوثيق الذي أرسلته لا يحتوي على عملية إلغاء للطلب. استعلم عن الحالة أولًا أو راجع المورد يدويًا."); return
-        u=get_user(str(x["uid"])); amount=float(x.get("total",0)); held=float(u.get("held",0))
-        u["held"]=max(0,held-amount); u["topup"]=float(u.get("topup",0))+amount; save_user(u)
-        x["status"]="refunded"; x["profit"]=0; x["refunded_at"]=int(time.time()); save_list("topreach:all_orders",orders)
-        pend=get_list("topreach:pending_orders"); pend=[z for z in pend if str(z.get('no'))!=no]; save_list("topreach:pending_orders",pend)
-        send(str(x["uid"]),f"↩️ تم إلغاء طلبك #{no} وإرجاع {amount:.2f} جنيه إلى رصيدك.")
+        amount=float(x.get("total",0))
+        settled = settle_order_atomic(no, "refunded", reason="admin_cancel")
+        if not settled.get("ok"):
+            edit(cid,mid,"⚠️ لم يتم الاسترداد. العملية لم تُنفذ لحماية الرصيد (" + esc(settled.get("code","error")) + ").")
+            return
+        refund_value = float(settled.get("wallet_total", x.get("wallet_total", amount)) or amount)
+        refund_currency = str(settled.get("wallet_currency", x.get("wallet_currency", "EGP")))
+        send(str(x["uid"]),f"↩️ تم إلغاء طلبك #{no} وإرجاع {wallet_money(refund_value, refund_currency)} إلى رصيدك.")
         edit(cid,mid,"✅ تم الإلغاء وإرجاع الرصيد.",[[{"text":"⬅ سجل الطلبات", "callback_data":"admin_orders"}]])
     elif data == "admin_api":
         fx_note = ""
@@ -3583,26 +4916,75 @@ def handle_cb(uid, cid, mid, data):
     elif data == "admin_profit":
         orders=get_list("topreach:all_orders")
         done=[x for x in orders if x.get("status")=="completed"]
-        sales=sum(float(x.get("total",0)) for x in done); costs=sum(float(x.get("actual_cost",0)) for x in done); profit=sum(float(x.get("profit",0)) for x in done)
-        reserved=sum(float(x.get("total",0)) for x in orders if x.get("status") in ("pending","waiting_supplier","processing"))
-        refunded=sum(float(x.get("total",0)) for x in orders if x.get("status")=="refunded")
-        edit(cid,mid,f"📊 <b>تقارير TopReach</b>\n\n✅ الطلبات المكتملة: {len(done)}\n💰 إجمالي المبيعات المكتملة: {sales:.2f} ج\n💸 إجمالي تكاليف الموردين: {costs:.2f} ج\n📈 الربح الإجمالي المحقق: {profit:.2f} ج\n🔒 مبالغ محجوزة لطلبات مفتوحة: {reserved:.2f} ج\n↩️ مبالغ مستردة: {refunded:.2f} ج\n\n⚠️ الأرباح قبل رسوم الدفع والتشغيل.",[[{"text":"⬅ لوحة الأدمن", "callback_data":"admin_back"}]])
+        open_orders=[x for x in orders if x.get("status") in ("pending","waiting_supplier","processing")]
+        refunded_orders=[x for x in orders if x.get("status") in ("refunded", "refunded_service_removed")]
+        def wallet_sum(rows, currency):
+            return sum(float(x.get("wallet_total", x.get("total", 0)) or 0) for x in rows
+                       if str(x.get("wallet_currency", x.get("currency", "EGP"))).upper() == currency)
+        sales_egp=wallet_sum(done,"EGP"); sales_usd=wallet_sum(done,"USD")
+        reserved_egp=wallet_sum(open_orders,"EGP"); reserved_usd=wallet_sum(open_orders,"USD")
+        refunded_egp=wallet_sum(refunded_orders,"EGP"); refunded_usd=wallet_sum(refunded_orders,"USD")
+        sales_egp_equiv=sum(float(x.get("total",0) or 0) for x in done)
+        reserved_egp_equiv=sum(float(x.get("total",0) or 0) for x in open_orders)
+        refunded_egp_equiv=sum(float(x.get("total",0) or 0) for x in refunded_orders)
+        costs=sum(float(x.get("actual_cost",0) or 0) for x in done)
+        profit=sum(float(x.get("profit",0) or 0) for x in done)
+        edit(cid,mid,f"📊 <b>تقارير TopReach</b>\n\n✅ الطلبات المكتملة: {len(done)}\n💰 المبيعات: {sales_egp:.2f} EGP + {sales_usd:.2f} USD\n↔️ ما يعادلها بالجنيه وقت تسجيل الطلبات: {sales_egp_equiv:.2f} EGP\n💸 تكاليف الموردين: {costs:.2f} EGP\n📈 الربح المحقق: {profit:.2f} EGP\n\n🔒 المحجوز: {reserved_egp:.2f} EGP + {reserved_usd:.2f} USD\n↔️ ما يعادله بالجنيه: {reserved_egp_equiv:.2f} EGP\n↩️ المسترد: {refunded_egp:.2f} EGP + {refunded_usd:.2f} USD\n↔️ ما يعادله بالجنيه: {refunded_egp_equiv:.2f} EGP\n\n⚠️ الأرباح قبل رسوم الدفع والتشغيل.",[[{"text":"⬅ لوحة الأدمن", "callback_data":"admin_back"}]])
     elif data == "admin_topup":
         lst = get_list("topreach:pending_topup")
         if not lst: edit(cid, mid, "مفيش شحن معلق."); return
         kb = []
-        for i, x in enumerate(lst): kb.append([{"text": f"✅ {esc(x['amount'])} ج - {esc(x['uid'])} - #{x.get('no')}", "callback_data": f"at_ok:{i}"}, {"text": "❌", "callback_data": f"at_no:{i}"}])
-        edit(cid, mid, "⏳ <b>شحن معلق:</b>", kb)
+        details=[]
+        for i, x in enumerate(lst):
+            cur=x.get("currency","EGP")
+            method=str(x.get("method") or "غير محدد")
+            if method == "Binance":
+                proof_label = "📷 صورة إثبات مرفقة" if x.get("proof_file_id") else f"🧾 إثبات: {esc(x.get('proof') or 'غير مرفق')}"
+                proof_caption = str(x.get("proof_caption") or "").strip()
+                caption_line = f"\n📝 تعليق العميل: {esc(proof_caption)}" if proof_caption else ""
+                details.append(f"\n🟡 <b>Binance | شحن #{x.get('no')}</b>\n👤 العميل: <code>{esc(x.get('uid'))}</code>\n💰 المبلغ: {esc(x.get('amount'))} {cur}\n{proof_label}{caption_line}")
+                if x.get("proof_file_id"):
+                    photo_caption = f"إثبات تحويل Binance لطلب #{x.get('no')} | العميل {x.get('uid')} | {x.get('amount')} {cur}"
+                    if proof_caption:
+                        photo_caption += "\nتعليق العميل: " + proof_caption[:250]
+                    tg("sendPhoto",{"chat_id":str(cid),"photo":x.get("proof_file_id"),"caption":photo_caption})
+            else:
+                details.append(f"\n📱 <b>{esc(method)} | شحن #{x.get('no')}</b>\n👤 العميل: <code>{esc(x.get('uid'))}</code>\n💰 المبلغ: {esc(x.get('amount'))} {cur}\n🔑 كود العملية: <code>{esc(x.get('proof'))}</code>")
+            kb.append([{"text": f"✅ اعتماد #{x.get('no')} - {esc(x.get('amount'))} {cur}", "callback_data": f"at_ok:{x.get('no')}"}, {"text": f"❌ رفض #{x.get('no')}", "callback_data": f"at_no:{x.get('no')}"}])
+        edit(cid, mid, "⏳ <b>طلبات الشحن المعلقة</b>\nراجع بيانات التحويل وتأكد من استلام المبلغ فعليًا قبل الاعتماد:" + "".join(details), kb)
     elif data.startswith("at_ok:"):
-        i = int(data[6:]); lst = get_list("topreach:pending_topup"); x = lst.pop(i); save_list("topreach:pending_topup", lst); update_all_topup(x.get("no"), "done"); u = get_user(str(x["uid"])); u["topup"] += x["amount"]; save_user(u); send(str(x["uid"]), f"✅ تم شحن {esc(x['amount'])} ج - طلب #{x.get('no')}"); edit(cid, mid, f"✅ تم الشحن #{x.get('no')}.")
+        try:
+            no = data.split(":", 1)[1].strip()
+            if not no.isdigit(): edit(cid, mid, "رقم طلب الشحن غير صالح."); return
+            result = process_topup_admin(no, "done")
+            if not result.get("ok"):
+                edit(cid, mid, "تمت معالجة طلب الشحن مسبقًا أو تعذر العثور عليه. لم يتم إضافة أي رصيد."); return
+            x = result["topup"]
+            currency = x.get("currency", "EGP")
+            send(result["uid"], f"✅ تم شحن {esc(x.get('amount'))} {currency} - طلب #{x.get('no')}")
+            edit(cid, mid, f"✅ تم الشحن #{x.get('no')}.")
+        except Exception as exc:
+            print("[TOPUP_APPROVAL_ERROR] " + type(exc).__name__, flush=True)
+            edit(cid, mid, "تعذر اعتماد الشحن بسبب مشكلة في قاعدة البيانات. لم يتم تأكيد العملية؛ راجع الطلب قبل إعادة المحاولة.")
     elif data.startswith("at_no:"):
-        i = int(data[6:]); lst = get_list("topreach:pending_topup"); x = lst.pop(i); save_list("topreach:pending_topup", lst); update_all_topup(x.get("no"), "rejected"); edit(cid, mid, f"❌ تم الرفض #{x.get('no')}.")
+        try:
+            no = data.split(":", 1)[1].strip()
+            if not no.isdigit(): edit(cid, mid, "رقم طلب الشحن غير صالح."); return
+            result = process_topup_admin(no, "rejected")
+            if not result.get("ok"):
+                edit(cid, mid, "تمت معالجة طلب الشحن مسبقًا أو تعذر العثور عليه."); return
+            rejected_topup = result["topup"]
+            send(result["uid"], f"❌ تم رفض طلب شحنك رقم #{rejected_topup.get('no')} بقيمة {esc(rejected_topup.get('amount'))} {esc(rejected_topup.get('currency','EGP'))}. لم تتم إضافة أي رصيد. لو شايف إن فيه خطأ، تواصل مع الدعم.")
+            edit(cid, mid, f"❌ تم رفض طلب الشحن #{rejected_topup.get('no')} وإبلاغ العميل.")
+        except Exception as exc:
+            print("[TOPUP_REJECTION_ERROR] " + type(exc).__name__, flush=True)
+            edit(cid, mid, "تعذر رفض الطلب بسبب مشكلة في قاعدة البيانات. حاول مرة أخرى بعد فحص حالة الطلب.")
     elif data == "admin_search": save_state(uid, {"step": "search_user"}); edit(cid, mid, "🔍 ابعت ID المستخدم:")
     elif data == "admin_users":
         users = db_get("topreach:users", [])
         txt = f"👥 <b>المستخدمين: {len(users)}</b>\n\n"
         for u2 in users[:20]:
-            uu = get_user(u2); txt += f"🆔 {esc(u2)} | 💰 {esc(uu['topup'])} ج\n"
+            uu = get_user(u2); txt += f"🆔 {esc(u2)} | EGP {wallet_balance(uu, 'EGP'):.2f} | USD {wallet_balance(uu, 'USD'):.2f}\n"
         edit(cid, mid, txt, [[{"text": "⬅ لوحة الأدمن", "callback_data": "admin_back"}]])
     elif data == "admin_add": save_state(uid, {"step": "add_name"}); edit(cid, mid, "➕ ابعت اسم الخدمة:")
     elif data == "usrsearch_start":
@@ -3686,6 +5068,10 @@ def handle_cb(uid, cid, mid, data):
             pl, sub = data[4:].split("|", 1)
         if is_sub_hidden(pl, sub): edit(cid, mid, "القسم ده مخفي."); return
         servs = keyed_services if keyed_services is not None else [x for x in services if x["platform"] == pl and x.get("sub") == sub and not x.get("hidden")]
+        # Each subsection is ordered by the actual retail price shown to this
+        # customer (EGP or USD), never by provider cost or insertion order.
+        catalog_currency = user_currency(uid)
+        servs = sorted(servs, key=lambda item: service_catalog_sort_key(item, catalog_currency))
         size = 8
         total_pages = max(1, (len(servs) + size - 1) // size)
         page = max(0, min(page, total_pages - 1))
@@ -3694,7 +5080,7 @@ def handle_cb(uid, cid, mid, data):
         kb = []
         key = __import__("hashlib").sha1((str(pl) + "\0" + str(sub)).encode("utf-8")).hexdigest()[:12]
         for item in chunk:
-            shown_price = money(item.get("price", 0), user_currency(uid))
+            shown_price = wallet_money(service_unit_price(item, user_currency(uid)), user_currency(uid))
             kb.append([{"text": f"{plat_emoji(pl)} {esc(item['name'])} - {esc(shown_price)} / 1000", "callback_data": f"servp:{item['id']}|{page}"}])
 
         if total_pages > 1:
@@ -3724,24 +5110,53 @@ def handle_cb(uid, cid, mid, data):
         save_state(uid, {"step": "order_link", "sid": sid})
         tg("deleteMessage", {"chat_id": cid, "message_id": mid})
         send(cid, f"🛒 <b>{esc(s['name'])}</b>\n\n{service_input_prompt(s)}")
-    elif data == "menu_topup": edit(cid, mid, "💰 <b>شحن رصيد</b>\nوسائل الشحن الحالية تستقبل الجنيه المصري؛ سيظهر رصيدك بعد الإضافة بعملة حسابك المختارة.", [[{"text": "🟣 فودافون كاش", "callback_data": "topup_vod"}, {"text": "🟢 اتصالات كاش", "callback_data": "topup_ets"}]])
+    elif data == "menu_topup":
+        rows=[[{"text":"🟡 Binance (متاح للجميع)","callback_data":"binance_deposit"}]]
+        if is_verified_egyptian(uid): rows.append([{"text":"🟣 Vodafone Cash","callback_data":"topup_vod"},{"text":"🟢 Etisalat Cash","callback_data":"topup_ets"}])
+        else:
+            rows.append([{"text":"🌍 تحقق من دولة الحساب","callback_data":"wallet_country_verify"}])
+            rows.append([{"text":"ℹ️ وسائل الدفع المحلية للمصريين فقط","callback_data":"topup_local_info"}])
+        edit(cid,mid,"💰 <b>شحن رصيد</b>\nاختار وسيلة الشحن:",rows)
+    elif data == "topup_local_info":
+        edit(cid,mid,egypt_topup_unavailable_text(),[[{"text":"⬅ رجوع","callback_data":"menu_topup"}]])
+    elif data == "binance_deposit":
+        user=get_user(uid)
+        if not user.get("wallet_country_verified") or user.get("wallet_currency") not in ("EGP","USD"):
+            edit(cid,mid,"🟡 <b>شحن عبر Binance</b>\nBinance متاح للجميع، لكن يجب التحقق من دولة الحساب أولًا لتحديد عملة المحفظة الصحيحة.",[[{"text":"🌍 تحقق من الدولة","callback_data":"wallet_country_verify"}],[{"text":"⬅ رجوع","callback_data":"menu_topup"}]]); return
+        cfg=payment_cfg(); cur=user_currency(uid); save_state(uid,{"step":"binance_amount","currency":cur})
+        edit(cid,mid,f"🟡 <b>شحن عبر Binance</b>\nعملة محفظتك: <b>{cur}</b>\n\n📷 أرسلت لك صورة QR الخاصة بالدفع بالأسفل. امسحها من تطبيق Binance وتأكد من ظهور الحساب HAMED_ANANY قبل التحويل.\n\nابعت مبلغ الإيداع بعملة {cur} بعد مراجعة تفاصيل الدفع داخل التطبيق.",[[{"text":"⬅ إلغاء","callback_data":"menu_topup"}]])
+        if not send_binance_qr(cid,cfg,cur): send(cid,"⚠️ تعذر إرسال صورة QR الآن. لم يتم بدء التحويل؛ حاول مرة أخرى لاحقًا.")
+        return
     elif data in ("topup_vod", "topup_ets"):
+        if not is_verified_egyptian(uid):
+            edit(cid, mid, "❌ " + egypt_topup_unavailable_text(), [[{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
         method = "فودافون كاش" if data == "topup_vod" else "اتصالات كاش"; save_state(uid, {"step": "topup_amount", "method": method}); edit(cid, mid, f"حول على الرقم ده:\n{VOD if data == 'topup_vod' else ETS}\n\nاكتب مبلغ التحويل بالجنيه المصري (EGP) بـ {method}:")
     elif data == "confirm_order":
         st = get_state(uid)
         if st.get("step") != "order_confirm": edit(cid, mid, "الطلب انتهى."); return
         s = next((x for x in get_services() if x["id"] == st["sid"]), None)
         if not s or s.get("hidden"): edit(cid, mid, "الخدمة مش موجودة."); return
-        total = round(s["price"] * st["qty"] / 1000, 2); u = get_user(uid); avail = float(u.get("topup", 0) or 0)
+        if not has_verified_wallet_country(uid):
+            edit(cid, mid, "🌍 لازم نتحقق من دولة حسابك الأول علشان نحدد عملة المحفظة والسعر الصحيح.", [[{"text":"🌍 تحقق من الدولة","callback_data":"wallet_country_verify"}]])
+            return
         cur = user_currency(uid)
-        if avail < total: edit(cid, mid, f"❌ رصيدك مش كافي.\nالمتاح: {esc(money(avail, cur))}\nالمطلوب: {esc(money(total, cur))}"); return
-        u["topup"] -= total; u["held"] = u.get("held", 0) + total; save_user(u)
-        no = next_no()
-        ord_obj = {"no": no, "uid": uid, "sid": st["sid"], "name": s["name"], "link": st["link"], "qty": st["qty"], "total": total,
-            **({"comments": st.get("comments", "")} if service_provider_kind(s) == "custom_comments" else {}), "estimated_cost": round(float(s.get("cost", 0)) * st["qty"] / 1000, 2), "actual_cost": None, "profit": None, "supplier": s.get("supplier", "manual"), "supplier_service_id": s.get("supplier_service_id", ""), "api_enabled": False, "supplier_order_id": "", "status": "pending", "currency": cur}
-        lst = get_list("topreach:pending_orders"); lst.append(ord_obj); save_list("topreach:pending_orders", lst)
-        save_all_order(dict(ord_obj))
-        clear_state(uid); edit(cid, mid, f"⏳ <b>تم استلام طلبك #{no} بنجاح، وجارٍ تجهيز طلبك.</b>\n\n🛒 {esc(s['name'])}\n🔗 {esc(st['link'])}\n📊 الكمية: {esc(st['qty'])}\n💰 المبلغ المحجوز: {esc(money(total, cur))}")
+        total, wallet_total, _unit_price = order_amounts(s, st["qty"], cur, api=False)
+        ord_obj = {"uid": uid, "sid": st["sid"], "name": s["name"], "link": st["link"], "qty": st["qty"], "total": total,
+            **({"comments": st.get("comments", "")} if service_provider_kind(s) == "custom_comments" else {}), "estimated_cost": round(float(s.get("cost", 0)) * st["qty"] / 1000, 2), "actual_cost": None, "profit": None, "supplier": s.get("supplier", "manual"), "supplier_service_id": s.get("supplier_service_id", ""), "api_enabled": False, "supplier_order_id": "", "status": "pending", "currency": cur, "wallet_currency": cur, "wallet_total": wallet_total}
+        created = create_order_atomic(uid, ord_obj, mid)
+        if not created.get("ok"):
+            if created.get("code") == "insufficient_funds":
+                avail = float(created.get("available", 0) or 0)
+                display_available = avail if cur == "EGP" else avail * currency_fx_rate()
+                edit(cid, mid, f"❌ رصيدك مش كافي.\nالمتاح: {esc(wallet_money(avail, cur))}\nالمطلوب: {esc(wallet_money(wallet_total, cur))}"); return
+            edit(cid, mid, "⚠️ لم يتم إنشاء الطلب أو حجز الرصيد. قاعدة البيانات رفضت العملية لحماية رصيدك. حاول مرة أخرى.")
+            return
+        if created.get("duplicate"):
+            edit(cid, mid, f"✅ طلبك #{created['order'].get('no')} تم استلامه بالفعل، ولم يتم خصم الرصيد مرة أخرى.")
+            return
+        ord_obj = created["order"]
+        no = ord_obj["no"]
+        clear_state(uid); edit(cid, mid, f"⏳ <b>تم استلام طلبك #{no} بنجاح، وجارٍ تجهيز طلبك.</b>\n\n🛒 {esc(s['name'])}\n🔗 {esc(st['link'])}\n📊 الكمية: {esc(st['qty'])}\n💰 المبلغ المحجوز: {esc(wallet_money(wallet_total, cur))}")
         cfg=supplier_cfg()
         if cfg.get("mode")=="automatic" and s.get("supplier")=="smmxserver" and s.get("api_enabled") and s.get("supplier_service_id") and service_provider_kind(s) in ("default", "custom_comments"):
             try:
@@ -3754,35 +5169,37 @@ def handle_cb(uid, cid, mid, data):
                     add_params["quantity"] = int(st["qty"])
                 result=supplier_request("add", **add_params)
                 if isinstance(result,dict) and result.get("order"):
-                    orders=get_list("topreach:all_orders")
-                    for z in orders:
-                        if int(z.get("no",-1))==int(no):
-                            z["supplier_order_id"]=str(result.get("order")); z["status"]="processing"; z["api_submitted_at"]=int(time.time())
-                            charge=result.get("charge")
-                            if charge is not None:
-                                try: z["actual_cost"]=round(float(charge)*float(cfg.get("usd_egp",0)),2)
-                                except: pass
-                    save_list("topreach:all_orders",orders)
-                    pend=get_list("topreach:pending_orders")
-                    for z in pend:
-                        if int(z.get("no",-1))==int(no): z["status"]="processing"
-                    save_list("topreach:pending_orders",pend)
-                    edit(cid,mid,f"🔄 <b>طلبك #{no} قيد التنفيذ الآن.</b>\n\n🛒 {esc(s['name'])}\n💰 المبلغ المحجوز: {esc(money(total, cur))}")
+                    charge_egp = None
+                    if result.get("charge") is not None:
+                        try:
+                            fx = float(cfg.get("usd_egp", 0) or 0)
+                            if fx > 0:
+                                charge_egp = round(float(result.get("charge")) * fx, 2)
+                        except (TypeError, ValueError, OverflowError):
+                            charge_egp = None
+                    attached = update_supplier_submission_atomic(
+                        no, uid, "attached", supplier_order_id=result.get("order"), actual_cost=charge_egp
+                    )
+                    if not attached.get("ok"):
+                        raise RuntimeError("المورد قبل الطلب لكن تعذر حفظ رقم المورد ذريًا: " + str(attached.get("code", "unknown")))
+                    edit(cid,mid,f"🔄 <b>طلبك #{no} قيد التنفيذ الآن.</b>\n\n🛒 {esc(s['name'])}\n💰 المبلغ المحجوز: {esc(wallet_money(wallet_total, cur))}")
                     send(ADMIN_ID,f"🤖 طلب تلقائي #{no} أُرسل إلى SMMXServer.\nمعرف المورد: {esc(result.get('order'))}\nالخدمة: {esc(s['name'])}\nالكمية: {esc(st['qty'])}")
                 else:
                     raise ValueError(str(result.get("error","استجابة المورد لم تتضمن رقم الطلب.")) if isinstance(result,dict) else "استجابة غير متوقعة من المورد.")
             except Exception as e:
                 # Keep funds held: network timeouts can be ambiguous; admin must verify supplier orders before retrying.
-                orders=get_list("topreach:all_orders")
-                for z in orders:
-                    if int(z.get("no",-1))==int(no): z["status"]="waiting_supplier"; z["api_error"]=str(e)[:300]
-                save_list("topreach:all_orders",orders)
+                try:
+                    uncertain = update_supplier_submission_atomic(no, uid, "uncertain", error=str(e))
+                    if uncertain.get("attached"):
+                        print("[SUPPLIER_ORDER_ALREADY_ATTACHED] " + str(no), flush=True)
+                except Exception as update_exc:
+                    print("[SUPPLIER_SUBMISSION_STATE_ERROR] {} {}".format(no, type(update_exc).__name__), flush=True)
                 send(cid,f"⏳ تم استلام طلبك #{no}، لكن تعذر تأكيد بدء التنفيذ حاليًا. طلبك قيد المراجعة، ورصيدك ما زال محجوزًا لحين تحديث الحالة.")
                 send(ADMIN_ID,f"⚠️ تعذر تأكيد إرسال الطلب #{no} عبر API.\nالسبب: {esc(str(e)[:300])}\nراجع الطلب في لوحة الأدمن وحالة المورد قبل إعادة الإرسال.")
         else:
             if s.get("supplier") == "smmxserver" and service_provider_kind(s) == "unsupported":
                 send(ADMIN_ID, f"⚠️ الخدمة #{esc(s.get('supplier_service_id'))} من نوع {esc(s.get('provider_type'))} غير مدعومة تلقائيًا ببيانات Add Order المتاحة. الطلب محفوظ للتنفيذ اليدوي.")
-            send(ADMIN_ID, f"📦 <b>طلب تزويد جديد #{no}</b>\n\n🛒 {esc(s['name'])}\n🔑 كود الخدمة لدى المزود: <code>{esc(s.get('supplier_service_id') or 'غير مربوط')}</code>\n🔗 {esc(st['link'])}\n📊 {esc(st['qty'])}\n💰 {esc(total)} ج\n🆔 {esc(uid)}")
+            send(ADMIN_ID, f"📦 <b>طلب تزويد جديد #{no}</b>\n\n🛒 {esc(s['name'])}\n🔑 كود الخدمة لدى المزود: <code>{esc(s.get('supplier_service_id') or 'غير مربوط')}</code>\n🔗 {esc(st['link'])}\n📊 {esc(st['qty'])}\n💰 {esc(wallet_money(wallet_total, cur))}\n🆔 {esc(uid)}")
     elif data == "cancel_order": clear_state(uid); edit(cid, mid, "❌ اتلغى الطلب.")
 def ai_support_reply(uid, cid, user_text):
     """Free-tier AI support. It can explain policies but cannot change balances or orders."""
@@ -3842,14 +5259,14 @@ def ai_support_reply(uid, cid, user_text):
                 "طلب #" + str(row.get("no", "غير محدد")) +
                 " | الخدمة: " + str(row.get("name", "غير محددة"))[:80] +
                 " | الحالة: " + str(row.get("status", "غير محددة")) +
-                " | الإجمالي: " + str(row.get("total", "غير محدد")) + " " + str(row.get("currency", currency))
+                " | الإجمالي: " + str(row.get("wallet_total", row.get("total", "غير محدد"))) + " " + str(row.get("wallet_currency", row.get("currency", currency)))
             )
         for row in pending_orders:
             if not any(str(x.get("no")) == str(row.get("no")) for x in recent_rows):
                 order_lines.append(
                     "طلب معلق #" + str(row.get("no", "غير محدد")) +
                     " | الخدمة: " + str(row.get("name", "غير محددة"))[:80] +
-                    " | الإجمالي: " + str(row.get("total", "غير محدد")) + " " + str(row.get("currency", currency))
+                    " | الإجمالي: " + str(row.get("wallet_total", row.get("total", "غير محدد"))) + " " + str(row.get("wallet_currency", row.get("currency", currency)))
                 )
         def display_balance(value):
             try:
@@ -3861,10 +5278,10 @@ def ai_support_reply(uid, cid, user_text):
                 return "0.00"
 
         customer_context = (
-            "\\n\\nبيانات موثوقة للعميل الحالي فقط (للقراءة فقط):" +
-            "\\nالرصيد المتاح: " + display_balance(account.get("topup", 0)) + " " + str(currency) +
-            "\\nالرصيد المحجوز: " + display_balance(account.get("held", 0)) + " " + str(currency) +
-            "\\nطلبات العميل الأخيرة:\\n" + ("\\n".join(order_lines) if order_lines else "لا توجد طلبات مسجلة في السجلات المتاحة.")
+            "\n\nبيانات موثوقة للعميل الحالي فقط (للقراءة فقط):" +
+            "\nالرصيد المتاح: " + display_balance(wallet_balance(account, currency, "available")) + " " + str(currency) +
+            "\nالرصيد المحجوز: " + display_balance(wallet_balance(account, currency, "held")) + " " + str(currency) +
+            "\nطلبات العميل الأخيرة:\n" + ("\n".join(order_lines) if order_lines else "لا توجد طلبات مسجلة في السجلات المتاحة.")
         )
         system_prompt += customer_context
     except Exception:
@@ -3905,6 +5322,17 @@ def ai_support_reply(uid, cid, user_text):
 
 
 def handle_text(uid, cid, text):
+    restricted_wallet_menus = (
+        "🔎 بحث عن خدمة", "بحث عن خدمة", "🔎 Search Services", "Search Services",
+        "🏠 القائمة", "القائمة", "🏠 Menu", "Menu",
+        "🚀 خدمات التزويد", "خدمات التزويد",
+        "👤 حسابي", "حسابي", "👤 My Account", "My Account",
+        "🔌 قسم API", "قسم API", "API", "🔌 API",
+    )
+    if not is_admin(uid) and not has_verified_wallet_country(uid) and text in restricted_wallet_menus:
+        clear_state(uid)
+        send(cid, "🌍 لازم نتحقق من دولة حسابك الأول قبل عرض الخدمات أو الرصيد أو استخدام API، علشان نحدد العملة الصحيحة.", [[{"text":"🌍 تحقق من دولة الحساب","callback_data":"wallet_country_verify"}]])
+        return
     if text.startswith("/") or text in BOTTOM_TEXTS:
         clear_state(uid)
         if text.startswith("/admin"):
@@ -3913,9 +5341,57 @@ def handle_text(uid, cid, text):
             return
         if text.startswith("/start"): send(cid, "👋 أهلاً بيك في TopReach", bottom=True); return
         if text.startswith("/wipe") or text.startswith("/reset"):
-            if is_admin(uid): wipe_all(); send(cid, "✅ اتمسح كل حاجة.")
-            else: send(cid, "❌ انت مش أدمن.")
+            if is_admin(uid):
+                try:
+                    wipe_all()
+                    send(cid, "✅ تم مسح بيانات المتجر فقط. أرصدة العملاء وسجل الطلبات والشحنات محفوظة.")
+                except Exception as exc:
+                    send(cid, "⚠️ لم يتم مسح المتجر: " + esc(str(exc)))
+            else:
+                send(cid, "❌ انت مش أدمن.")
             return
+    if get_state(uid).get("step") == "payment_binance_uid":
+        if not is_admin(uid):
+            clear_state(uid); send(cid, "❌ الإعداد متاح للأدمن الرئيسي فقط."); return
+        value = text.strip()
+        if not re.fullmatch(r"[0-9]{5,20}", value):
+            send(cid, "❌ Binance UID غير صالح. ابعت أرقامًا فقط (من 5 إلى 20 رقمًا)."); return
+        cfg = payment_cfg()
+        cfg["binance_uid"] = value
+        cfg["binance_uid_updated_at"] = int(time.time())
+        save_payment_cfg(cfg)
+        clear_state(uid)
+        send(cid, "✅ تم حفظ Binance UID في إعدادات الدفع. يظهر الآن في شاشة شحن الرصيد؛ لا تعتمد أي طلب قبل التحقق من وصول التحويل فعليًا.", [[{"text":"💳 إعدادات الدفع","callback_data":"admin_payments"}]])
+        return
+    if get_state(uid).get("step") == "binance_amount":
+        amt=valid_amount(text)
+        if amt is None: send(cid,"❌ اكتب مبلغًا صحيحًا أكبر من صفر."); return
+        st=get_state(uid)
+        if not has_verified_wallet_country(uid) or st.get("currency") != user_currency(uid):
+            clear_state(uid); send(cid,"❌ تحقق الدولة غير صالح أو انتهت صلاحيته. أعد التحقق قبل الشحن."); return
+        st.update({"amount":round(float(amt),2),"step":"binance_proof"}); save_state(uid,st)
+        send(cid,f"المبلغ: {amt:.2f} {st['currency']}\nبعد التحويل ابعت صورة إيصال Binance أو اكتب إثبات العملية هنا. الإدارة هتراجع الإثبات وتوافق أو ترفض يدويًا.")
+        return
+    if get_state(uid).get("step") == "binance_proof":
+        proof=text.strip()
+        if len(proof)<5 or len(proof)>300:
+            send(cid,"❌ الإثبات قصير أو طويل جدًا. ابعت صورة التحويل أو إثباتًا مكتوبًا من 5 إلى 300 حرف.")
+            return
+        st=get_state(uid)
+        if not has_verified_wallet_country(uid) or st.get("currency") != user_currency(uid):
+            clear_state(uid); send(cid,"❌ تحقق الدولة غير صالح. أعد التحقق قبل الشحن."); return
+        proof_key=__import__("hashlib").sha256(proof.lower().encode("utf-8")).hexdigest()
+        tobj={"uid":uid,"amount":round(float(st["amount"]),2),"currency":st["currency"],"method":"Binance","proof":proof,"status":"pending","created_at":int(time.time())}
+        created=create_topup_atomic(tobj,"binance:"+uid+":"+proof_key,unique_reference="binance:"+proof_key)
+        if not created.get("ok"):
+            send(cid,"❌ الإثبات مسجل بالفعل أو تعذر تسجيل الطلب. لم يتم إنشاء طلب مكرر."); return
+        tobj=created["topup"]
+        if created.get("duplicate"):
+            send(cid,f"✅ طلب الشحن #{tobj['no']} مسجل بالفعل."); return
+        clear_state(uid)
+        send(cid,f"⏳ تم استلام طلب Binance رقم #{tobj['no']} بقيمة {tobj['amount']:.2f} {tobj['currency']}. تم إرسال الإثبات للمراجعة اليدوية، ولن يضاف الرصيد قبل موافقة الإدارة.")
+        send(ADMIN_ID,"🟡 <b>طلب Binance جديد</b>\n"+fmt_full_topup(tobj),[[{"text":"فتح طلبات الشحن","callback_data":"admin_topup"}]])
+        return
     if get_state(uid).get("step") == "ai_support":
         ai_support_reply(uid, cid, text)
         return
@@ -3931,15 +5407,21 @@ def handle_text(uid, cid, text):
         kb = customer_plats_page(0)
         if not kb: send(cid, "🛒 <b>المتجر فاضي</b>"); return
         send(cid, "🚀 <b>خدمات التزويد - اختر المنصة:</b>", kb); return
-    if text in ("💰 شحن رصيد", "شحن رصيد", "💰 Add Funds", "Add Funds"): send(cid, "💰 <b>شحن رصيد</b>\nوسائل الشحن الحالية تستقبل الجنيه المصري؛ سيظهر رصيدك بعد الإضافة بعملة حسابك المختارة.", [[{"text": "🟣 فودافون كاش", "callback_data": "topup_vod"}, {"text": "🟢 اتصالات كاش", "callback_data": "topup_ets"}], [{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
+    if text in ("💰 شحن رصيد", "شحن رصيد", "💰 Add Funds", "Add Funds"):
+        rows=[[{"text":"🟡 Binance (متاح للجميع)","callback_data":"binance_deposit"}]]
+        if is_verified_egyptian(uid): rows.append([{"text":"🟣 Vodafone Cash","callback_data":"topup_vod"},{"text":"🟢 Etisalat Cash","callback_data":"topup_ets"}])
+        else:
+            rows.append([{"text":"🌍 تحقق من دولة الحساب","callback_data":"wallet_country_verify"}])
+            rows.append([{"text":"ℹ️ وسائل الدفع المحلية للمصريين فقط","callback_data":"topup_local_info"}])
+        send(cid,"💰 <b>شحن رصيد</b>\nاختار وسيلة الشحن:",rows); return
     if text in ("👤 حسابي", "حسابي", "👤 My Account", "My Account"):
-        u = get_user(uid); cur = user_currency(uid); send(cid, f"👤 <b>حسابك</b>\n🆔 <code>{esc(uid)}</code>\n💱 العملة: {cur}\n💰 <b>رصيدك:</b> {esc(money(u.get('topup', 0), cur))}\n\nتقدر تشتري بيه أي خدمة من خدمات التزويد", [[{"text":"🔌 قسم API","callback_data":"menu_api"}], [{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]]); return
+        u = get_user(uid); cur = user_currency(uid); send(cid, f"👤 <b>حسابك</b>\n🆔 <code>{esc(uid)}</code>\n💱 العملة: {cur}\n💰 <b>رصيدك:</b> {esc(wallet_money(wallet_balance(u, cur, 'available'), cur))}\n\nتقدر تشتري بيه أي خدمة من خدمات التزويد", [[{"text":"🔌 قسم API","callback_data":"menu_api"}], [{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]]); return
     if text in ("📋 طلباتي", "طلباتي", "📋 My Orders", "My Orders"):
         u = get_user(uid); po = [x for x in get_list("topreach:pending_orders") if str(x.get("uid")) == str(uid)]
         txt = ""
-        if po: txt += "⏳ <b>طلبات معلقة:</b>\n" + "\n".join([f"- #{esc(x.get('no'))} {esc(x.get('name','خدمة'))} - {esc(money(x.get('total',0), x.get('currency','EGP')))} (محجوز)" for x in po]) + "\n\n"
+        if po: txt += "⏳ <b>طلبات معلقة:</b>\n" + "\n".join([f"- #{esc(x.get('no'))} {esc(x.get('name','خدمة'))} - {esc(wallet_money(x.get('wallet_total', x.get('total',0)), x.get('wallet_currency', x.get('currency','EGP'))))} (محجوز)" for x in po]) + "\n\n"
         if not u.get("orders") and not po: txt = "📦 مفيش طلبات."
-        elif u.get("orders"): txt += "✅ <b>طلبات مكتملة:</b>\n" + "\n".join([f"- #{esc(o.get('no'))} {esc(o.get('name','خدمة'))} - {esc(money(o.get('total',0), o.get('currency','EGP')))}" for o in u.get("orders", [])])
+        elif u.get("orders"): txt += "✅ <b>طلبات مكتملة:</b>\n" + "\n".join([f"- #{esc(o.get('no'))} {esc(o.get('name','خدمة'))} - {esc(wallet_money(o.get('total',0), o.get('currency','EGP')))}" for o in u.get("orders", [])])
         send(cid, txt, [[{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
     if text in ("🌐 تابعنا", "تابعنا", "🌐 Follow us", "Follow us"):
         send(cid, "🌐 <b>تابع TopReach على منصاتنا الرسمية:</b>\n\nاختر المنصة لفتح صفحتنا الرسمية.", [[{"text": "✈️ قناة Telegram الرسمية", "url": "https://t.me/TopReachPanel"}], [{"text": "📘 صفحة Facebook الرسمية", "url": "https://www.facebook.com/TopReachPanel"}]])
@@ -4107,7 +5589,7 @@ def handle_text(uid, cid, text):
         save_services(servs); clear_state(uid); send(cid, f"✅ اتعدلت: {esc(s['name'])}" + ("\nتم حذف وصف الإدارة والعودة لوصف المورد/النص البديل." if step == "edit_desc" and text.strip() in ("-", "مسح الوصف", "حذف الوصف") else "")); return
     if step == "search_user":
         target = text.strip(); u = get_user(target) if target.isdigit() else None; clear_state(uid)
-        if u: send(cid, f"👤 <b>مستخدم {esc(target)}</b>\n💰 رصيده: {esc(u['topup'])} ج")
+        if u: send(cid, f"👤 <b>مستخدم {esc(target)}</b>\n💰 EGP: {esc(wallet_money(wallet_balance(u, 'EGP'), 'EGP'))}\n💵 USD: {esc(wallet_money(wallet_balance(u, 'USD'), 'USD'))}")
         else: send(cid, f"مفيش مستخدم {esc(target)}")
         return
     if step == "api_key":
@@ -4166,27 +5648,51 @@ def handle_text(uid, cid, text):
     if step == "order_supplier_id":
         no=str(st.get("order_no")); orders=get_list("topreach:all_orders"); x=next((z for z in orders if str(z.get("no"))==no),None)
         if not x or x.get("status") != "processing": clear_state(uid); send(cid,"الطلب غير موجود أو تمت معالجته."); return
-        x["supplier_order_id"]=text.strip()[:100]; save_list("topreach:all_orders",orders); clear_state(uid); send(cid,f"✅ تم حفظ رقم طلب المورد للطلب #{no}."); return
+        supplier_id = text.strip()
+        if not supplier_id or len(supplier_id) > 120:
+            send(cid, "❌ رقم طلب المورد غير صحيح."); return
+        try:
+            attached = update_supplier_submission_atomic(no, x.get("uid"), "attached", supplier_order_id=supplier_id)
+        except Exception:
+            send(cid, "⚠️ تعذر حفظ رقم المورد في قاعدة البيانات. لم يتم تأكيد التحديث."); return
+        if not attached.get("ok"):
+            send(cid, "⚠️ لم يتم حفظ رقم المورد (" + esc(attached.get("code", "error")) + ")."); return
+        clear_state(uid); send(cid,f"✅ تم حفظ رقم طلب المورد للطلب #{no} وتحديث سجل الطلبات."); return
     if step == "order_actual_cost":
         try: actual=float(text.strip())
         except: send(cid,"اكتب تكلفة صحيحة بالجنيه."); return
         if actual < 0: send(cid,"التكلفة لا يمكن أن تكون سالبة."); return
         no=str(st.get("order_no")); orders=get_list("topreach:all_orders"); x=next((z for z in orders if str(z.get("no"))==no),None)
         if not x or x.get("status") != "processing": clear_state(uid); send(cid,"الطلب غير موجود أو تمت معالجته."); return
-        x["actual_cost"]=round(actual,2); x["profit"]=round(float(x.get("total",0))-actual,2); x["status"]="completed"; x["completed_at"]=int(time.time()); save_list("topreach:all_orders",orders)
-        pend=get_list("topreach:pending_orders"); pend=[z for z in pend if str(z.get("no"))!=no]; save_list("topreach:pending_orders",pend)
-        u=get_user(str(x["uid"])); u["held"]=max(0,float(u.get("held",0))-float(x.get("total",0))); u.setdefault("orders",[]).append({"name":x["name"],"total":x["total"],"status":"completed","no":x.get("no"),"profit":x["profit"],"currency":x.get("currency","EGP")}); save_user(u)
+        settled = settle_order_atomic(no, "completed", actual_cost=actual)
+        if not settled.get("ok"):
+            clear_state(uid); send(cid,"⚠️ لم يتم إكمال التسوية المالية. لم يتم تغيير حالة الطلب أو فك الحجز (" + esc(settled.get("code","error")) + ")."); return
+        settled_order = settled["order"]
         clear_state(uid); send(str(x["uid"]),f"✅ اكتمل طلبك #{no} بنجاح! شكرًا لثقتك في TopReach.")
-        send(cid,f"✅ اكتمل الطلب #{no}\nالمبيعات: {x['total']} ج\nتكلفة المورد: {actual:.2f} ج\nالربح: {x['profit']:.2f} ج")
+        send(cid,f"✅ اكتمل الطلب #{no}\nالمبيعات: {x['total']}\nتكلفة المورد: {actual:.2f}\nالربح: {float(settled_order.get('profit',0)):.2f}")
         return
     if step == "topup_amount":
+        if not is_verified_egyptian(uid):
+            clear_state(uid); send(cid, "❌ " + egypt_topup_unavailable_text()); return
         amt = valid_amount(text)
         if amt is None: send(cid, "اكتب مبلغ أكبر من صفر"); return
         st["amount"] = amt; st["step"] = "topup_proof"; save_state(uid, st); num = VOD if st["method"] == "فودافون كاش" else ETS; send(cid, f"حول {esc(amt)} جنيه مصري (EGP) على الرقم ده:\n{num}\n\nبعد ما تحول، هتجيلك رسالة فيها رقم العملية، انسخه وابعته هنا:")
     elif step == "topup_proof":
-        no = next_no()
-        tobj = {"no": no, "uid": uid, "amount": st["amount"], "method": st["method"], "proof": text[:100], "status": "pending"}
-        lst = get_list("topreach:pending_topup"); lst.append(tobj); save_list("topreach:pending_topup", lst); save_all_topup(dict(tobj)); clear_state(uid); send(cid, f"⏳ تم استلام بيانات عملية الدفع بنجاح!\n\nجاري مراجعة التحويل والتأكد من استلام المبلغ.\n\nسيتم تنفيذ طلبك بعد تأكيد الدفع من فريق TopReach.\n\nشكراً لثقتك بنا 💜\nلأي استفسار، تواصل مع {support_link()}."); send(ADMIN_ID, f"💰 شحن جديد #{no}\nمن: {esc(uid)}\nالمبلغ: {esc(st['amount'])} ج\nالطريقة: {esc(st['method'])}\nإثبات: {esc(text[:100])}")
+        if not is_verified_egyptian(uid):
+            clear_state(uid); send(cid, "❌ " + egypt_topup_unavailable_text()); return
+        proof = text.strip()
+        if len(proof) < 5 or len(proof) > 100:
+            send(cid, "❌ ابعت رقم العملية بشكل صحيح (من 5 إلى 100 حرف)."); return
+        tobj = {"uid": uid, "amount": st["amount"], "currency":"EGP", "method": st["method"], "proof": proof, "status": "pending"}
+        proof_key=__import__("hashlib").sha256((str(st["method"]).lower()+"|"+proof.lower()).encode("utf-8")).hexdigest()
+        created=create_topup_atomic(tobj, "local:"+uid+":"+proof_key, unique_reference="local:"+proof_key)
+        if not created.get("ok"):
+            send(cid,"❌ رقم العملية مسجل بالفعل أو تعذر تسجيل طلب الشحن. لم يتم إنشاء طلب مكرر."); return
+        tobj=created["topup"]
+        no=tobj["no"]
+        if created.get("duplicate"):
+            send(cid,f"✅ طلب الشحن #{no} مسجل بالفعل ولم يتم إنشاء طلب جديد."); return
+        clear_state(uid); send(cid, f"⏳ تم استلام بيانات عملية الدفع بنجاح!\n\nجاري مراجعة التحويل والتأكد من استلام المبلغ.\n\nسيتم تنفيذ طلبك بعد تأكيد الدفع من فريق TopReach.\n\nشكراً لثقتك بنا 💜\nلأي استفسار، تواصل مع {support_link()}."); send(ADMIN_ID, f"💰 <b>طلب شحن جديد #{no}</b>\nمن: <code>{esc(uid)}</code>\nالمبلغ: {esc(st['amount'])} EGP\nالطريقة: {esc(st['method'])}\nكود العملية: <code>{esc(proof)}</code>", [[{"text":"فتح طلبات الشحن للمراجعة","callback_data":"admin_topup"}]])
     elif step == "order_link":
         s = next((x for x in get_services() if x["id"] == st.get("sid")), None)
         if not s or s.get("hidden"): send(cid, "الخدمة مش موجودة."); clear_state(uid); return
@@ -4221,19 +5727,20 @@ def handle_text(uid, cid, text):
         st["step"] = "order_confirm"
         st["currency"] = user_currency(uid)
         save_state(uid, st)
-        total = round(s["price"] * qty / 1000, 2)
-        shown_total = money(total, st["currency"])
+        total, wallet_total, _unit_price = order_amounts(s, qty, st["currency"], api=False)
+        shown_total = wallet_money(wallet_total, st["currency"])
         preview = "\n".join(f"• {esc(c)}" for c in comments[:10])
-        if len(comments) > 10: preview += f"\\n… وعدد {len(comments)-10} تعليقات أخرى"
-        send(cid, f"📋 <b>تأكيد طلب التعليقات</b>\\n\\n🛒 {esc(s['name'])}\\n🔗 الرابط: {esc(st['link'])}\\n💬 عدد التعليقات: {qty}\\n📝 التعليقات:\\n{preview}\\n\\n💰 الإجمالي: {esc(shown_total)}", [[{"text": "✅ تأكيد", "callback_data": "confirm_order"}, {"text": "❌ إلغاء", "callback_data": "cancel_order"}]])
+        if len(comments) > 10: preview += f"\n… وعدد {len(comments)-10} تعليقات أخرى"
+        send(cid, f"📋 <b>تأكيد طلب التعليقات</b>\n\n🛒 {esc(s['name'])}\n🔗 الرابط: {esc(st['link'])}\n💬 عدد التعليقات: {qty}\n📝 التعليقات:\n{preview}\n\n💰 الإجمالي: {esc(shown_total)}", [[{"text": "✅ تأكيد", "callback_data": "confirm_order"}, {"text": "❌ إلغاء", "callback_data": "cancel_order"}]])
     elif step == "order_qty":
         try: qty = int(float(text.strip()))
         except: send(cid, "اكتب رقم صحيح للكمية"); return
         s = next((x for x in get_services() if x["id"] == st["sid"]), None)
         if not s or s.get("hidden"): send(cid, "الخدمة مش موجودة."); clear_state(uid); return
         if qty < s.get("min", 1) or qty > s.get("max", 100000): send(cid, f"❌ الكمية لازم تكون من {esc(s.get('min', 1))} لـ {esc(s.get('max', 100000))}"); return
-        total = round(s["price"] * qty / 1000, 2); st["qty"] = qty; st["step"] = "order_confirm"; st["currency"] = user_currency(uid); save_state(uid, st)
-        shown_total = money(total, st["currency"])
+        st["qty"] = qty; st["step"] = "order_confirm"; st["currency"] = user_currency(uid); save_state(uid, st)
+        total, wallet_total, _unit_price = order_amounts(s, qty, st["currency"], api=False)
+        shown_total = wallet_money(wallet_total, st["currency"])
         send(cid, f"📋 <b>تأكيد الطلب</b>\n\n🛒 {esc(s['name'])}\n{'🆔 المعرف' if st.get('input_type') == 'username' else '🔗 الرابط'}: {esc(st['link'])}\n📊 الكمية: {esc(qty)}\n💰 الإجمالي: {esc(shown_total)}", [[{"text": "✅ تأكيد", "callback_data": "confirm_order"}, {"text": "❌ إلغاء", "callback_data": "cancel_order"}]])
     elif step == "add_name": st["name"] = text.strip()[:80]; st["step"] = "add_platform"; save_state(uid, st); send(cid, "ابعت اسم المنصة بالانجليزي؟ مثال: " + "Insta" + "gram")
     elif step == "add_platform":
