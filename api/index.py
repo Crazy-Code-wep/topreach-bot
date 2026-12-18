@@ -3669,7 +3669,7 @@ WALLET_COUNTRY_MINI_APP_HTML = """<!doctype html><html lang="ar" dir="rtl"><head
 <title>TopReach - التحقق من الدولة</title><script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>*{box-sizing:border-box}body{margin:0;background:#111827;color:#f9fafb;font-family:Arial,sans-serif;min-height:100vh;display:grid;place-items:center;padding:22px}main{width:min(100%,440px);background:#1f2937;border:1px solid #374151;border-radius:20px;padding:26px;text-align:center}h2{color:#fbbf24}p{line-height:1.8;color:#d1d5db}#status{margin-top:16px;white-space:pre-wrap;font-size:14px}</style></head>
 <body><main><h2>تحديد دولة الحساب</h2><p>جارٍ تحديد الدولة وعملة المحفظة تلقائيًا بشكل آمن...</p><div id="status">يرجى الانتظار.</div></main>
-<script>(()=>{const tg=window.Telegram&&window.Telegram.WebApp,status=document.getElementById('status');if(tg){tg.ready();tg.expand();}const run=async()=>{if(!tg||!tg.initData){status.textContent='افتح الصفحة من زر TopReach داخل Telegram.';return;}status.textContent='جارٍ تحديد الدولة...';try{const r=await fetch('/wallet-country',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({initData:tg.initData})});const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.message||'تعذر التحقق.');status.textContent='✅ تم تحديد الدولة بنجاح.\nالدولة: '+d.country+'\nعملة المحفظة: '+d.currency+'\n\nيمكنك الرجوع إلى البوت الآن.';}catch(e){status.textContent='⚠️ '+e.message;}};run();})();</script></body></html>"""
+<script>(()=>{const tg=window.Telegram&&window.Telegram.WebApp,status=document.getElementById('status');if(tg){tg.ready();tg.expand();}const run=async()=>{if(!tg||!tg.initData){status.textContent='افتح الصفحة من زر TopReach داخل Telegram.';return;}status.textContent='جارٍ تحديد الدولة...';try{const r=await fetch('/wallet-country',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({initData:tg.initData})});const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.message||'تعذر التحقق.');status.textContent='✅ تم تحديد الدولة بنجاح.\nالدولة: '+d.country+'\nعملة المحفظة: '+d.currency+'\n\nجارٍ الرجوع إلى البوت...';if(tg&&tg.sendData){tg.sendData(JSON.stringify({event:'wallet_country_done'}));setTimeout(()=>tg.close(),700);}}catch(e){status.textContent='⚠️ '+e.message;}};run();})();</script></body></html>"""
 
 @app.route("/wallet-country", methods=["GET", "POST"])
 def wallet_country_mini_app():
@@ -3823,6 +3823,14 @@ def catch_all(path):
     if request.method == "GET": return jsonify({"ok": True})
     return webhook()
 def handle(upd):
+    if "web_app_data" in upd.get("message", {}):
+        m = upd["message"]; uid = str(m["from"]["id"]); cid = m["chat"]["id"]
+        user = get_user(uid)
+        prompt_mid = user.pop("wallet_country_prompt_message_id", None)
+        save_user(user)
+        if prompt_mid:
+            tg("deleteMessage", {"chat_id":cid,"message_id":int(prompt_mid)})
+        return
     if "callback_query" in upd:
         q = upd["callback_query"]; uid = str(q["from"]["id"]); data = q.get("data", ""); cid = q["message"]["chat"]["id"]; mid = q["message"]["message_id"]
         if not check_rate(uid, 0.15):
@@ -3867,7 +3875,15 @@ def handle(upd):
             clear_state(uid)
             send(cid, "👋 أهلاً بيك في <b>TopReach</b>", bottom=True)
             if not is_admin(uid) and not has_verified_wallet_country(uid):
-                send(cid, "🌍 <b>تأكيد الدولة مرة واحدة</b>\\nاضغط متابعة لتحديد دولة حسابك وعملة محفظتك تلقائيًا.", reply_markup={"inline_keyboard":[[{"text":"متابعة","callback_data":"wallet_country_start"}]]})
+                prompt = tg("sendMessage", {"chat_id":cid,"text":"🌍 <b>تأكيد الدولة مرة واحدة</b>\\nاضغط متابعة لتحديد الدولة وعملة المحفظة تلقائيًا.","parse_mode":"HTML","reply_markup":{"inline_keyboard":[[{"text":"متابعة","web_app":{"url":WALLET_COUNTRY_APP_URL}}]]}})
+                try:
+                    pdata = prompt.json() if prompt else {}
+                    if prompt.status_code == 200 and pdata.get("ok"):
+                        udata = get_user(uid)
+                        udata["wallet_country_prompt_message_id"] = pdata["result"]["message_id"]
+                        save_user(udata)
+                except Exception:
+                    print("[WALLET_COUNTRY_PROMPT] unable_to_store_message_id", flush=True)
         elif text.startswith("/wipe"):
             if is_admin(uid):
                 try:
