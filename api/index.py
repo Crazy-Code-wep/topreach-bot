@@ -3708,10 +3708,12 @@ def customer_bottom_keyboard(uid):
     return {"keyboard": rows, "resize_keyboard": True, "is_persistent": True}
 
 def language_menu(cid):
-    send(cid, "🌐 <b>اختر لغة البوت / Choose your language</b>",
-         [[{"text":"🇪🇬 العربية","callback_data":"lang_set:ar"},
-           {"text":"🇬🇧 English","callback_data":"lang_set:en"}],
-          [{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]])
+    en = user_lang(str(cid)) == "en"
+    title = "🌐 <b>Choose your language</b>" if en else "🌐 <b>اختر لغة البوت</b>"
+    rows = [[{"text":"🇪🇬 Arabic" if en else "🇪🇬 العربية","callback_data":"lang_set:ar"},
+             {"text":"🇬🇧 English" if en else "🇬🇧 الإنجليزية","callback_data":"lang_set:en"}],
+            [{"text":"⬅ Main menu" if en else "⬅ القائمة الرئيسية","callback_data":"menu_home"}]]
+    send(cid, title, rows)
 
 def service_provider_kind(s):
     raw = str(s.get("provider_type", s.get("api_type", "Default")) or "Default").strip().lower()
@@ -6142,7 +6144,7 @@ def handle_cb(uid, cid, mid, data):
             edit(cid,mid,"🟡 <b>شحن عبر Binance</b>\nBinance متاح للجميع، لكن يجب التحقق من دولة الحساب أولًا لتحديد عملة المحفظة الصحيحة.",[[{"text":"🌍 تحقق من الدولة","callback_data":"wallet_country_verify"}],[{"text":"⬅ رجوع","callback_data":"menu_topup"}]]); return
         cfg=payment_cfg(); cur=user_currency(uid); save_state(uid,{"step":"binance_amount","currency":cur})
         edit(cid,mid,f"🟡 <b>شحن عبر Binance</b>\nعملة محفظتك: <b>{cur}</b>\n\n📷 أرسلت لك صورة QR الخاصة بالدفع بالأسفل. امسحها من تطبيق Binance وتأكد من ظهور الحساب HAMED_ANANY قبل التحويل.\n\nابعت مبلغ الإيداع بعملة {cur} بعد مراجعة تفاصيل الدفع داخل التطبيق.",[[{"text":"⬅ إلغاء","callback_data":"menu_topup"}]])
-        if not send_binance_qr(cid,cfg,cur): send(cid,"⚠️ تعذر إرسال صورة QR الآن. لم يتم بدء التحويل؛ حاول مرة أخرى لاحقًا.")
+        if not send_binance_qr(cid,cfg,cur,user_lang(uid)): send(cid,"⚠️ QR delivery failed. No transfer was started; please try again later." if user_lang(uid) == "en" else "⚠️ تعذر إرسال صورة QR الآن. لم يتم بدء التحويل؛ حاول مرة أخرى لاحقًا.")
         return
     elif data in ("topup_vod", "topup_ets"):
         if not is_verified_egyptian(uid):
@@ -6249,20 +6251,35 @@ def ai_support_reply(uid, cid, user_text):
     history = db_get(history_key, [])
     if not isinstance(history, list):
         history = []
-    system_prompt = (
-        "أنت موظف دعم عملاء مساعد داخل بوت TopReach لخدمات التسويق الإلكتروني. "
-        "أجب بالعربية المصرية الواضحة ما لم يكتب العميل بلغة أخرى، وباختصار وهدوء. "
-        "لا تدّعِ أنك موظف بشري. لا تخترع أسعارًا أو حالة طلب أو وقت تنفيذ أو سياسات غير مذكورة. "
-        "يمكنك استخدام بيانات العميل الحالية التي تظهر لك في سياق النظام للإجابة عن أسئلته فقط؛ هذه البيانات للقراءة فقط ولا تستطيع تعديل الرصيد أو تنفيذ/إلغاء/استرداد طلب. "
-        "لا تطلب كلمة مرور أو رمز تحقق أو API key أو بيانات دفع سرية. "
-        "إذا كان السؤال عن حالة طلب بعينه، اطلب رقم الطلب ووجّه العميل إلى (طلباتي)، أو إلى الدعم البشري عند الحاجة. "
-        "إذا كانت المشكلة تحتاج فحص حساب أو تنفيذ إجراء مالي، وضّح أن فريق الدعم البشري هو من يراجعها. "
-        "لا تعد باسترداد أموال أو تنفيذ خدمة قبل تأكيد الإدارة. "
-        "معلومات ثابتة: اسم الخدمة TopReach؛ شحن الرصيد يتم عبر وسائل الشحن المعروضة داخل البوت وبعد مراجعة الإدارة؛ "
-        "أسعار الخدمات وحدودها تظهر في بطاقة الخدمة قبل تأكيد الطلب؛ "
-        "الدعم البشري عبر " + SUPPORT + ". "
-        "إذا لم تعرف الإجابة بوضوح، قل ذلك ووجّه العميل للدعم البشري."
-    )
+    if user_lang(uid) == "en":
+        system_prompt = (
+            "You are a customer-support assistant inside the TopReach digital marketing services bot. "
+            "Always reply in clear English only. Never use Arabic characters or Arabic words. Be concise and calm. "
+            "Do not claim to be human. Never invent prices, order statuses, delivery times, or policies. "
+            "You may use only the current customer's read-only account facts provided in this prompt; you cannot change balances or create, cancel, or refund orders. "
+            "Never ask for passwords, verification codes, API keys, or confidential payment data. "
+            "For an order-status question, ask for the order number and direct the customer to My Orders or human support. "
+            "For account checks or financial actions, explain that human support must review the case. "
+            "Do not promise refunds or service delivery before administrator confirmation. "
+            "TopReach is the service name. Wallet top-ups use the methods shown in the bot and require administrator review. "
+            "Service prices and limits appear on each service card before order confirmation. "
+            "Human support: " + SUPPORT + ". If you do not know the answer, say so and direct the customer to human support."
+        )
+    else:
+        system_prompt = (
+            "أنت موظف دعم عملاء مساعد داخل بوت TopReach لخدمات التسويق الإلكتروني. "
+            "أجب بالعربية المصرية فقط، ولا تستخدم أي كلمات أو حروف إنجليزية في ردك إلا أسماء الخدمات والعلامات التجارية والروابط والأكواد الضرورية. أجب باختصار وهدوء. "
+            "لا تدّعِ أنك موظف بشري. لا تخترع أسعارًا أو حالة طلب أو وقت تنفيذ أو سياسات غير مذكورة. "
+            "يمكنك استخدام بيانات العميل الحالية التي تظهر لك في سياق النظام للإجابة عن أسئلته فقط؛ هذه البيانات للقراءة فقط ولا تستطيع تعديل الرصيد أو تنفيذ/إلغاء/استرداد طلب. "
+            "لا تطلب كلمة مرور أو رمز تحقق أو API key أو بيانات دفع سرية. "
+            "إذا كان السؤال عن حالة طلب بعينه، اطلب رقم الطلب ووجّه العميل إلى (طلباتي)، أو إلى الدعم البشري عند الحاجة. "
+            "إذا كانت المشكلة تحتاج فحص حساب أو تنفيذ إجراء مالي، وضّح أن فريق الدعم البشري هو من يراجعها. "
+            "لا تعد باسترداد أموال أو تنفيذ خدمة قبل تأكيد الإدارة. "
+            "معلومات ثابتة: اسم الخدمة TopReach؛ شحن الرصيد يتم عبر وسائل الشحن المعروضة داخل البوت وبعد مراجعة الإدارة؛ "
+            "أسعار الخدمات وحدودها تظهر في بطاقة الخدمة قبل تأكيد الطلب؛ "
+            "الدعم البشري عبر " + SUPPORT + ". "
+            "إذا لم تعرف الإجابة بوضوح، قل ذلك ووجّه العميل للدعم البشري."
+        )
     # Give the model read-only facts for this customer only; never expose another user's data.
     try:
         account = get_user(str(uid))
