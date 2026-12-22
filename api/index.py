@@ -3607,7 +3607,7 @@ def customer_subs_page(pl, page=0, uid=None):
     page = max(0, min(int(page), total_pages - 1))
     kb = []
     for sub, cnt in items[page * per_page:(page + 1) * per_page]:
-        key = __import__("hashlib").sha1((str(pl) + "\\0" + str(sub)).encode("utf-8")).hexdigest()[:12]
+        key = __import__("hashlib").sha1((str(pl) + "\0" + str(sub)).encode("utf-8")).hexdigest()[:12]
         kb.append([{"text": f"📂 {esc(labels.get(sub, sub))} ({cnt})", "callback_data": f"subk:{key}"}])
     if total_pages > 1:
         nav = []
