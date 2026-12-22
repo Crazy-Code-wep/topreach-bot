@@ -3,7 +3,7 @@
   "crons": [
     {
       "path": "/supplier-status-sync",
-      "schedule": "*/15 * * * *"
+      "schedule": "0 0 * * *"
     }
   ]
 }
