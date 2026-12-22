@@ -2985,7 +2985,12 @@ def telegram_default_language(language_code):
 
 def apply_telegram_default_language(user, language_code):
     """Follow Telegram's UI language unless the user explicitly chose a bot language."""
-    if not isinstance(user, dict) or user.get("language_source") == "user":
+    if not isinstance(user, dict):
+        return False
+    # Preserve explicit choices and legacy saved languages whose source predates this field.
+    if user.get("language_source") == "user":
+        return False
+    if user.get("language") in ("ar", "en") and "language_source" not in user:
         return False
     desired = telegram_default_language(language_code)
     changed = user.get("language") != desired or user.get("language_source") != "telegram"
@@ -4542,9 +4547,9 @@ button:disabled{opacity:.65;cursor:wait}
 
 def resume_wallet_country_pending_action(uid, user):
     pending = user.pop("wallet_country_pending_action", None)
-    save_user(user)
     if not isinstance(pending, dict):
         return
+    save_user(user)
     try:
         cid = int(pending.get("cid", uid))
         if pending.get("type") == "callback":
@@ -4760,10 +4765,8 @@ def handle(upd):
             udata = get_user(uid)
             udata["wallet_country_pending_action"] = pending
             save_user(udata)
-            tg("answerCallbackQuery", {"callback_query_id": q["id"], "text":"أكد الدولة مرة واحدة للمتابعة","show_alert":False})
-            launch = tg("sendMessage", {"chat_id":cid,"text":"🌍 <b>تأكيد الدولة مطلوب مرة واحدة</b>\nاضغط الزر لفتح نافذة التأكيد. بعد النجاح هنكمل طلبك تلقائيًا.","parse_mode":"HTML","reply_markup":{"inline_keyboard":[[{"text":"🌍 تأكيد الدولة والمتابعة","web_app":{"url":WALLET_COUNTRY_APP_URL}}]]}})
-            if not launch or launch.status_code != 200:
-                send(cid,"تعذر فتح نافذة تأكيد الدولة حاليًا. حاول مرة أخرى.")
+            tg("answerCallbackQuery", {"callback_query_id": q["id"], "text": "Confirm your country once to continue." if user_lang(uid) == "en" else "أكد الدولة مرة واحدة للمتابعة", "show_alert":False})
+            edit(cid, mid, "🌍 <b>One-time country confirmation required</b>\nTap below to open secure verification. Your request will continue automatically after confirmation." if user_lang(uid) == "en" else "🌍 <b>تأكيد الدولة مطلوب مرة واحدة</b>\nاضغط الزر لفتح نافذة التأكيد. بعد النجاح هنكمل طلبك تلقائيًا.", [[{"text":"🌍 Verify country and continue" if user_lang(uid) == "en" else "🌍 تأكيد الدولة والمتابعة","callback_data":"wallet_country_verify"}]])
             return
         tg("answerCallbackQuery", {"callback_query_id": q["id"]})
         handle_cb(uid, cid, mid, data); return
@@ -4940,7 +4943,7 @@ def handle_cb(uid, cid, mid, data):
     if (not is_admin(uid) and not has_verified_wallet_country(uid)
             and (data in ("menu_home", "menu_services", "menu_shop", "menu_api", "usrsearch_start")
                  or data.startswith(("plats_page:", "platp:", "plat:", "sub:", "sub_page:", "subk:", "subp:", "serv:", "servp:", "buy:", "usrsearch_", "api_")))):
-        edit(cid, mid, "🌍 افتح التحقق الآمن مرة واحدة لتحديد دولة حسابك وعملة المحفظة تلقائيًا.", [[{"text":"🌍 تحديد الدولة تلقائيًا","web_app":{"url":WALLET_COUNTRY_APP_URL}}], [{"text":"⬅ القائمة الرئيسية","callback_data":"menu_topup"}]])
+        edit(cid, mid, "🌍 Complete secure verification once to set your account country and wallet currency." if user_lang(uid) == "en" else "🌍 افتح التحقق الآمن مرة واحدة لتحديد دولة حسابك وعملة المحفظة تلقائيًا.", [[{"text":"🌍 Verify country" if user_lang(uid) == "en" else "🌍 تحديد الدولة تلقائيًا","callback_data":"wallet_country_verify"}], [{"text":"⬅ Main menu" if user_lang(uid) == "en" else "⬅ القائمة الرئيسية","callback_data":"menu_topup"}]])
         return
     if data == "ai_support_end":
         clear_state(uid)
