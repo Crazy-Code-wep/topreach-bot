@@ -1891,7 +1891,29 @@ def send_binance_qr(chat_id, cfg, currency, lang="ar"):
 
 @log_slow("telegram_api")
 def tg(m, d):
+    # Last-mile localization guard for Telegram API calls that bypass send()/edit().
+    # Preserve user-authored broadcast content; only localize known bot UI payloads.
     try:
+        if isinstance(d, dict) and not d.get("_skip_localization") and m in ("sendMessage", "editMessageText", "sendPhoto", "answerCallbackQuery"):
+
+            chat_id = d.get("chat_id")
+            if chat_id is None and m == "answerCallbackQuery":
+                chat_id = None
+            lang = user_lang(str(chat_id)) if chat_id is not None and "user_lang" in globals() else "en"
+            if "text" in d and isinstance(d["text"], str):
+                d = dict(d)
+                d["text"] = tr_text(d["text"], lang) if "tr_text" in globals() else d["text"]
+            if "caption" in d and isinstance(d["caption"], str):
+                d = dict(d)
+                d["caption"] = tr_text(d["caption"], lang) if "tr_text" in globals() else d["caption"]
+            markup = d.get("reply_markup")
+            if isinstance(markup, dict) and isinstance(markup.get("inline_keyboard"), list) and "tr_keyboard" in globals():
+                d = dict(d)
+                d["reply_markup"] = dict(markup)
+                d["reply_markup"]["inline_keyboard"] = tr_keyboard(markup["inline_keyboard"], lang)
+        if isinstance(d, dict) and "_skip_localization" in d:
+            d = dict(d)
+            d.pop("_skip_localization", None)
         return TG_SESSION.post(f"{API}/{m}", json=d, timeout=(2, 5))
     except requests.exceptions.RequestException:
         return None
@@ -2827,28 +2849,32 @@ def api_settings_kb():
             [{"text":"💱 تحديد سعر الدولار يدويًا","callback_data":"api_set_fx"}],
             [{"text":"🖐 تشغيل يدوي" + (" ✅" if mode=="manual" else ""),"callback_data":"api_mode:manual"},{"text":"🤖 تشغيل تلقائي" + (" ✅" if mode=="automatic" else ""),"callback_data":"api_mode:automatic"}],
             [{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}]]
-def api_services_page(page=0):
+def api_services_page(page=0, uid=None):
+    lang = user_lang(str(uid)) if uid is not None else "ar"
     catalog=db_get("topreach:supplier:smmxserver:services", [])
     if not isinstance(catalog,list): catalog=[]
     size=12; start=page*size; chunk=catalog[start:start+size]
     kb=[]
     for x in chunk:
-        sid=str(x.get("service","")); name=ar_service_text(x.get("name","خدمة"))[:36]
+        sid=str(x.get("service",""))
+        raw_name = str(x.get("name") or "Service")
+        name = localized_catalog_text(raw_name, lang, f"Service #{sid}" if lang == "en" else f"خدمة رقم {sid}")[:36]
         kb.append([{"text":f"#{sid} {name}","callback_data":f"api_svc:{sid}"}])
     nav=[]
     if page>0: nav.append({"text":"⬅ السابق","callback_data":f"api_page:{page-1}"})
     if start+size<len(catalog): nav.append({"text":"التالي ➡","callback_data":f"api_page:{page+1}"})
     if nav: kb.append(nav)
     kb.append([{"text":"⬅ إعدادات المورد","callback_data":"admin_api"}])
-    return kb, f"📥 <b>خدمات SMMXServer</b>\nإجمالي الخدمات المحفوظة: {len(catalog)}\nاختر خدمة لعرض تفاصيلها وربطها بمتجرك.\nالصفحة: {page+1}"
-def main_menu_kb():
+    body = (f"📥 <b>SMMXServer Services</b>\nSaved services: {len(catalog)}\nChoose a service to view its details and link it to your store.\nPage: {page+1}" if lang == "en" else f"📥 <b>خدمات SMMXServer</b>\nإجمالي الخدمات المحفوظة: {len(catalog)}\nاختر خدمة لعرض تفاصيلها وربطها بمتجرك.\nالصفحة: {page+1}")
+    return kb, body
+def main_menu_kb(uid=None):
+    en = user_lang(str(uid)) == "en" if uid is not None else False
     return [
-        [{"text": "🚀 خدمات التزويد", "callback_data": "menu_services"}],
-        [{"text": "💰 شحن رصيد", "callback_data": "menu_topup"}, {"text": "👤 حسابي", "callback_data": "account_back"}],
-        [{"text": "📋 طلباتي", "callback_data": "menu_orders"}, {"text": "🔌 قسم API", "callback_data": "menu_api"}],
-        [{"text": "💱 العملة", "callback_data": "currency_menu"}],
-        [{"text": "✈️ قناة Telegram الرسمية", "url": "https://t.me/TopReachPanel"}, {"text": "📘 صفحة Facebook الرسمية", "url": "https://www.facebook.com/TopReachPanel"}],
-        [{"text": "🆘 الدعم", "url": SUPPORT_URL}],
+        [{"text": "🚀 Services" if en else "🚀 خدمات التزويد", "callback_data": "menu_services"}],
+        [{"text": "💰 Add Funds" if en else "💰 شحن رصيد", "callback_data": "menu_topup"}, {"text": "👤 My Account" if en else "👤 حسابي", "callback_data": "account_back"}],
+        [{"text": "📋 My Orders" if en else "📋 طلباتي", "callback_data": "menu_orders"}, {"text": "🔌 API" if en else "🔌 قسم API", "callback_data": "menu_api"}],
+        [{"text": "✈️ Official Telegram Channel" if en else "✈️ قناة Telegram الرسمية", "url": "https://t.me/TopReachPanel"}, {"text": "📘 Official Facebook Page" if en else "📘 صفحة Facebook الرسمية", "url": "https://www.facebook.com/TopReachPanel"}],
+        [{"text": "🆘 Support" if en else "🆘 الدعم", "url": SUPPORT_URL}],
     ]
 BOTTOM_KB = {"keyboard": [[{"text": "🏠 القائمة"}, {"text": "💰 شحن رصيد"}, {"text": "📋 طلباتي"}], [{"text": "👤 حسابي"}, {"text": "🌐 تابعنا"}], [{"text": "🔌 قسم API"}, {"text": "🆘 الدعم"}]], "resize_keyboard": True, "is_persistent": True}
 BOTTOM_TEXTS = {"🏠 القائمة", "القائمة", "🚀 خدمات التزويد", "خدمات التزويد", "🔎 بحث عن خدمة", "بحث عن خدمة", "🔎 Search Services", "Search Services", "📋 طلباتي", "طلباتي", "💰 شحن رصيد", "شحن رصيد", "👤 حسابي", "حسابي", "🌐 تابعنا", "تابعنا", "🌐 اللغة", "اللغة", "🔌 قسم API", "قسم API", "API", "🆘 الدعم", "الدعم", "🏠 Menu", "Menu", "💰 Add Funds", "Add Funds", "📋 My Orders", "My Orders", "👤 My Account", "My Account", "🌐 Follow us", "Follow us", "🔌 API", "🆘 Support", "Support", "🌐 Language", "🌐 اللغة / Language", "💱 Currency", "💱 العملة"}
@@ -2967,7 +2993,12 @@ def telegram_default_language(language_code):
 
 def apply_telegram_default_language(user, language_code):
     """Follow Telegram's UI language unless the user explicitly chose a bot language."""
-    if not isinstance(user, dict) or user.get("language_source") == "user":
+    if not isinstance(user, dict):
+        return False
+    # Preserve explicit choices and legacy saved languages whose source predates this field.
+    if user.get("language_source") == "user":
+        return False
+    if user.get("language") in ("ar", "en") and "language_source" not in user:
         return False
     desired = telegram_default_language(language_code)
     changed = user.get("language") != desired or user.get("language_source") != "telegram"
@@ -2984,175 +3015,6 @@ def tr_text(value, lang):
     if lang != "en" or not isinstance(value, str):
         return value
     replacements = [
-        # Complete customer/admin workflow phrases found in the full send/edit audit.
-        ("حصلت مشكلة أثناء تنفيذ الطلب. حاول مرة تانية.", "Something went wrong while placing the order. Please try again."),
-        ("تعذر فتح القائمة بسبب خطأ مؤقت. حاول مرة تانية.", "The menu could not be opened due to a temporary error. Please try again."),
-        ("تعذر فتح نافذة تأكيد الدولة حاليًا. حاول مرة أخرى.", "The country verification window is temporarily unavailable. Please try again."),
-        ("❌ لم أتمكن من قراءة الصورة. ابعتها مرة تانية.", "❌ I couldn't read the image. Please send it again."),
-        ("❌ تحقق الدولة غير صالح. أعد التحقق قبل الشحن.", "❌ Country verification is invalid. Please verify again before adding funds."),
-        ("❌ تحقق الدولة غير صالح أو انتهت صلاحيته. أعد التحقق قبل الشحن.", "❌ Country verification is invalid or expired. Please verify again before adding funds."),
-        ("❌ الصورة مسجلة بالفعل أو تعذر تسجيل الطلب. لم يتم إنشاء طلب مكرر.", "❌ This image was already submitted or the request could not be recorded. No duplicate request was created."),
-        ("وصلت الصورة. لرفع إثبات Binance، ابدأ طلب الشحن أولًا من زر شحن الرصيد.", "Image received. To submit Binance proof, start a top-up request using the Add Funds button first."),
-        ("⏳ خدمة الذكاء الاصطناعي وصلت مؤقتًا لحد الاستخدام المجاني. حاول بعد قليل أو تواصل مع ", "⏳ The AI support service has temporarily reached its free usage limit. Please try again later or contact "),
-        ("⚠️ مش قادر أوصل لخدمة الدعم الذكي حاليًا. حاول بعد قليل أو تواصل مع ", "⚠️ AI support is currently unavailable. Please try again later or contact "),
-        ("⚠️ حصلت مشكلة أثناء تجهيز الرد. تقدر تتواصل مع ", "⚠️ An error occurred while preparing the reply. You can contact "),
-        ("❌ Binance UID غير صالح. ابعت أرقامًا فقط (من 5 إلى 20 رقمًا).", "❌ Invalid Binance UID. Send digits only (5 to 20 digits)."),
-        ("تم حفظ Binance UID في إعدادات الدفع. يظهر الآن في شاشة شحن الرصيد؛ لا تعتمد أي طلب قبل التحقق من وصول التحويل فعليًا.", "Binance UID saved in payment settings and now appears on the Add Funds screen. Do not approve any request until the transfer is verified."),
-        ("المبلغ:", "Amount:"),
-        ("بعد التحويل ابعت صورة إيصال Binance أو اكتب إثبات العملية هنا. الإدارة هتراجع الإثبات وتوافق أو ترفض يدويًا.", "After transferring, send a Binance receipt image or enter the transaction proof here. The team will review it and approve or reject it manually."),
-        ("❌ الإثبات مسجل بالفعل أو تعذر تسجيل الطلب. لم يتم إنشاء طلب مكرر.", "❌ This proof was already submitted or the request could not be recorded. No duplicate request was created."),
-        ("تم استلام طلب Binance رقم #", "Binance request #"),
-        ("تم إرسال الإثبات للمراجعة اليدوية، ولن يضاف الرصيد قبل موافقة الإدارة.", "The proof has been submitted for manual review. Funds will not be added until an administrator approves it."),
-        ("تم استلام صورة إثبات Binance للطلب #", "Binance proof image received for request #"),
-        ("بقيمة ", " for "),
-        ("تم مسح بيانات المتجر فقط. أرصدة العملاء وسجل الطلبات والشحنات محفوظة.", "Only store data was cleared. Customer balances, order history, and top-up records were preserved."),
-        ("لم يتم مسح المتجر: ", "The store could not be cleared: "),
-        ("تم حفظ بيانات", "Data saved"),
-        ("الرسالة لا يمكن أن تكون فارغة. ابعت نص الرسالة.", "The message cannot be empty. Enter the message text."),
-        ("الرسالة طويلة جدًا. الحد الأقصى 4000 حرف.", "The message is too long. The maximum is 4,000 characters."),
-        ("معاينة الرسالة الجماعية", "Broadcast Preview"),
-        ("عدد المستخدمين المستهدفين حاليًا:", "Current number of target users:"),
-        ("هل تؤكد بدء الإرسال؟", "Do you confirm starting the broadcast?"),
-        ("ابعت ID أرقام بس.", "Send a numeric user ID only."),
-        ("ده ID الأدمن نفسه.", "That is the administrator's own ID."),
-        ("اختار صلاحيات المشرف", "Choose moderator permissions for"),
-        ("دوس على الصلاحية عشان تفعلها أو تلغيها، وبعدين دوس حفظ.", "Tap a permission to enable or disable it, then tap Save."),
-        ("ابعت كود خدمة صحيح.", "Send a valid service ID."),
-        ("مفيش خدمة بالكود", "No service found with ID"),
-        ("نتائج البحث عن", "Search results for"),
-        ("عدد النتائج:", "Results:"),
-        ("اختار الخدمة لفتح إعداداتها:", "Choose a service to open its settings:"),
-        ("اكتب رقم صحيح.", "Enter a valid number."),
-        ("مفيش طلب أو شحن برقم", "No order or top-up found with number"),
-        ("المنصة دي موجودة اصلا.", "This platform already exists."),
-        ("ابعت ايموجي المنصة:", "Send the platform emoji:"),
-        ("اتضافت منصة:", "Platform added:"),
-        ("اتعدلت من", "Renamed from"),
-        ("لـ", "to"),
-        ("اتعدل الايموجي لـ", "Platform emoji changed to"),
-        ("اكتب رقم أكبر من صفر", "Enter a number greater than zero."),
-        ("التكلفة لا يمكن أن تكون سالبة.", "Cost cannot be negative."),
-        ("اتعدلت:", "Updated:"),
-        ("مفيش مستخدم", "User not found:"),
-        ("المفتاح يبدو غير صحيح. ابعت API Key كما نسخته من لوحة المورد.", "The key appears invalid. Send the API key exactly as copied from the supplier dashboard."),
-        ("تم حفظ API Key. المفتاح لن يظهر في المحادثة مرة أخرى. ارجع للوحة الأدمن واختبر الاتصال.", "API key saved. It will not be shown in chat again. Return to the admin panel and test the connection."),
-        ("اكتب سعرًا رقميًا مثل 50.00", "Enter a numeric rate, for example 50.00."),
-        ("سعر التحويل غير منطقي. اكتب قيمة أكبر من صفر.", "The exchange rate is invalid. Enter a value greater than zero."),
-        ("تم حفظ سعر الدولار:", "USD exchange rate saved:"),
-        ("جنيه.", "EGP."),
-        ("اكتب سعر بيع أكبر من صفر بالجنيه لكل 1000.", "Enter a selling price greater than zero EGP per 1,000."),
-        ("لم يتم استيراد الخدمة: معرفها غير موجود في أحدث قائمة خدمات جرى جلبها من SMMXServer. حدّث القائمة ثم أعد المحاولة.", "Service was not imported: its ID is missing from the latest SMMXServer service list. Refresh the list and try again."),
-        ("حدود الخدمة في قائمة المورد غير صالحة. لم يتم استيرادها.", "The service limits in the supplier list are invalid. The service was not imported."),
-        ("الخدمة دي مربوطة بالفعل بمتجرك.", "This service is already linked to your store."),
-        ("تم استيراد وربط الخدمة (مخفية لحين المراجعة):", "Service imported and linked (hidden pending review):"),
-        ("معرف المورد:", "Supplier ID:"),
-        ("سعر البيع:", "Selling price:"),
-        ("تكلفة المورد التقديرية:", "Estimated supplier cost:"),
-        ("الطلب غير موجود أو تمت معالجته.", "The order was not found or has already been processed."),
-        ("رقم طلب المورد غير صحيح.", "Invalid supplier order ID."),
-        ("تعذر حفظ رقم المورد في قاعدة البيانات. لم يتم تأكيد التحديث.", "Could not save the supplier ID to the database. The update was not confirmed."),
-        ("لم يتم حفظ رقم المورد", "Supplier ID was not saved"),
-        ("تم حفظ رقم طلب المورد للطلب #", "Supplier order ID saved for order #"),
-        ("اكتب تكلفة صحيحة بالجنيه.", "Enter a valid cost in EGP."),
-        ("لم يتم إكمال التسوية المالية. لم يتم تغيير حالة الطلب أو فك الحجز", "Financial settlement was not completed. The order status and held balance were not changed."),
-        ("المبيعات:", "Sales:"),
-        ("تكلفة المورد:", "Supplier cost:"),
-        ("الربح:", "Profit:"),
-        ("اكتب مبلغ أكبر من صفر", "Enter an amount greater than zero."),
-        ("حول ", "Transfer "),
-        ("جنيه مصري (EGP) على الرقم ده:", " Egyptian pounds (EGP) to this number:"),
-        ("بعد ما تحول، هتجيلك رسالة فيها رقم العملية، انسخه وابعته هنا:", "After transferring, you will receive a transaction reference. Copy it and send it here:"),
-        ("ابعت رقم العملية بشكل صحيح (من 5 إلى 100 حرف).", "Send a valid transaction reference (5 to 100 characters)."),
-        ("رقم العملية مسجل بالفعل أو تعذر تسجيل طلب الشحن. لم يتم إنشاء طلب مكرر.", "This transaction reference was already submitted or the top-up could not be recorded. No duplicate request was created."),
-        ("طلب الشحن #", "Top-up request #"),
-        ("مسجل بالفعل ولم يتم إنشاء طلب جديد.", "was already recorded; no new request was created."),
-        ("تم استلام بيانات عملية الدفع بنجاح!", "Your payment details have been received!"),
-        ("جاري مراجعة التحويل والتأكد من استلام المبلغ.", "Your transfer is being reviewed and verified."),
-        ("سيتم تنفيذ طلبك بعد تأكيد الدفع من فريق TopReach.", "Your request will be processed after TopReach confirms the payment."),
-        ("شكراً لثقتك بنا", "Thank you for choosing us"),
-        ("لأي استفسار، تواصل مع ", "For assistance, contact "),
-        ("عدد سطور التعليقات هو عدد التعليقات المطلوب تنفيذها.", "The number of lines determines how many comments will be submitted."),
-        ("عدد التعليقات لازم يكون من ", "The number of comments must be between "),
-        ("عدد التعليقات الحالي:", "Current comment count:"),
-        ("اكتب رقم صحيح للكمية", "Enter a valid quantity."),
-        ("الكمية لازم تكون من ", "Quantity must be between "),
-        ("اتحفظت الخدمة", "Service saved"),
-        ("سعر البيع:", "Selling price:"),
-        ("المورد: يدوي", "Supplier: Manual"),
-        ("ابعت اسم المنصة بالانجليزي؟ مثال:", "Send the platform name in English, for example:"),
-        ("ابعت اسم القسم؟ مثال: متابعين / لايكات / مشاهدات", "Send the category name, for example: Followers / Likes / Views."),
-        ("ابعت السعر لكل 1000:", "Send the price per 1,000:"),
-        ("ابعت أقل كمية؟ مثال:", "Send the minimum quantity, for example:"),
-        ("ابعت أكبر كمية؟ مثال:", "Send the maximum quantity, for example:"),
-        ("ابعت الوصف:", "Send the description:"),
-        ("ابعت تكلفة المورد لكل 1000 بالجنيه (اكتب 0 لو لسه مش عارف):", "Send the supplier cost per 1,000 in EGP (enter 0 if unknown):"),
-        ("التكلفة لا يمكن أن تكون سالبة.", "Cost cannot be negative."),
-        ("تم إلغاء طلبك #", "Your order #"),
-        ("وإرجاع ", " and "),
-        (" إلى رصيدك.", " has been returned to your balance."),
-        ("تم إلغاء طلبك #", "Your order #"),
-        ("لأن الخدمة حُذفت من المورد.", "because the service was removed by the supplier."),
-        ("تم فك حجز المبلغ وإرجاع ", "The held amount was released and "),
-        (" إلى رصيدك في TopReach.", " was returned to your TopReach balance."),
-
-        ("🌍 لازم نتحقق من دولة حسابك الأول قبل عرض الخدمات أو الرصيد أو استخدام API، علشان نحدد العملة الصحيحة.", "🌍 Please verify your account country before viewing services, balance, or using the API so we can set the correct currency."),
-        ("🌍 تحقق من دولة الحساب", "🌍 Verify account country"),
-        ("🌍 تحقق من الدولة", "🌍 Verify country"),
-        ("ℹ️ وسائل الدفع المحلية للمصريين فقط", "ℹ️ Local payment methods are for Egyptian users only"),
-        ("اختار وسيلة الشحن:", "Choose a payment method:"),
-        ("👤 <b>حسابك</b>", "👤 <b>Your Account</b>"),
-        ("💱 العملة:", "💱 Currency:"),
-        ("تقدر تشتري بيه أي خدمة من خدمات التزويد", "You can use your balance to purchase any available service."),
-        ("طلبات معلقة:", "Pending orders:"),
-        ("طلبات مكتملة:", "Completed orders:"),
-        ("(محجوز)", "(Held)"),
-        ("ابعت مبلغ أكبر من صفر", "Enter an amount greater than zero"),
-        ("الخدمة مش موجودة.", "This service could not be found."),
-        ("الخدمة مش موجودة أو لم تعد تدعم التعليقات المخصصة.", "This service could not be found or no longer supports custom comments."),
-        ("❌ البيانات لا يمكن أن تكون فارغة.", "❌ This field cannot be empty."),
-        ("❌ الرابط غير صحيح. ابعت رابطًا يبدأ بـ https://", "❌ Invalid link. Send a URL starting with https://"),
-        ("❌ ابعت المعرف أو اسم المستخدم فقط، بدون رابط أو مسافات.", "❌ Send only the ID or username, without a link or spaces."),
-        ("💬 ابعت التعليقات المطلوبة، كل تعليق في سطر منفصل.", "💬 Send the requested comments, one comment per line."),
-        ("عدد سطور التعليقات هو عدد التعليقات المطلوب تنفيذها.", "The number of lines determines how many comments will be submitted."),
-        ("✅ تمام.", "✅ Great."),
-        ("اكتب الكمية (من ", "Enter the quantity (from "),
-        (" لـ ", " to "),
-        ("📋 <b>تأكيد طلب التعليقات</b>", "📋 <b>Confirm Comment Order</b>"),
-        ("🛒 <b>تأكيد الطلب</b>", "🛒 <b>Confirm Order</b>"),
-        ("🆔 المعرف", "🆔 ID"),
-        ("🔗 الرابط", "🔗 Link"),
-        ("💬 عدد التعليقات:", "💬 Number of comments:"),
-        ("📝 التعليقات:", "📝 Comments:"),
-        ("❌ الكمية لازم تكون من ", "❌ Quantity must be between "),
-        ("عدد التعليقات الحالي:", "Current comment count:"),
-        ("اكتب رقم صحيح للكمية", "Enter a valid quantity"),
-        ("❌ البيانات لا يمكن أن تكون فارغة.", "❌ This field cannot be empty."),
-        ("💰 <b>شحن رصيد</b>", "💰 <b>Add Funds</b>"),
-        ("عملة محفظتك:", "Wallet currency:"),
-        ("أرسلت لك صورة QR الخاصة بالدفع بالأسفل.", "The payment QR code has been sent below."),
-        ("امسحها من تطبيق Binance وتأكد من ظهور الحساب HAMED_ANANY قبل التحويل.", "Scan it in the Binance app and make sure the account HAMED_ANANY is displayed before transferring."),
-        ("ابعت مبلغ الإيداع بعملة ", "Enter the deposit amount in "),
-        ("بعد التحويل ابعت صورة إيصال Binance أو اكتب إثبات العملية هنا.", "After transferring, send a Binance receipt image or enter the transaction proof here."),
-        ("الإدارة هتراجع الإثبات وتوافق أو ترفض يدويًا.", "Our team will review the proof and approve or reject it manually."),
-        ("❌ اكتب مبلغًا صحيحًا أكبر من صفر.", "❌ Enter a valid amount greater than zero."),
-        ("❌ الإثبات قصير أو طويل جدًا. ابعت صورة التحويل أو إثباتًا مكتوبًا من 5 إلى 300 حرف.", "❌ The proof is too short or too long. Send a transfer image or written proof between 5 and 300 characters."),
-        ("تم استلام طلب Binance رقم #", "Binance top-up request #"),
-        ("بقيمة ", " for "),
-        ("تم إرسال الإثبات للمراجعة اليدوية، ولن يضاف الرصيد قبل موافقة الإدارة.", "The proof has been sent for manual review. Funds will not be added until approved."),
-        ("❌ اكتب تعليقًا واحدًا على الأقل، كل تعليق في سطر منفصل.", "❌ Enter at least one comment, with each comment on a separate line."),
-        ("❌ اكتب رقمًا صحيحًا", "❌ Enter a valid number"),
-        ("لأي استفسار، تواصل مع ", "For assistance, contact "),
-        ("لأي استفسار، يُرجى التواصل مع ", "For assistance, please contact "),
-        ("⏹ إنهاء المحادثة", "⏹ End conversation"),
-        ("🤖 <b>مساعد TopReach الذكي</b>", "🤖 <b>TopReach AI Assistant</b>"),
-        ("🤖 <b>أهلًا بيك في دعم TopReach الذكي</b>", "🤖 <b>Welcome to TopReach AI Support</b>"),
-        ("اكتب سؤالك أو المشكلة اللي بتواجهك، وهحاول أساعدك.", "Type your question or describe the issue you're experiencing, and I'll do my best to help."),
-        ("لو احتجت تدخل بشري تقدر تتواصل مع ", "If you need human assistance, contact "),
-        ("لإنهاء المحادثة اضغط الزر بالأسفل أو اكتب /start.", "To end the conversation, press the button below or type /start."),
-        ("اكتب سؤالك علشان أقدر أساعدك.", "Enter your question so I can help."),
-        ("❌ انت مش أدمن.", "❌ You are not an administrator."),
-        ("❌ انتهت صلاحيتك لتنفيذ هذا الإجراء. افتح لوحة الإدارة من جديد.", "❌ You are no longer authorized to perform this action. Reopen the admin panel."),
-        ("استخدم القائمة بالأسفل.", "Use the menu below."),
         ("🏠 <b>القائمة - اختر المنصة:</b>", "🏠 <b>Menu - Choose a platform:</b>"),
         ("🚀 <b>خدمات التزويد - اختر المنصة:</b>", "🚀 <b>Services - Choose a platform:</b>"),
         ("🛒 <b>المتجر فاضي</b>", "🛒 <b>The store is currently empty.</b>"),
@@ -3201,6 +3063,32 @@ def tr_text(value, lang):
         ("بحث عن خدمة", "Search Services"),
         ("اختر لغة البوت / Choose your language", "Choose your language"),
         ("🔌 قسم API", "🔌 API"),
+        ("اختار وسيلة الشحن:", "Choose a payment method:"),
+        ("عملة محفظتك:", "Wallet currency:"),
+        ("ابعت مبلغ الإيداع بعملة", "Enter the deposit amount in"),
+        ("بعد مراجعة تفاصيل الدفع داخل التطبيق.", "after reviewing the payment details in the app."),
+        ("🟡 <b>شحن عبر Binance</b>", "🟡 <b>Pay with Binance</b>"),
+        ("🌍 تحقق من دولة الحساب", "🌍 Verify account country"),
+        ("🌍 تحقق من الدولة", "🌍 Verify country"),
+        ("⬅ إلغاء", "⬅ Cancel"),
+        ("⏳ <b>طلبات معلقة:</b>", "⏳ <b>Pending orders:</b>"),
+        ("(محجوز)", "(Held)"),
+        ("مفيش طلبات.", "You have no orders yet."),
+        ("✅ <b>طلبات مكتملة:</b>", "✅ <b>Completed orders:</b>"),
+        ("👤 <b>حسابك</b>", "👤 <b>Your Account</b>"),
+        ("💱 العملة:", "💱 Currency:"),
+        ("🔒 الرصيد المحجوز:", "🔒 Held balance:"),
+        ("الأدمن فقط يقدر يضيف ويحذف مشرفين.", "Only administrators can add or remove moderators."),
+        ("حصلت مشكلة أثناء تنفيذ الطلب. حاول مرة تانية.", "Something went wrong while processing your request. Please try again."),
+        ("تعذر فتح القائمة بسبب خطأ مؤقت. حاول مرة تانية.", "The menu could not be opened due to a temporary error. Please try again."),
+        ("وصلت الصورة. لرفع إثبات Binance، ابدأ طلب الشحن أولًا من زر شحن الرصيد.", "Image received. To submit Binance payment proof, start a top-up request using Add Funds first."),
+        ("تعذر فتح نافذة تأكيد الدولة حاليًا. حاول مرة أخرى.", "The country confirmation window is currently unavailable. Please try again."),
+        ("🌍 <b>تأكيد الدولة مطلوب مرة واحدة</b>", "🌍 <b>One-time country confirmation required</b>"),
+        ("اضغط الزر لفتح نافذة التأكيد. بعد النجاح هنكمل طلبك تلقائيًا.", "Tap the button to open the confirmation window. Your request will continue automatically after confirmation."),
+        ("🌍 اضغط لفتح التحقق التلقائي، وسيتم تحديد الدولة بمجرد فتح الصفحة.", "🌍 Tap to open automatic verification. Your country will be detected when the page opens."),
+        ("اضغط الزر لفتح صفحة التحقق الآمنة.", "Tap the button to open the secure verification page."),
+        ("افتح التحقق الآمن مرة واحدة لتحديد دولة حسابك وعملة المحفظة تلقائيًا.", "Complete secure verification once to automatically set your account country and wallet currency."),
+        ("تم إنهاء محادثة الدعم الذكي. لو احتجت مساعدة تقدر تفتح الدعم مرة أخرى.", "The AI support conversation has ended. You can open Support again whenever you need help."),
         ("🆘 الدعم", "🆘 Support"),
         ("منصات أخرى", "Other Platforms"),
         ("خدمة تزويد", "Growth Service"),
@@ -3365,8 +3253,757 @@ def tr_text(value, lang):
         ("تحديث الخدمات", "Refresh Services"),
         ("تحديث الأسعار", "Update Prices"),
         ("تابعنا", "Follow us"),
+        ("وسائل Vodafone Cash وEtisalat Cash متاحة للحسابات المصرية بعد التحقق من الدولة. افتح إعداد الدولة أولًا؛ لن نعرض وسائل دفع محلية لحساب غير موثّق.", "Vodafone Cash and Etisalat Cash are available to verified Egyptian accounts only. Verify your country first; local payment methods will not be shown for unverified accounts."),
+        ("💱 <b>عملة حسابك</b>", "💱 <b>Your Account Currency</b>"),
+        ("الدولة المثبتة:", "Verified country:"),
+        ("عملة المحفظة:", "Wallet currency:"),
+        ("🔒 العملة مرتبطة بدولة الحساب ولا يمكن تغييرها يدويًا.", "🔒 Your currency is linked to your account country and cannot be changed manually."),
+        ("💱 <b>تحديد عملة الحساب</b>", "💱 <b>Set Account Currency</b>"),
+        ("لم يتم التحقق من دولة حسابك بعد. اضغط الزر لتحديد الدولة تلقائيًا من اتصالك وتثبيت عملة المحفظة.", "Your account country has not been verified yet. Tap the button to detect your country and set your wallet currency automatically."),
+        ("🌍 تحديد الدولة تلقائيًا", "🌍 Detect Country Automatically"),
+        ("🟡 <b>شحن عبر Binance</b>", "🟡 <b>Top Up with Binance</b>"),
+        ("Binance متاح للجميع، لكن يجب التحقق من دولة الحساب أولًا لتحديد عملة المحفظة الصحيحة.", "Binance is available worldwide, but verify your account country first to set the correct wallet currency."),
+        ("عملة محفظتك:", "Wallet currency:"),
+        ("أرسلت لك صورة QR الخاصة بالدفع بالأسفل. امسحها من تطبيق Binance وتأكد من ظهور الحساب HAMED_ANANY قبل التحويل.", "The Binance payment QR code is attached below. Scan it in the Binance app and make sure the account HAMED_ANANY is displayed before transferring."),
+        ("ابعت مبلغ الإيداع بعملة", "Enter the deposit amount in"),
+        ("بعد مراجعة تفاصيل الدفع داخل التطبيق.", "after reviewing the payment details in the app."),
+        ("حول على الرقم ده:", "Transfer to this number:"),
+        ("اكتب مبلغ التحويل بالجنيه المصري (EGP) بـ", "Enter the transfer amount in Egyptian pounds (EGP) using"),
+        ("🔎 ابعت اسم الخدمة بالعربي أو بالإنجليزي أو كود الخدمة للبحث.", "🔎 Send the service name in Arabic or English, or enter its service ID to search."),
+        ("👋 أهلاً بيك في TopReach", "👋 Welcome to TopReach"),
+        ("❌ اكتب مبلغًا صحيحًا أكبر من صفر.", "❌ Enter a valid amount greater than zero."),
+        ("❌ Binance UID غير صالح. ابعت أرقامًا فقط (من 5 إلى 20 رقمًا).", "❌ Invalid Binance UID. Enter 5 to 20 digits only."),
+        ("بعد التحويل ابعت صورة إيصال Binance أو اكتب إثبات العملية هنا. الإدارة هتراجع الإثبات وتوافق أو ترفض يدويًا.", "After transferring, send a Binance receipt screenshot or enter the transaction proof here. The team will review it and approve or reject it manually."),
+        ("تم إرسال الإثبات للمراجعة اليدوية، ولن يضاف الرصيد قبل موافقة الإدارة.", "Your proof has been submitted for manual review. Funds will not be added until an administrator approves it."),
+        ("المبلغ المحجوز:", "Amount held:"),
+        ("المتاح:", "Available:"),
+        ("المطلوب:", "Required:"),
+        ("عدد الخدمات:", "Services:"),
+        ("الصفحة:", "Page:"),
+        ("عدد النتائج:", "Results:"),
+        ("خدمة غير موجودة", "Service not found"),
+        ("تم استلام طلبك بالفعل", "Your order has already been received"),
+        ("لم يتم خصم الرصيد مرة أخرى.", "No additional funds were deducted."),
+        ("تم إلغاء طلبك", "Your order has been cancelled"),
+        ("وإرجاع", "and"),
+        ("إلى رصيدك.", "to your balance."),
+        ("جاري تجهيز طلبك.", "Your order is being prepared."),
+        ("تم استلام طلبك بنجاح، وجارٍ تجهيز طلبك.", "Your order has been received successfully and is being prepared."),
+        ("رصيدك مش كافي.", "You have insufficient balance."),
+        ("تعذر فتح الخدمة.", "Could not open the service."),
+        ("تعذر فتح صفحة الخدمات.", "Could not open the services page."),
+        ("تعذر فتح صفحة الأقسام.", "Could not open the categories page."),
+        ("القسم ده مخفي.", "This category is hidden."),
+        ("مفيش أقسام في المنصة دي.", "No categories are available for this platform."),
+        ("الخدمة مش موجودة أو لم تعد تدعم التعليقات المخصصة.", "This service is unavailable or no longer supports custom comments."),
+        ("الخدمة مش موجودة.", "This service is unavailable."),
+        ("الطلب انتهى.", "This order session has expired."),
+        ("ابعت التعليقات المطلوبة، كل تعليق في سطر منفصل.", "Send the requested comments, one comment per line."),
+        ("عدد سطور التعليقات هو عدد التعليقات المطلوب تنفيذها.", "The number of comment lines determines the number of comments to submit."),
+        ("اكتب الكمية", "Enter the quantity"),
+        ("عدد التعليقات الحالي:", "Current comment count:"),
+        ("تأكيد طلب التعليقات", "Confirm Comment Order"),
+        ("تأكيد الطلب", "Confirm Order"),
+        ("ابعت رابطًا يبدأ بـ https://", "Send a link starting with https://"),
+        ("ابعت المعرف أو اسم المستخدم فقط، بدون رابط أو مسافات.", "Send only the ID or username, without a link or spaces."),
+        ("❌ البيانات لا يمكن أن تكون فارغة.", "❌ This field cannot be empty."),
+        ("❌ اكتب تعليقًا واحدًا على الأقل، كل تعليق في سطر منفصل.", "❌ Enter at least one comment, with each comment on a separate line."),
+        ("❌ اكتب رقم صحيح للكمية", "❌ Enter a valid quantity."),
+        ("❌ الكمية لازم تكون من", "❌ Quantity must be between"),
+        ("تمام.", "All set."),
+        ("المنصة دي موجودة اصلا.", "This platform already exists."),
+        ("ابعت اسم الخدمة بالعربي أو بالإنجليزي أو كود الخدمة للبحث.", "Send a service name in Arabic or English, or enter its service ID to search."),
+        ("استخدم القائمة بالأسفل.", "Use the menu below."),
+        ("حصلت مشكلة أثناء تنفيذ الطلب. حاول مرة تانية.", "Something went wrong while processing your request. Please try again."),
+        ("تعذر فتح القائمة بسبب خطأ مؤقت. حاول مرة تانية.", "The menu could not be opened due to a temporary error. Please try again."),
+        ("وصلت للحد المجاني اليومي للدعم الذكي (10 رسائل). جرّب مرة أخرى غدًا أو تواصل مع", "You have reached the daily free AI support limit (10 messages). Try again tomorrow or contact"),
+        ("تعذر إرسال صورة QR المطابقة لإعدادات Binance. تم إيقاف طلب الشحن؛ لم يتم تسجيل أي عملية. راجع إعدادات UID وصورة QR.", "The Binance QR code does not match the configured UID. The top-up was stopped and no transaction was registered. Check the UID and QR settings."),
+        ("تم إنهاء محادثة الدعم الذكي. لو احتجت مساعدة تقدر تفتح الدعم مرة أخرى.", "The AI support conversation has ended. You can open Support again whenever you need help."),
         ("الدعم الفني", "Technical Support"),
+        ("🌍 لازم نتحقق من دولة حسابك الأول قبل عرض الخدمات أو الرصيد أو استخدام API، علشان نحدد العملة الصحيحة.", "🌍 Please verify your account country first so we can set the correct currency before showing services, balance, or API access."),
+        ("🌍 لازم نتحقق من دولة حسابك الأول علشان نحدد عملة المحفظة والسعر الصحيح.", "🌍 Please verify your account country first to set your wallet currency and correct prices."),
+        ("🌍 تحقق من دولة الحساب", "🌍 Verify account country"),
+        ("ℹ️ وسائل الدفع المحلية للمصريين فقط", "ℹ️ Local payment methods are available to Egyptian users only"),
+        ("اختار وسيلة الشحن:", "Choose a top-up method:"),
+        ("🛒 <b>المتجر فاضي</b>", "🛒 <b>The store is empty</b>"),
+        ("🚀 <b>خدمات التزويد - اختر المنصة:</b>", "🚀 <b>Services - Choose a platform:</b>"),
+        ("🏠 <b>القائمة - اختر المنصة:</b>", "🏠 <b>Menu - Choose a platform:</b>"),
+        ("🔎 ابعت اسم الخدمة بالعربي أو بالإنجليزي أو كود الخدمة للبحث.", "🔎 Send a service name in Arabic or English, or enter the service ID to search."),
+        ("💱 العملة:", "💱 Currency:"),
+        ("تقدر تشتري بيه أي خدمة من خدمات التزويد", "You can use your balance to purchase any available service."),
+        ("⏳ <b>طلبات معلقة:</b>", "⏳ <b>Pending orders:</b>"),
+        ("(محجوز)", "(Held)"),
+        ("📦 مفيش طلبات.", "📦 You have no orders yet."),
+        ("✅ <b>طلبات مكتملة:</b>", "✅ <b>Completed orders:</b>"),
+        ("🌐 <b>تابع TopReach على منصاتنا الرسمية:</b>", "🌐 <b>Follow TopReach on our official channels:</b>"),
+        ("اختر المنصة لفتح صفحتنا الرسمية.", "Choose a platform to visit our official page."),
+        ("✈️ قناة Telegram الرسمية", "✈️ Official Telegram Channel"),
+        ("📘 صفحة Facebook الرسمية", "📘 Official Facebook Page"),
+        ("🤖 <b>أهلًا بيك في دعم TopReach الذكي</b>", "🤖 <b>Welcome to TopReach AI Support</b>"),
+        ("اكتب سؤالك أو المشكلة اللي بتواجهك، وهحاول أساعدك.", "Describe your question or issue and I will do my best to help."),
+        ("لو احتجت تدخل بشري تقدر تتواصل مع", "If you need human assistance, contact"),
+        ("لإنهاء المحادثة اضغط الزر بالأسفل أو اكتب /start.", "To end this conversation, tap the button below or type /start."),
+        ("⏹ إنهاء المحادثة", "⏹ End Conversation"),
+        ("وصلت للحد المجاني اليومي للدعم الذكي (10 رسائل). جرّب مرة أخرى غدًا أو تواصل مع", "You have reached the daily free AI support limit (10 messages). Try again tomorrow or contact"),
+        ("⚠️ خدمة الدعم الذكي غير مهيأة حاليًا. تقدر تتواصل مع الدعم البشري:", "⚠️ AI support is not configured right now. You can contact human support:"),
+        ("⚠️ مش قادر أوصل لخدمة الدعم الذكي حاليًا. حاول بعد قليل أو تواصل مع", "⚠️ AI support is temporarily unavailable. Please try again later or contact"),
+        ("⚠️ حصلت مشكلة أثناء تجهيز الرد. تقدر تتواصل مع", "⚠️ An error occurred while preparing the reply. You can contact"),
+        ("وصلت للحد المجاني اليومي للدعم الذكي", "You have reached the daily free AI support limit"),
+        ("🌍 <b>التحقق من دولة الحساب</b>", "🌍 <b>Account country verification</b>"),
+        ("اضغط الزر لفتح صفحة التحقق الآمنة.", "Tap the button to open the secure verification page."),
+        ("فتح التحقق", "Open Verification"),
+        ("⬅ رجوع", "⬅ Back"),
+        ("⬅ القائمة الرئيسية", "⬅ Main Menu"),
+        ("⬅ المنصات", "⬅ Platforms"),
+        ("⬅ الأقسام", "⬅ Categories"),
+        ("مفيش أقسام في المنصة دي.", "No categories are available for this platform."),
+        ("القسم غير موجود أو لم تعد به خدمات متاحة.", "This category does not exist or no longer has available services."),
+        ("تعذر فتح صفحة الأقسام.", "Could not open the categories page."),
+        ("تعذر فتح صفحة الخدمات.", "Could not open the services page."),
+        ("تعذر فتح الخدمة.", "Could not open the service."),
+        ("القسم ده مخفي.", "This category is hidden."),
+        ("الخدمة لم تعد متاحة.", "This service is no longer available."),
+        ("الخدمة مش موجودة.", "This service is not available."),
+        ("الطلب انتهى.", "This order session has expired."),
+        ("رصيدك مش كافي.", "You have insufficient balance."),
+        ("المتاح:", "Available:"),
+        ("المطلوب:", "Required:"),
+        ("لم يتم إنشاء الطلب أو حجز الرصيد. قاعدة البيانات رفضت العملية لحماية رصيدك. حاول مرة أخرى.", "The order was not created and no funds were held. The database rejected the operation to protect your balance. Please try again."),
+        ("تم استلام طلبك بالفعل، ولم يتم خصم الرصيد مرة أخرى.", "Your order has already been received. No additional funds were deducted."),
+        ("تم استلام طلبك", "Your order has been received"),
+        ("وجارٍ تجهيز طلبك.", "and is being prepared."),
+        ("المبلغ المحجوز:", "Amount held:"),
+        ("قيد التنفيذ الآن.", "is now processing."),
+        ("تعذر تأكيد بدء التنفيذ حاليًا. طلبك قيد المراجعة، ورصيدك ما زال محجوزًا لحين تحديث الحالة.", "We could not confirm processing yet. Your order is under review and the funds remain held until its status is updated."),
+        ("اتلغى الطلب.", "The order was cancelled."),
+        ("اكتب سؤالك علشان أقدر أساعدك.", "Please enter your question so I can help."),
+        ("وصلت للحد المجاني اليومي للدعم الذكي (10 رسائل). جرّب مرة أخرى غدًا أو تواصل مع", "You have reached the daily free AI support limit (10 messages). Try again tomorrow or contact"),
+        ("حصلت مشكلة أثناء تنفيذ الطلب. حاول مرة تانية.", "Something went wrong while processing your request. Please try again."),
+        ("تعذر فتح القائمة بسبب خطأ مؤقت. حاول مرة تانية.", "The menu could not be opened due to a temporary error. Please try again."),
+        ("استخدم القائمة بالأسفل.", "Use the menu below."),
+        ("المبلغ:", "Amount:"),
+        ("بعد التحويل ابعت صورة إيصال Binance أو اكتب إثبات العملية هنا. الإدارة هتراجع الإثبات وتوافق أو ترفض يدويًا.", "After transferring, send a Binance receipt screenshot or enter the transaction proof here. The team will review it and approve or reject it manually."),
+        ("تم إرسال الإثبات للمراجعة اليدوية، ولن يضاف الرصيد قبل موافقة الإدارة.", "Your proof has been submitted for manual review. Funds will not be added until an administrator approves it."),
+        ("طلب الشحن مسجل بالفعل.", "Your top-up request has already been registered."),
+        ("الإثبات مسجل بالفعل أو تعذر تسجيل الطلب. لم يتم إنشاء طلب مكرر.", "This proof has already been submitted or the request could not be registered. No duplicate request was created."),
+        ("الإثبات قصير أو طويل جدًا. ابعت صورة التحويل أو إثباتًا مكتوبًا من 5 إلى 300 حرف.", "The proof is too short or too long. Send a transfer screenshot or written proof between 5 and 300 characters."),
+        ("تحقق الدولة غير صالح أو انتهت صلاحيته. أعد التحقق قبل الشحن.", "Your country verification is invalid or expired. Please verify again before adding funds."),
+        ("تحقق الدولة غير صالح. أعد التحقق قبل الشحن.", "Your country verification is invalid. Please verify again before adding funds."),
+        ("تعذر إرسال صورة QR الآن. لم يتم بدء التحويل؛ حاول مرة أخرى لاحقًا.", "The QR image could not be sent. No transfer was started. Please try again later."),
+        ("حول على الرقم ده:", "Transfer to this number:"),
+        ("اكتب مبلغ التحويل بالجنيه المصري (EGP) بـ", "Enter the transfer amount in Egyptian pounds (EGP) using"),
+        ("الطلب انتهى.", "This order session has expired."),
+        ("البيانات لا يمكن أن تكون فارغة.", "The input cannot be empty."),
+        ("الرابط غير صحيح. ابعت رابطًا يبدأ بـ https://", "The link is invalid. Send a link starting with https://"),
+        ("ابعت المعرف أو اسم المستخدم فقط، بدون رابط أو مسافات.", "Send only the ID or username, without a link or spaces."),
+        ("ابعت التعليقات المطلوبة، كل تعليق في سطر منفصل.", "Send the requested comments, one comment per line."),
+        ("عدد سطور التعليقات هو عدد التعليقات المطلوب تنفيذها.", "The number of comment lines determines how many comments will be submitted."),
+        ("تمام.", "All set."),
+        ("اكتب الكمية", "Enter the quantity"),
+        ("عدد التعليقات لازم يكون من", "The number of comments must be between"),
+        ("عدد التعليقات الحالي:", "Current comment count:"),
+        ("تأكيد طلب التعليقات", "Confirm Comment Order"),
+        ("تأكيد الطلب", "Confirm Order"),
+        ("الرابط:", "Link:"),
+        ("الكمية:", "Quantity:"),
+        ("الإجمالي:", "Total:"),
+        ("تأكيد", "Confirm"),
+        ("إلغاء", "Cancel"),
+        ("اكتب رقم صحيح للكمية", "Enter a valid quantity."),
+        ("الكمية لازم تكون من", "Quantity must be between"),
+        ("المعرف", "ID"),
+        ("ابعت مبلغ أكبر من صفر", "Enter an amount greater than zero"),
+        ("اكتب مبلغًا صحيحًا أكبر من صفر.", "Enter a valid amount greater than zero."),
+        ("طلب الشحن", "Top-up request"),
+        ("تم استلام بيانات عملية الدفع بنجاح!", "Your payment details have been received successfully!"),
+        ("جاري مراجعة التحويل والتأكد من استلام المبلغ.", "Your transfer is being reviewed and receipt of funds is being verified."),
+        ("سيتم تنفيذ طلبك بعد تأكيد الدفع من فريق TopReach.", "Your request will be processed after TopReach confirms the payment."),
+        ("شكراً لثقتك بنا", "Thank you for choosing TopReach"),
+        ("لأي استفسار، تواصل مع", "For any questions, contact"),
+        ("أرسل", "Send"),
+        ("ابعت", "Send"),
+        ("اكتب", "Enter"),
+        ("الصفحة:", "Page:"),
+        ("عدد الخدمات:", "Services:"),
+        ("عدد النتائج:", "Results:"),
+        ("السابق", "Previous"),
+        ("التالي", "Next"),
+        ("منصة أخرى", "Other Platforms"),
+        ("منصات أخرى", "Other Platforms"),
+        ("خدمات متنوعة", "Other Services"),
+        ("متابعين", "Followers"),
+        ("مشاهدات", "Views"),
+        ("لايكات", "Likes"),
+        ("إعجابات", "Likes"),
+        ("تعليقات", "Comments"),
+        ("مشاركات", "Shares"),
+        ("أعضاء", "Members"),
+        ("بث مباشر", "Live Streaming"),
+        ("مشاهدات الريلز", "Reels Views"),
+        ("خدمات أخرى", "Other Services"),
+        ("قيد الانتظار", "Pending"),
+        ("قيد التنفيذ", "Processing"),
+        ("مكتملة", "Completed"),
+        ("ملغاة", "Cancelled"),
+        ("مرفوضة", "Rejected"),
+        ("مسترد", "Refunded"),
+        ("غير متاح", "Unavailable"),
+        ("غير محدد", "Not specified"),
+        ("مفيش", "No"),
+        ("مش موجود", "Not found"),
+        ("مش متاح", "Unavailable"),
+        ("حاول مرة تانية", "Please try again"),
+        ("حاول لاحقًا", "Please try again later"),
+        ("إدارة الشحن", "Top-up management"),
+        ("إدارة الطلبات", "Order management"),
+        ("إدارة المنتجات", "Product management"),
+        ("إدارة المنصات", "Platform management"),
+        ("لوحة الأدمن", "Admin panel"),
+        ("لوحة الإدارة", "Admin panel"),
+        ("المورد", "Supplier"),
+        ("إعدادات المورد", "Supplier settings"),
+        ("جاري", "Processing"),
+        ("تم بنجاح", "Successfully completed"),
+        ("تم حفظ", "Saved"),
+        ("تم تحديث", "Updated"),
+        ("تم استلام", "Received"),
+        ("تم إلغاء", "Cancelled"),
+        ("تم حذف", "Deleted"),
+        ("خطأ", "Error"),
+        ("الطلب غير موجود", "Order not found"),
+        ("المنصة دي موجودة اصلا.", "This platform already exists."),
+        ("الخدمة مش موجودة أو لم تعد تدعم التعليقات المخصصة.", "This service is unavailable or no longer supports custom comments."),
+        ("الخدمة غير موجودة.", "Service not found."),
+        ("المفتاح هيتخزن في قاعدة بيانات البوت، ومش هيظهر في الرسائل بعد الحفظ.", "The key will be stored in the bot database and will not be displayed in messages after saving."),
+        ("سعر التحويل غير منطقي. اكتب قيمة أكبر من صفر.", "The exchange rate is invalid. Enter a value greater than zero."),
+        ("التكلفة لا يمكن أن تكون سالبة.", "Cost cannot be negative."),
+        ("اكتب رقم صحيح.", "Enter a valid number."),
+        ("اكتب رقم أكبر من صفر", "Enter a number greater than zero"),
+        ("العملية مسجلة بالفعل", "This transaction is already registered"),
+        ("تعذر تسجيل", "Could not register"),
+        ("تم حفظ التغييرات بنجاح", "Changes saved successfully"),
+        ("تم إنهاء محادثة الدعم الذكي. لو احتجت مساعدة تقدر تفتح الدعم مرة أخرى.", "The AI support conversation has ended. You can open Support again whenever you need help."),
         ("تواصل معنا", "Contact us"),
+        ("لحظة واحدة وجرب تاني", "One moment, please try again."),
+        ("أكد الدولة مرة واحدة للمتابعة", "Confirm your country once to continue."),
+        ("تأكيد الدولة والمتابعة", "Confirm country and continue"),
+        ("فتح التحقق", "Open verification"),
+        ("فتح طلبات الشحن", "Open top-up requests"),
+        ("غير مسموح. إدارة الشحن متاحة للمشرفين المصرح لهم فقط.", "Not allowed. Top-up management is restricted to authorized moderators."),
+        ("غير مسموح. إدارة الطلبات متاحة للمشرفين المصرح لهم فقط.", "Not allowed. Order management is restricted to authorized moderators."),
+        ("صفحة تحديد الدولة غير متاحة حاليًا. حاول لاحقًا.", "The country selection page is currently unavailable. Please try again later."),
+        ("جاري فتح صفحة تحديد الدولة...", "Opening the country selection page..."),
+        ("التحقق التلقائي لم يُفعّل بعد. يلزم ضبط رابط Mini App الآمن في إعدادات النشر.", "Automatic verification is not enabled yet. Configure the secure Mini App URL in deployment settings."),
+        ("التحقق من دولة الحساب", "Account country verification"),
+        ("افتح التحقق الآمن مرة واحدة لتحديد دولة حسابك وعملة المحفظة تلقائيًا.", "Complete secure verification once to automatically set your account country and wallet currency."),
+        ("تم إنهاء محادثة الدعم الذكي. لو احتجت مساعدة تقدر تفتح الدعم مرة أخرى.", "The AI support conversation has ended. You can open Support again whenever you need help."),
+        ("الخاصية دي متاحة للأدمن الرئيسي فقط.", "This feature is available to the primary administrator only."),
+        ("فيه حملة إرسال قائمة بالفعل. كمّلها أو أوقفها أولاً.", "A broadcast campaign is already active. Resume it or stop it first."),
+        ("رسالة جماعية", "Broadcast message"),
+        ("ابعت نص الرسالة اللي عايز توصل لكل مستخدمي البوت. تقدر تضيف إيموجي وروابط.", "Send the message you want delivered to all bot users. You can include emojis and links."),
+        ("مفيش رسالة جاهزة للإرسال. ابدأ من جديد من لوحة الأدمن.", "There is no message ready to send. Start again from the admin panel."),
+        ("مفيش مستخدمين مسجلين في البوت.", "There are no registered bot users."),
+        ("مفيش حملة إرسال متوقفة أو معلقة.", "There is no paused or pending broadcast campaign."),
+        ("تم إيقاف الحملة.", "The campaign has been stopped."),
+        ("تم إرسالها إلى:", "Sent to:"),
+        ("لم يتم إرسالها إلى:", "Not sent to:"),
+        ("تم إلغاء الرسالة الجماعية قبل إرسالها.", "The broadcast was canceled before sending."),
+        ("إعدادات الدفع متاحة للأدمن الرئيسي فقط.", "Payment settings are available to the primary administrator only."),
+        ("إعدادات وسائل الدفع", "Payment method settings"),
+        ("Binance UID الحالي:", "Current Binance UID:"),
+        ("غير محدد", "Not set"),
+        ("معرّف الاستقبال محفوظ في إعدادات الدفع ويمكن تغييره لاحقًا. اعتماد أي شحن سيظل يدويًا بعد التحقق من وصول الأموال.", "The receiving ID is saved in payment settings and can be changed later. All top-ups will continue to require manual approval after funds are verified."),
+        ("تغيير Binance UID", "Change Binance UID"),
+        ("ابعت Binance UID الجديد (أرقام فقط). تنبيه: صورة QR الحالية مرتبطة بالـ UID 443417596؛ تغيير UID سيوقف إرسال QR إلى أن تُحدّث الصورة المطابقة.", "Send the new Binance UID (numbers only). Note: the current QR image is linked to UID 443417596. Changing the UID will stop QR delivery until the matching image is updated."),
+        ("العملة لا يمكن تغييرها يدويًا. سيتم تحديدها تلقائيًا حسب دولة الحساب بعد التحقق من الموقع.", "Currency cannot be changed manually. It is set automatically based on your account country after location verification."),
+        ("تم تغيير اللغة إلى العربية.", "Language changed to Arabic."),
+        ("إعدادات المورد متاحة لمالك البوت فقط.", "Supplier settings are available to the bot owner only."),
+        ("انت مش أدمن.", "You are not an administrator."),
+        ("ما عندكش صلاحية الطلبات.", "You do not have permission to manage orders."),
+        ("ما عندكش صلاحية الشحن.", "You do not have permission to manage top-ups."),
+        ("ما عندكش صلاحية المنتجات.", "You do not have permission to manage services."),
+        ("ما عندكش صلاحية المنصات.", "You do not have permission to manage platforms."),
+        ("ما عندكش صلاحية المستخدمين.", "You do not have permission to manage users."),
+        ("ما عندكش صلاحية البحث.", "You do not have permission to search."),
+        ("الاستعادة متاحة للأدمن الرئيسي فقط.", "Database restore is available to the primary administrator only."),
+        ("استعادة نسخة قاعدة البيانات", "Restore database backup"),
+        ("ابعت ملف النسخة الاحتياطية الأصلي بصيغة JSON هنا في المحادثة.", "Send the original JSON backup file in this chat."),
+        ("سيتم فحص الملف أولًا، ولن تتغير أي بيانات قبل تأكيدك.", "The file will be validated first. No data will change until you confirm."),
+        ("تم إلغاء الاستعادة. قاعدة البيانات الحالية لم تتغير.", "Restore canceled. The current database has not been changed."),
+        ("النسخ الاحتياطي متاح للأدمن الرئيسي فقط.", "Backups are available to the primary administrator only."),
+        ("اتصال قاعدة البيانات غير متاح حاليًا. لم يتم إنشاء نسخة احتياطية.", "The database connection is currently unavailable. No backup was created."),
+        ("عدد مفاتيح البيانات:", "Data keys:"),
+        ("حجم الملف:", "File size:"),
+        ("يحتوي الملف على بيانات تشغيل حساسة، فاحتفظ به في مكان خاص ولا ترسله لأي شخص.", "This file contains sensitive operational data. Keep it private and do not share it."),
+        ("تعذر إنشاء النسخة الاحتياطية أو إرسالها. لم يتم تغيير أي بيانات. راجع سجلات Vercel.", "Could not create or send the backup. No data was changed. Check the Vercel logs."),
+        ("مستخدمو API", "API users"),
+        ("اضغط على المستخدم لتفعيل أو إيقاف مفتاحه.", "Select a user to enable or disable their API key."),
+        ("المستخدم لم ينشئ مفتاح API بعد.", "The user has not created an API key yet."),
+        ("تم تفعيل", "Enabled"),
+        ("تم إيقاف", "Disabled"),
+        ("لديك مفتاح API بالفعل. لتغييره يجب تأكيد إلغاء المفتاح الحالي أولًا.", "You already have an API key. To change it, first confirm revoking the current key."),
+        ("المفتاح القديم غير قابل للاسترجاع لأنه أُنشئ قبل تحديث النظام. يمكنك إنشاء مفتاح بديل؛ المفتاح القديم سيتوقف بعد التأكيد.", "The old key cannot be recovered because it was created before the system update. You can create a replacement; the old key will stop working after confirmation."),
+        ("تأكيد تغيير مفتاح API", "Confirm API key rotation"),
+        ("سيتم إلغاء المفتاح الحالي فورًا، وأي موقع يستخدمه سيفقد الاتصال حتى تضع المفتاح الجديد. هل تريد المتابعة؟", "The current key will be revoked immediately. Any website using it will lose access until you install the new key. Continue?"),
+        ("نعم، غيّر المفتاح", "Yes, change the key"),
+        ("لا، احتفظ بالمفتاح الحالي", "No, keep the current key"),
+        ("تم إيقاف API لحسابك من الإدارة. تواصل مع الدعم لإعادة تفعيله.", "API access has been disabled by an administrator. Contact Support to have it re-enabled."),
+        ("تم حفظ مفتاح API في حسابك. يمكنك الرجوع للقسم في أي وقت لعرضه أو نسخه.", "Your API key has been saved. Return to this section at any time to view or copy it."),
+        ("وسائل الدفع المحلية للمصريين فقط", "Local payment methods are available to Egyptian users only"),
+        ("المتجر فاضي", "The store is empty"),
+        ("العملة:", "Currency:"),
+        ("تقدر تشتري بيه أي خدمة من خدمات التزويد", "You can use your balance to purchase any available service."),
+        ("المشرفين:", "Moderators:"),
+        ("الأدمن فقط يقدر يضيف ويحذف مشرفين.", "Only the administrator can add or remove moderators."),
+        ("ابعت ID المشرف الجديد:", "Send the new moderator's Telegram ID:"),
+        ("جيبه من @userinfobot", "You can get it from @userinfobot"),
+        ("المشرف مش موجود.", "Moderator not found."),
+        ("الصلاحيات:", "Permissions:"),
+        ("حذف المشرف", "Remove moderator"),
+        ("اختار صلاحيات المشرف", "Choose moderator permissions for"),
+        ("دوس على الصلاحية عشان تفعلها أو تلغيها، وبعدين دوس حفظ.", "Tap a permission to enable or disable it, then tap Save."),
+        ("حصلت مشكلة، ابدأ من جديد.", "Something went wrong. Please start again."),
+        ("تم مسح بيانات المتجر فقط. أرصدة العملاء وسجل الطلبات والشحنات محفوظة.", "Only the store data was cleared. Customer balances, orders, and top-ups were preserved."),
+        ("إدارة المنصات", "Platform management"),
+        ("إدارة المنتجات - اختر المنصة:", "Service management - choose a platform:"),
+        ("اختر الخدمة لعرض تفاصيلها وإعداداتها", "Choose a service to view its details and settings"),
+        ("القسم لم يعد موجودًا. افتح المنصة من جديد.", "This category no longer exists. Reopen the platform."),
+        ("رجوع للمنصة", "Back to platform"),
+        ("الخدمة مش موجودة.", "Service not found."),
+        ("تكلفة المورد لكل 1000:", "Supplier cost per 1,000:"),
+        ("بيانات الطلب:", "Order input:"),
+        ("معرف / اسم مستخدم", "ID / Username"),
+        ("رابط", "Link"),
+        ("الحالة:", "Status:"),
+        ("تم تغيير بيانات الطلب إلى:", "Order input changed to:"),
+        ("تم إخفاء", "Hidden"),
+        ("تم إظهار", "Shown"),
+        ("تم حذف", "Deleted"),
+        ("ابعت السعر الجديد لكل 1000:", "Send the new price per 1,000:"),
+        ("ابعت تكلفة المورد لكل 1000 بالجنيه (اكتب 0 لو غير محددة):", "Send the supplier cost per 1,000 in EGP (enter 0 if unknown):"),
+        ("ابعت وصف الإدارة الذي تريد عرضه للعملاء (حد أقصى 500 حرف).", "Send the admin description to display to customers (maximum 500 characters)."),
+        ("لمسح وصف الإدارة والعودة لوصف المورد/النص البديل، ابعت علامة - فقط:", "To clear the admin description and return to the supplier description or fallback, send a single hyphen (-):"),
+        ("مفيش طلبات مسجلة.", "No orders have been recorded."),
+        ("إدارة الطلبات", "Order management"),
+        ("اختر الحالة لعرض طلباتها:", "Choose a status to view its orders:"),
+        ("حالة غير معروفة.", "Unknown status."),
+        ("عدد الطلبات:", "Number of orders:"),
+        ("اختر طلبًا لعرض تفاصيله:", "Choose an order to view its details:"),
+        ("الطلب غير موجود.", "Order not found."),
+        ("تم إرسال الطلب للمورد / قيد التنفيذ", "Submitted to supplier / processing"),
+        ("إلغاء + رد الرصيد", "Cancel + refund balance"),
+        ("تأكيد بدء التنفيذ", "Confirm processing start"),
+        ("استعلام حالة الطلب من المورد", "Check order status with supplier"),
+        ("رد رصيد العميل بعد إلغاء المورد", "Refund customer after supplier cancellation"),
+        ("اكتمل التنفيذ وتسجيل التكلفة", "Mark completed and record cost"),
+        ("نتيجة إرسال الطلب للمورد غير مؤكدة. راجع لوحة SMMXServer قبل تغيير الحالة أو رد الرصيد؛ المبلغ سيظل محجوزًا.", "Supplier submission is unconfirmed. Check the SMMXServer panel before changing the status or issuing a refund; funds will remain on hold."),
+        ("تعذر تحديث حالة الطلب بسبب مشكلة في قاعدة البيانات. لم يتم تأكيد التغيير.", "Could not update the order status due to a database error. The change was not confirmed."),
+        ("لا يمكن تأكيد التنفيذ قبل التأكد من تسجيل الطلب لدى المورد.", "Processing cannot be confirmed until the supplier confirms that the order was registered."),
+        ("لا يمكن تغيير حالة الطلب؛ ربما تمت معالجته بالفعل.", "The order status cannot be changed; it may already have been processed."),
+        ("الطلب غير موجود أو لم يعد متاحًا.", "Order not found or no longer available."),
+        ("تعذر تحديث حالة الطلب.", "Could not update the order status."),
+        ("طلبك", "Your order"),
+        ("قيد التنفيذ الآن.", "is now processing."),
+        ("تم تحديث الطلب إلى قيد التنفيذ.", "Order status updated to processing."),
+        ("لا يوجد طلب API قيد التنفيذ برقم مورد صالح.", "There is no processing API order with a valid supplier order ID."),
+        ("هذا الطلب تابع للمورد السابق. لن نرسل رقمه إلى SMMXServer؛ راجع الطلب من لوحة المورد القديم.", "This order belongs to the previous supplier. Its ID will not be sent to SMMXServer; check it in the previous supplier's panel."),
+        ("تعذر حفظ حالة المورد في قاعدة البيانات. لم يتم تغيير التسوية المالية.", "Could not save the supplier status to the database. No wallet settlement was changed."),
+        ("المورد أكد اكتمال الطلب، لكن لم يرسل تكلفة فعلية ولا توجد تكلفة تقديرية محفوظة. ابعت التكلفة الفعلية بالجنيه لتسوية الطلب بأمان.", "The supplier marked the order complete but provided no actual cost, and no estimated cost is saved. Send the actual cost in EGP to settle the order safely."),
+        ("المورد أفاد باكتمال التنفيذ، لكن تسوية المحفظة لم تتم. الطلب لم يُغلق ماليًا؛ راجع السجل قبل أي إجراء.", "The supplier reported completion, but wallet settlement failed. The order is not financially closed; review the ledger before taking action."),
+        ("جارٍ مراجعة الكمية المنفذة وتسوية الرصيد المتبقي.", "The delivered quantity and remaining balance are being reviewed."),
+        ("إعادة الاستعلام", "Refresh status"),
+        ("الطلب ليس قيد التنفيذ.", "The order is not processing."),
+        ("ابعت رقم الطلب الذي أعطاه لك المورد للطلب", "Send the supplier's order ID for order"),
+        ("ابعت التكلفة الفعلية التي دفعتها للمورد للطلب", "Send the actual amount paid to the supplier for order"),
+        ("اكتب 0 إذا لم تدفع تكلفة.", "Enter 0 if you did not pay a cost."),
+        ("الطلب غير قابل للاسترداد أو تمت معالجته.", "This order cannot be refunded or has already been processed."),
+        ("لا يمكن رد الرصيد الآن؛ نتيجة الإرسال للمورد غير مؤكدة وقد يكون الطلب وصل بالفعل. راجع سجل SMMXServer أولًا وسجّل نتيجة مؤكدة قبل أي استرداد.", "A refund cannot be issued yet because supplier submission is unconfirmed and the order may have been received. Check SMMXServer and confirm the outcome before refunding."),
+        ("لا يمكن رد رصيد العميل الآن: طلب المورد ما زال قائمًا، والتوثيق الذي أرسلته لا يحتوي على عملية إلغاء للطلب. استعلم عن الحالة أولًا أو راجع المورد يدويًا.", "The customer cannot be refunded yet: the supplier order is still active, and the evidence provided does not show a cancellation. Check the status or contact the supplier first."),
+        ("لم يتم الاسترداد. العملية لم تُنفذ لحماية الرصيد", "No refund was issued. The operation was blocked to protect the balance"),
+        ("تم الإلغاء وإرجاع الرصيد.", "Order canceled and balance refunded."),
+        ("ابعت API Key الخاص بـ SMMXServer هنا.", "Send your SMMXServer API key here."),
+        ("المفتاح هيتخزن في قاعدة بيانات البوت، ومش هيظهر في الرسائل بعد الحفظ.", "The key will be stored in the bot database and will not be shown in messages after saving."),
+        ("ابعت سعر تحويل 1 دولار أمريكي إلى الجنيه المصري.", "Send the USD-to-EGP exchange rate."),
+        ("سيتم إيقاف التحديث التلقائي والاعتماد على السعر الذي تدخله.", "Automatic updates will be disabled and the rate you enter will be used."),
+        ("تم تفعيل تحديث سعر الدولار تلقائيًا.", "Automatic USD exchange-rate updates enabled."),
+        ("لم ينجح جلب السعر الآن:", "Could not retrieve the rate right now:"),
+        ("سيتم الاحتفاظ بآخر سعر محفوظ والمحاولة مرة أخرى عند فتح الإعدادات.", "The last saved rate will be kept and another attempt will be made when settings are opened."),
+        ("الاتصال ناجح.", "Connection successful."),
+        ("فشل الاختبار:", "Test failed:"),
+        ("استجابة الخدمات ليست قائمة بالشكل المتوقع.", "The services response is not in the expected list format."),
+        ("المورد لم يرجع خدمات بحدود min/max صحيحة؛ لم يتم استبدال القائمة القديمة.", "The supplier did not return services with valid min/max limits; the existing list was not replaced."),
+        ("لم نحذف أو نحدّث أي منتج لحماية المتجر.", "No services were deleted or updated to protect the store."),
+        ("تم تحديث المتجر تلقائيًا:", "Store updated automatically:"),
+        ("خدمات جديدة:", "New services:"),
+        ("خدمات تم تحديث بياناتها/تفعيلها:", "Services updated/reactivated:"),
+        ("أسعار تم تحديثها:", "Prices updated:"),
+        ("خدمات حذفها المورد وتم حذفها من المتجر:", "Supplier-removed services deleted from the store:"),
+        ("طلبات معلقة أُلغيت واستُردت:", "Pending orders canceled and refunded:"),
+        ("خدمات مستبعدة لبيانات غير صالحة:", "Services skipped due to invalid data:"),
+        ("تم حفظ القائمة، لكن لم تتم مزامنة الأسعار والمنتجات لأن سعر الدولار غير مضبوط.", "The list was saved, but prices and services were not synchronized because the USD exchange rate is not configured."),
+        ("لم يتم العثور على حقول وصف نصية في عينة الاستجابة", "No text description fields were found in the response sample"),
+        ("لا توجد مفاتيح ظاهرة", "No visible keys"),
+        ("تشخيص وصف المورد (أسماء الحقول فقط):", "Supplier description diagnostics (field names only):"),
+        ("الخدمات المفحوصة:", "Services inspected:"),
+        ("خدمات بها وصف قابل للقراءة:", "Services with readable descriptions:"),
+        ("مسارات حقول الوصف المكتشفة:", "Detected description field paths:"),
+        ("مفاتيح أول خدمة:", "First service keys:"),
+        ("تعذر جلب الخدمات:", "Could not fetch services:"),
+        ("حدّث سعر الدولار أولًا حتى تُحسب تكلفة وسعر بيع الخدمات بالجنيه بشكل صحيح.", "Update the USD exchange rate first so supplier costs and EGP selling prices can be calculated correctly."),
+        ("جاري جلب قائمة SMMXServer الحية ومطابقة أكوادها قبل إعادة بناء المتجر...", "Fetching the live SMMXServer catalog and validating service IDs before rebuilding the store..."),
+        ("من فضلك انتظر حتى تظهر نتيجة العملية.", "Please wait for the operation to finish."),
+        ("تم جلب", "Fetched"),
+        ("خدمة مباشرة من المورد.", "live services from the supplier."),
+        ("جاري إعادة بناء المتجر باستخدام أكواد المورد الأصلية فقط...", "Rebuilding the store using only original supplier service IDs..."),
+        ("تم بناء المتجر من قائمة المورد الحية", "Store rebuilt from the live supplier catalog"),
+        ("تم جلب القائمة من SMMXServer مباشرة قبل الاستيراد.", "The catalog was fetched directly from SMMXServer before import."),
+        ("خدمات المورد الصالحة:", "Valid supplier services:"),
+        ("منتجات جديدة:", "New services:"),
+        ("أكواد المنتجات المستوردة المطابقة للقائمة الحية:", "Imported service IDs matching the live catalog:"),
+        ("أكواد غير مطابقة:", "Mismatched IDs:"),
+        ("التسعير:", "Pricing:"),
+        ("العميل العادي =", "Regular customer ="),
+        ("موزع API =", "API reseller ="),
+        ("الأنواع غير المدعومة تظل مخفية.", "Unsupported service types remain hidden."),
+        ("لم يتم المساس بحسابات العملاء أو الأرصدة أو الطلبات السابقة.", "Customer accounts, balances, and previous orders were not changed."),
+        ("فشل الاستيراد من القائمة الحية:", "Live catalog import failed:"),
+        ("لم يتم تأكيد اكتمال العملية. لم يتم اعتماد أكواد غير متطابقة.", "The operation was not confirmed as complete. No mismatched IDs were accepted."),
+        ("غير مسموح.", "Not allowed."),
+        ("تقرير مطابقة الخدمات", "Service matching report"),
+        ("الخدمات المحلية غير المربوطة:", "Unlinked local services:"),
+        ("اختر خدمة لعرض أفضل 3 مرشحين من المورد. لا يتم أي ربط تلقائي من هذه الشاشة.", "Choose a service to view the top 3 supplier matches. No automatic linking is performed from this screen."),
+        ("الخدمة المحلية غير موجودة أو مرتبطة بالفعل بالمورد الجديد.", "The local service was not found or is already linked to the new supplier."),
+        ("لم تظهر مرشحات مطابقة في كتالوج المورد.", "No matching candidates were found in the supplier catalog."),
+        ("إجمالي خدمات المورد:", "Total supplier services:"),
+        ("خدمات غير مرتبطة:", "Unlinked services:"),
+        ("خدمات على فيسبوك أو منصتها غير محددة:", "Facebook services or services with an unknown platform:"),
+        ("مرشحات تبدو خاصة بالمتابعين:", "Potential follower-service matches:"),
+        ("خدمات لها سعر صالح:", "Services with a valid price:"),
+        ("أمثلة من كتالوج المورد:", "Examples from the supplier catalog:"),
+        ("حدّث قائمة خدمات المورد من إعداداته، ثم أعد فتح التقرير.", "Refresh the supplier catalog in settings, then reopen this report."),
+        ("غير محددة", "Not specified"),
+        ("تأكيد ربط الخدمة", "Confirm service linking"),
+        ("المحلية:", "Local service:"),
+        ("المورد:", "Supplier:"),
+        ("معرف المورد:", "Supplier ID:"),
+        ("التكلفة:", "Cost:"),
+        ("سعر العميل بعد الربط:", "Customer price after linking:"),
+        ("هل تؤكد الربط؟", "Confirm this link?"),
+        ("تعذر العثور على الخدمة أو أنها مرتبطة بالفعل بالمورد الجديد.", "The service could not be found or is already linked to the new supplier."),
+        ("المرشح لم يعد متاحًا أو لا يطابق المنصة. أعد فتح التقرير.", "The candidate is no longer available or does not match the platform. Reopen the report."),
+        ("حدد سعر الدولار من إعدادات المورد أولًا.", "Set the USD exchange rate in supplier settings first."),
+        ("تعذر الربط: الخدمة غير متاحة أو مرتبطة بالفعل.", "Could not link: the service is unavailable or already linked."),
+        ("لا يمكن الربط قبل تحديد سعر الدولار والتأكد من بيانات المورد.", "Linking is unavailable until the USD rate is set and supplier data is verified."),
+        ("تم الربط بنجاح", "Successfully linked"),
+        ("تم الربط بنجاح", "Successfully linked"),
+        ("الخدمة غير موجودة في القائمة المحفوظة.", "Service not found in the saved catalog."),
+        ("التصنيف:", "Category:"),
+        ("النوع:", "Type:"),
+        ("سعر المورد:", "Supplier price:"),
+        ("التكلفة التقريبية:", "Estimated cost:"),
+        ("حدد سعر الدولار أولاً لحساب التكلفة بالجنيه.", "Set the USD rate first to calculate the cost in EGP."),
+        ("المورد لم يرسل وصفًا لهذه الخدمة", "The supplier did not provide a description for this service"),
+        ("الحدود:", "Limits:"),
+        ("خدمة المورد غير موجودة.", "Supplier service not found."),
+        ("ربط خدمة موجودة", "Link an existing service"),
+        ("خدمة المورد:", "Supplier service:"),
+        ("اختار الخدمة الموجودة في متجرك لربطها بها. سيتم تحديث سعرها حسب تكلفة المورد + 3 جنيه لكل 1000.", "Choose the existing store service to link. Its price will be updated to supplier cost + 3 EGP per 1,000."),
+        ("الخدمات المتاحة:", "Available services:"),
+        ("بيانات الربط غير مكتملة.", "Linking data is incomplete."),
+        ("تعذر العثور على خدمة المورد أو الخدمة المحلية.", "Could not find the supplier service or local service."),
+        ("الخدمة المحلية مرتبطة بالفعل بالمورد الجديد.", "The local service is already linked to the new supplier."),
+        ("خدمة المورد دي مربوطة بالفعل بخدمة أخرى في متجرك.", "This supplier service is already linked to another service in your store."),
+        ("تم ربط الخدمة بنجاح", "Service linked successfully"),
+        ("خدمة متجرك:", "Your store service:"),
+        ("سعر البيع الجديد:", "New selling price:"),
+        ("أصبح بإمكان API حساب سعر الموزع من تكلفة المورد، ويمكن إرسال الطلب للمورد عند تفعيل الوضع التلقائي.", "The API can now calculate reseller pricing from supplier cost and submit orders to the supplier when automatic mode is enabled."),
+        ("استيراد الخدمة:", "Import service:"),
+        ("ابعت سعر البيع الذي سيظهر للعميل لكل 1000 بالجنيه المصري.", "Enter the customer selling price per 1,000 in EGP."),
+        ("لا يمكن تفعيل التلقائي قبل إضافة المفتاح، ونجاح اختبار الاتصال، وتحديد سعر الدولار.", "Automatic mode requires an API key, a successful connection test, and a configured USD exchange rate."),
+        ("تم اختيار الوضع التلقائي.", "Automatic mode selected."),
+        ("تنبيه: لن تُرسل إلا الخدمات التي تم استيرادها وربطها بمعرف مورد. اختبر على طلب صغير أولاً، وتأكد من وجود رصيد كافٍ لدى المورد.", "Note: only imported services linked to a supplier ID will be submitted. Test with a small order first and ensure the supplier has sufficient balance."),
+        ("تم تفعيل الوضع اليدوي.", "Manual mode enabled."),
+        ("تقارير TopReach", "TopReach Reports"),
+        ("الطلبات المكتملة:", "Completed orders:"),
+        ("المبيعات:", "Sales:"),
+        ("ما يعادلها بالجنيه وقت تسجيل الطلبات:", "EGP equivalent at the time orders were placed:"),
+        ("تكاليف الموردين:", "Supplier costs:"),
+        ("الربح المحقق:", "Realized profit:"),
+        ("المحجوز:", "Held:"),
+        ("ما يعادله بالجنيه:", "EGP equivalent:"),
+        ("المسترد:", "Refunded:"),
+        ("الأرباح قبل رسوم الدفع والتشغيل.", "Profit is shown before payment and operating fees."),
+        ("مفيش شحن معلق.", "There are no pending top-ups."),
+        ("صورة إثبات مرفقة", "Proof image attached"),
+        ("إثبات:", "Proof:"),
+        ("غير مرفق", "Not attached"),
+        ("تعليق العميل:", "Customer note:"),
+        ("إثبات تحويل Binance لطلب", "Binance transfer proof for request"),
+        ("راجع بيانات التحويل وتأكد من استلام المبلغ فعليًا قبل الاعتماد:", "Review the transfer details and verify that the funds were received before approving:"),
+        ("رقم طلب الشحن غير صالح.", "Invalid top-up request ID."),
+        ("تمت معالجة طلب الشحن مسبقًا أو تعذر العثور عليه. لم يتم إضافة أي رصيد.", "This top-up was already processed or could not be found. No balance was added."),
+        ("تمت معالجة طلب الشحن مسبقًا أو تعذر العثور عليه.", "This top-up was already processed or could not be found."),
+        ("تعذر اعتماد الشحن بسبب مشكلة في قاعدة البيانات. لم يتم تأكيد العملية؛ راجع الطلب قبل إعادة المحاولة.", "Could not approve the top-up due to a database error. The operation was not confirmed; review the request before retrying."),
+        ("تعذر رفض الطلب بسبب مشكلة في قاعدة البيانات. حاول مرة أخرى بعد فحص حالة الطلب.", "Could not reject the request due to a database error. Check its status before trying again."),
+        ("ابعت ID المستخدم:", "Send the user ID:"),
+        ("ابعت اسم الخدمة:", "Send the service name:"),
+        ("ابدأ البحث من جديد.", "Start a new search."),
+        ("الخدمة لم تعد متاحة.", "This service is no longer available."),
+        ("تعذر فتح صفحة الأقسام.", "Could not open the categories page."),
+        ("مفيش أقسام في المنصة دي.", "There are no categories on this platform."),
+        ("القسم غير موجود أو لم تعد به خدمات متاحة.", "This category was not found or no longer has available services."),
+        ("تعذر فتح صفحة الخدمات.", "Could not open the services page."),
+        ("القسم ده مخفي.", "This category is hidden."),
+        ("تعذر فتح الخدمة.", "Could not open the service."),
+        ("لازم نتحقق من دولة حسابك الأول علشان نحدد عملة المحفظة والسعر الصحيح.", "Verify your account country first to determine the correct wallet currency and pricing."),
+        ("رصيدك مش كافي.", "Insufficient balance."),
+        ("المتاح:", "Available:"),
+        ("المطلوب:", "Required:"),
+        ("لم يتم إنشاء الطلب أو حجز الرصيد. قاعدة البيانات رفضت العملية لحماية رصيدك. حاول مرة أخرى.", "The order was not created and no funds were reserved. The database rejected the operation to protect your balance. Please try again."),
+        ("تم استلامه بالفعل، ولم يتم خصم الرصيد مرة أخرى.", "has already been received; no additional balance was deducted."),
+        ("تم استلام طلبك", "Your order has been received"),
+        ("بنجاح، وجارٍ تجهيز طلبك.", "successfully and is being prepared."),
+        ("المبلغ المحجوز:", "Amount held:"),
+        ("معرف خدمة المورد غير موجود في أحدث قائمة SMMXServer. تم إيقاف الإرسال لحماية الطلب.", "The supplier service ID is missing from the latest SMMXServer catalog. Submission was stopped to protect your order."),
+        ("استجابة المورد لم تتضمن رقم الطلب.", "The supplier response did not include an order ID."),
+        ("استجابة غير متوقعة من المورد.", "Unexpected response from supplier."),
+        ("تعذر تأكيد بدء التنفيذ حاليًا. طلبك قيد المراجعة، ورصيدك ما زال محجوزًا لحين تحديث الحالة.", "We could not confirm processing yet. Your order is under review and your funds remain on hold until the status is updated."),
+        ("اتلغى الطلب.", "Order canceled."),
+        ("استخدم القائمة بالأسفل.", "Use the menu below."),
+        ("الرسالة لا يمكن أن تكون فارغة. ابعت نص الرسالة.", "The message cannot be empty. Send the message text."),
+        ("الرسالة طويلة جدًا. الحد الأقصى 4000 حرف.", "The message is too long. Maximum length is 4,000 characters."),
+        ("معاينة الرسالة الجماعية", "Broadcast preview"),
+        ("عدد المستخدمين المستهدفين حاليًا:", "Current target users:"),
+        ("هل تؤكد بدء الإرسال؟", "Confirm starting the broadcast?"),
+        ("ابعت ID أرقام بس.", "Send a numeric ID only."),
+        ("ده ID الأدمن نفسه.", "That is the administrator's own ID."),
+        ("ابعت كود خدمة صحيح.", "Send a valid service ID."),
+        ("مفيش خدمة بالكود", "No service found with ID"),
+        ("بحث بكود خدمة آخر", "Search another service ID"),
+        ("بحث بكود آخر", "Search another ID"),
+        ("كود المتجر:", "Store ID:"),
+        ("كود المورد:", "Supplier ID:"),
+        ("غير مربوط", "Not linked"),
+        ("نتائج البحث عن", "Search results for"),
+        ("اختار الخدمة لفتح إعداداتها:", "Choose a service to open its settings:"),
+        ("اكتب رقم صحيح.", "Enter a valid number."),
+        ("مفيش طلب أو شحن برقم", "No order or top-up found with ID"),
+        ("المنصة دي موجودة اصلا.", "This platform already exists."),
+        ("ابعت ايموجي المنصة:", "Send the platform emoji:"),
+        ("اتضافت منصة:", "Platform added:"),
+        ("اتعدلت من", "Changed from"),
+        ("لـ", "to"),
+        ("اتعدل الايموجي لـ", "Platform emoji changed to"),
+        ("اكتب رقم أكبر من صفر", "Enter a number greater than zero"),
+        ("التكلفة لا يمكن أن تكون سالبة.", "Cost cannot be negative."),
+        ("تم حذف وصف الإدارة والعودة لوصف المورد/النص البديل.", "Admin description cleared. The supplier description or fallback will be used."),
+        ("مفيش مستخدم", "User not found"),
+        ("المفتاح يبدو غير صحيح. ابعت API Key كما نسخته من لوحة المورد.", "The key appears invalid. Send the API key exactly as copied from the supplier panel."),
+        ("تم حفظ API Key. المفتاح لن يظهر في المحادثة مرة أخرى. ارجع للوحة الأدمن واختبر الاتصال.", "API key saved. It will not be shown in this chat again. Return to the admin panel and test the connection."),
+        ("اكتب سعرًا رقميًا مثل 50.00", "Enter a numeric rate, e.g. 50.00"),
+        ("سعر التحويل غير منطقي. اكتب قيمة أكبر من صفر.", "Invalid exchange rate. Enter a value greater than zero."),
+        ("تم حفظ سعر الدولار:", "USD exchange rate saved:"),
+        ("اكتب سعر بيع أكبر من صفر بالجنيه لكل 1000.", "Enter a selling price greater than zero in EGP per 1,000."),
+        ("لم يتم استيراد الخدمة: معرفها غير موجود في أحدث قائمة خدمات جرى جلبها من SMMXServer. حدّث القائمة ثم أعد المحاولة.", "Service not imported: its ID is missing from the latest SMMXServer catalog. Refresh the catalog and try again."),
+        ("حدود الخدمة في قائمة المورد غير صالحة. لم يتم استيرادها.", "The service has invalid limits in the supplier catalog and was not imported."),
+        ("الخدمة دي مربوطة بالفعل بمتجرك.", "This service is already linked to your store."),
+        ("تم استيراد وربط الخدمة (مخفية لحين المراجعة):", "Service imported and linked (hidden pending review):"),
+        ("سعر البيع:", "Selling price:"),
+        ("تكلفة المورد التقديرية:", "Estimated supplier cost:"),
+        ("الطلب غير موجود أو تمت معالجته.", "Order not found or already processed."),
+        ("رقم طلب المورد غير صحيح.", "Invalid supplier order ID."),
+        ("تعذر حفظ رقم المورد في قاعدة البيانات. لم يتم تأكيد التحديث.", "Could not save the supplier order ID to the database. The update was not confirmed."),
+        ("لم يتم حفظ رقم المورد", "Supplier order ID was not saved"),
+        ("تم حفظ رقم طلب المورد للطلب", "Supplier order ID saved for order"),
+        ("اكتب تكلفة صحيحة بالجنيه.", "Enter a valid cost in EGP."),
+        ("لم يتم إكمال التسوية المالية. لم يتم تغيير حالة الطلب أو فك الحجز", "Financial settlement was not completed. The order status and held balance were not changed"),
+        ("اكتب مبلغ أكبر من صفر", "Enter an amount greater than zero"),
+        ("حول", "Transfer"),
+        ("جنيه مصري", "Egyptian pounds"),
+        ("على الرقم ده:", "to this number:"),
+        ("بعد ما تحول، هتجيلك رسالة فيها رقم العملية، انسخه وابعته هنا:", "After transferring, you will receive a transaction reference. Copy it and send it here:"),
+        ("ابعت رقم العملية بشكل صحيح (من 5 إلى 100 حرف).", "Send a valid transaction reference (5 to 100 characters)."),
+        ("رقم العملية مسجل بالفعل أو تعذر تسجيل طلب الشحن. لم يتم إنشاء طلب مكرر.", "This transaction reference is already registered or the top-up could not be recorded. No duplicate request was created."),
+        ("طلب الشحن", "Top-up request"),
+        ("مسجل بالفعل ولم يتم إنشاء طلب جديد.", "is already registered; no new request was created."),
+        ("تم استلام بيانات عملية الدفع بنجاح!", "Your payment details have been received!"),
+        ("جاري مراجعة التحويل والتأكد من استلام المبلغ.", "Your transfer is being reviewed and verified."),
+        ("سيتم تنفيذ طلبك بعد تأكيد الدفع من فريق TopReach.", "Your order will be processed after TopReach confirms the payment."),
+        ("شكراً لثقتك بنا", "Thank you for choosing us"),
+        ("لأي استفسار، تواصل مع ", "For any inquiries, contact "),
+        ("البيانات لا يمكن أن تكون فارغة.", "The input cannot be empty."),
+        ("الرابط غير صحيح. ابعت رابطًا يبدأ بـ https://", "Invalid link. Send a URL starting with https://"),
+        ("ابعت المعرف أو اسم المستخدم فقط، بدون رابط أو مسافات.", "Send only the ID or username, without a link or spaces."),
+        ("ابعت التعليقات المطلوبة، كل تعليق في سطر منفصل.", "Send the requested comments, one comment per line."),
+        ("عدد سطور التعليقات هو عدد التعليقات المطلوب تنفيذها.", "The number of lines equals the number of comments to be submitted."),
+        ("اكتب الكمية", "Enter the quantity"),
+        ("عدد التعليقات لازم يكون من", "The number of comments must be between"),
+        ("عدد التعليقات الحالي:", "Current number of comments:"),
+        ("تأكيد طلب التعليقات", "Confirm comments order"),
+        ("التعليقات:", "Comments:"),
+        ("اكتب رقم صحيح للكمية", "Enter a valid quantity"),
+        ("الكمية لازم تكون من", "Quantity must be between"),
+        ("المعرف", "ID"),
+        ("اتضافت منصة جديدة", "New platform added"),
+        ("ابعت اسم المنصة بالانجليزي؟ مثال:", "Send the platform name in English. Example:"),
+        ("ابعت اسم القسم؟ مثال: متابعين / لايكات / مشاهدات", "Send the category name. Example: Followers / Likes / Views"),
+        ("ابعت السعر لكل 1000:", "Send the price per 1,000:"),
+        ("ابعت أقل كمية؟ مثال:", "Send the minimum quantity. Example:"),
+        ("ابعت أكبر كمية؟ مثال:", "Send the maximum quantity. Example:"),
+        ("ابعت الوصف:", "Send the description:"),
+        ("ابعت تكلفة المورد لكل 1000 بالجنيه (اكتب 0 لو لسه مش عارف):", "Send supplier cost per 1,000 in EGP (enter 0 if unknown):"),
+        ("المورد: يدوي", "Supplier: Manual"),
+        ("الطلب انتهى.", "The order has expired."),
+        ("الخدمة مش موجودة أو لم تعد تدعم التعليقات المخصصة.", "The service was not found or no longer supports custom comments."),
+        ("اكتب تعليقًا واحدًا على الأقل، كل تعليق في سطر منفصل.", "Enter at least one comment, with each comment on a separate line."),
+        ("تمام.", "Great."),
+        ("تأكيد الطلب", "Confirm order"),
+        ("كمية:", "Quantity:"),
+        ("اتحفظت الخدمة", "Service saved"),
+        ("تمت إضافة", "Added"),
+        ("تم رفض طلب شحنك", "Your top-up request was rejected"),
+        ("إدارة المورد - SMMXServer", "Supplier Management - SMMXServer"),
+        ("محفوظ", "Saved"),
+        ("غير مضاف", "Not added"),
+        ("تم الاختبار", "Tested"),
+        ("لم يتم الاختبار بعد", "Not tested yet"),
+        ("رصيد المورد:", "Supplier balance:"),
+        ("تلقائي يومي (سعر السوق)", "Daily automatic (market rate)"),
+        ("يدوي", "Manual"),
+        ("غير متاح", "Unavailable"),
+        ("سعر الدولار بالجنيه:", "USD exchange rate in EGP:"),
+        ("غير محدد", "Not set"),
+        ("آخر تحديث لسعر الصرف:", "Last exchange-rate update:"),
+        ("المصدر:", "Source:"),
+        ("حالة الاتصال:", "Connection status:"),
+        ("تسعير البوت:", "Bot pricing:"),
+        ("تكلفة المورد + 3 ج / 1000", "Supplier cost + 3 EGP / 1,000"),
+        ("تكلفة المورد + 2 ج / 1000", "Supplier cost + 2 EGP / 1,000"),
+        ("وضع التشغيل الحالي:", "Current operating mode:"),
+        ("تلقائي", "Automatic"),
+        ("ملحوظة: اختبار الاتصال وجلب الخدمات لا يرسلان أي طلبات شراء. خدمات المورد غير Default تظل مخفية لحين دعم حقول إدخالها بشكل صحيح.", "Note: connection tests and service imports do not place orders. Non-Default supplier services remain hidden until their input fields are supported."),
+        ("إضافة / تغيير API Key", "Add / Change API Key"),
+        ("اختبار الاتصال والرصيد", "Test Connection & Balance"),
+        ("جلب خدمات المورد", "Fetch Supplier Services"),
+        ("استيراد كل الخدمات تلقائيًا", "Import All Services Automatically"),
+        ("تقرير مطابقة الخدمات غير المربوطة", "Unlinked Service Matching Report"),
+        ("تفعيل / تحديث سعر الدولار تلقائيًا", "Enable / Refresh Automatic USD Rate"),
+        ("تحديد سعر الدولار يدويًا", "Set USD Rate Manually"),
+        ("تشغيل يدوي", "Manual Mode"),
+        ("تشغيل تلقائي", "Automatic Mode"),
+        ("إعدادات المورد", "Supplier Settings"),
+        ("إجمالي الخدمات المحفوظة:", "Saved services:"),
+        ("اختر خدمة لعرض تفاصيلها وربطها بمتجرك.", "Choose a service to view its details and link it to your store."),
+        ("لوحة الأدمن", "Admin Panel"),
+        ("إدارة المستخدمين", "User Management"),
+        ("المستخدمين:", "Users:"),
+        ("طلبات معلقة:", "Pending orders:"),
+        ("شحن معلق:", "Pending top-ups:"),
+        ("إجمالي الخدمات:", "Total services:"),
+        ("لوحة الإدارة", "Admin Dashboard"),
+        ("إدارة المشرفين", "Moderator Management"),
+        ("إضافة مشرف", "Add Moderator"),
+        ("حفظ المشرف", "Save Moderator"),
+        ("إلغاء", "Cancel"),
+        ("إخفاء", "Hide"),
+        ("إظهار", "Show"),
+        ("السابق", "Previous"),
+        ("التالي", "Next"),
+        ("المنصات", "Platforms"),
+        ("الأقسام", "Categories"),
+        ("بحث جديد", "New Search"),
+        ("نتائج البحث", "Search Results"),
+        ("رجوع", "Back"),
+        ("تفاصيل خدمة المورد", "Supplier Service Details"),
+        ("قائمة الخدمات", "Services List"),
+        ("قائمة المورد", "Supplier List"),
+        ("إجمالي السعر", "Total Price"),
+        ("سعر البيع", "Selling Price"),
+        ("تكلفة المورد", "Supplier Cost"),
+        ("إعدادات الدفع", "Payment Settings"),
+        ("إدارة الشحن", "Top-up Management"),
+        ("إدارة الطلبات", "Order Management"),
+        ("إدارة المنتجات", "Service Management"),
+        ("إدارة المنصات", "Platform Management"),
+        ("حالة الطلب", "Order Status"),
+        ("قيد الانتظار", "Pending"),
+        ("قيد التنفيذ", "Processing"),
+        ("مكتملة", "Completed"),
+        ("ملغاة / مرفوضة", "Canceled / Rejected"),
+        ("كل الطلبات", "All Orders"),
+        ("طلبات قيد الانتظار", "Pending Orders"),
+        ("الطلبات قيد التنفيذ", "Processing Orders"),
+        ("الطلبات المكتملة", "Completed Orders"),
+        ("الطلبات الملغاة / المرفوضة", "Canceled / Rejected Orders"),
+        ("انتظار", "Waiting"),
+        ("تنفيذ", "Processing"),
+        ("مكتمل", "Completed"),
+        ("مسترد", "Refunded"),
+        ("مسترد لحذف الخدمة", "Refunded because service was removed"),
+        ("ملغى", "Canceled"),
+        ("مرفوض", "Rejected"),
+        ("فشل", "Failed"),
+        ("لا توجد أقسام", "No categories"),
+        ("لا توجد خدمات", "No services"),
+        ("عدد الخدمات:", "Number of services:"),
+        ("عدد المستخدمين:", "Number of users:"),
+        ("لا توجد طلبات مسجلة في السجلات المتاحة.", "No orders are recorded in the available history."),
+        ("بيانات موثوقة للعميل الحالي فقط (للقراءة فقط):", "Verified information for the current customer only (read-only):"),
+        ("الرصيد المتاح:", "Available balance:"),
+        ("الرصيد المحجوز:", "Held balance:"),
+        ("طلبات العميل الأخيرة:", "Recent customer orders:"),
+        ("طلب معلق #", "Pending order #"),
+        ("الخدمة:", "Service:"),
+        ("الإجمالي:", "Total:"),
+        ("الحالة:", "Status:"),
+        ("غير محددة", "Not specified"),
+        ("غير محدد", "Not specified"),
+        ("مساعد TopReach الذكي", "TopReach AI Assistant"),
+        ("خدمة الدعم الذكي غير مهيأة حاليًا. تقدر تتواصل مع الدعم البشري:", "AI support is not configured right now. You can contact human support:"),
+        ("اكتب سؤالك علشان أقدر أساعدك.", "Please enter your question so I can help."),
+        ("الرسالة طويلة. اختصر سؤالك في 2000 حرف كحد أقصى.", "Your message is too long. Keep it under 2,000 characters."),
+        ("وصلت للحد المجاني اليومي للدعم الذكي (10 رسائل). جرّب مرة أخرى غدًا أو تواصل مع ", "You have reached the daily free AI support limit (10 messages). Try again tomorrow or contact "),
+        ("خدمة الذكاء الاصطناعي وصلت مؤقتًا لحد الاستخدام المجاني. حاول بعد قليل أو تواصل مع ", "The AI service has temporarily reached its free usage limit. Try again shortly or contact "),
+        ("مش قادر أوصل لخدمة الدعم الذكي حاليًا. حاول بعد قليل أو تواصل مع ", "I cannot reach AI support right now. Please try again shortly or contact "),
+        ("حصلت مشكلة أثناء تجهيز الرد. تقدر تتواصل مع ", "An error occurred while preparing the reply. You can contact "),
+        ("إنهاء المحادثة", "End Conversation"),
+        ("إنهاء محادثة الدعم", "End Support Conversation"),
+        ("تأكيد الدولة مطلوب مرة واحدة", "One-time country confirmation required"),
+        ("العملة الصحيحة", "the correct currency"),
+        ("التحقق الآمن", "secure verification"),
+        ("تحديد الدولة تلقائيًا", "Detect country automatically"),
+        ("عملة المحفظة", "wallet currency"),
+        ("تواصل مع الدعم", "Contact Support"),
+        ("الدعم البشري", "human support"),
+        ("الطلب غير موجود أو تمت معالجته.", "Order not found or already processed."),
+        ("تم تحديث الطلب إلى قيد التنفيذ.", "Order updated to processing."),
+        ("تكلفة المورد لكل 1000:", "Supplier cost per 1,000:"),
+        ("سعر العميل الجديد:", "New customer price:"),
+        ("سعر البيع الجديد:", "New selling price:"),
+        ("الحد:", "Limits:"),
+        ("الكمية:", "Quantity:"),
+        ("الرابط:", "Link:"),
+        ("ملاحظات هامة:", "Important Notes:"),
+        ("وصف الخدمة:", "Service Description:"),
+        ("نوع بيانات الطلب:", "Order input type:"),
+        ("تعليق العميل:", "Customer note:"),
+        ("طريقة الدفع:", "Payment method:"),
+        ("كود العملية:", "Transaction reference:"),
+        ("رقم طلب الشحن:", "Top-up request ID:"),
+        ("المبلغ:", "Amount:"),
+        ("من:", "From:"),
+        ("العميل:", "Customer:"),
+        ("الطريقة:", "Method:"),
+        ("افتح طلبات الشحن للمراجعة", "Open top-ups for review"),
+        ("فتح طلبات الشحن للمراجعة", "Open top-ups for review"),
+        ("طلب تزويد جديد", "New service order"),
+        ("طلب تلقائي", "Automatic order"),
+        ("أُرسل إلى SMMXServer.", "was submitted to SMMXServer."),
+        ("سبب:", "Reason:"),
+        ("راجع الطلب في لوحة الأدمن وحالة المورد قبل إعادة الإرسال.", "Review the order in the admin panel and check the supplier status before resubmitting."),
+        ("الخدمة غير مدعومة تلقائيًا", "This service is not supported for automatic processing"),
+        ("الطلب محفوظ للتنفيذ اليدوي.", "The order has been saved for manual processing."),
+        ("لم تتم إضافة أي رصيد. لو شايف إن فيه خطأ، تواصل مع الدعم.", "No balance was added. If you believe this is an error, contact Support."),
     ]
     out = value
     # Complete English rendering for the customer-facing service card.
@@ -3445,10 +4082,12 @@ def customer_bottom_keyboard(uid):
     return {"keyboard": rows, "resize_keyboard": True, "is_persistent": True}
 
 def language_menu(cid):
-    send(cid, "🌐 <b>اختر لغة البوت / Choose your language</b>",
-         [[{"text":"🇪🇬 العربية","callback_data":"lang_set:ar"},
-           {"text":"🇬🇧 English","callback_data":"lang_set:en"}],
-          [{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]])
+    en = user_lang(str(cid)) == "en"
+    title = "🌐 <b>Choose your language</b>" if en else "🌐 <b>اختر لغة البوت</b>"
+    rows = [[{"text":"🇪🇬 Arabic" if en else "🇪🇬 العربية","callback_data":"lang_set:ar"},
+             {"text":"🇬🇧 English" if en else "🇬🇧 الإنجليزية","callback_data":"lang_set:en"}],
+            [{"text":"⬅ Main menu" if en else "⬅ القائمة الرئيسية","callback_data":"menu_home"}]]
+    send(cid, title, rows)
 
 def service_provider_kind(s):
     raw = str(s.get("provider_type", s.get("api_type", "Default")) or "Default").strip().lower()
@@ -3562,7 +4201,20 @@ def service_card(s, uid=None):
     lang = user_lang(uid) if uid is not None else "ar"
     display_name = provider_display_name(s, lang)
     display_sub = provider_display_sub(s, lang)
+    if lang == "ar" and desc and re.search(r"[A-Za-z]", desc):
+        # Supplier descriptions are commonly English-only; never leak them into Arabic UI.
+        desc = "خدمة تزويد متاحة عبر TopReach."
+    if lang == "en" and desc and re.search(r"[\u0600-\u06FF]", desc):
+        # Never leak Arabic admin/provider descriptions into English UI.
+        desc = "Growth service available through TopReach."
     display_desc = tr_text(desc or ("Growth service available through TopReach." if lang == "en" else "خدمة تزويد متاحة عبر TopReach."), lang)
+    display_platform = tr_text(ar_platform(s["platform"]), lang)
+    if lang == "en" and re.search(r"[\u0600-\u06FF]", display_platform):
+        display_platform = canonical_platform(s["platform"]) if re.search(r"[A-Za-z]", str(s.get("platform") or "")) else "Other Platforms"
+    if lang == "ar" and re.search(r"[A-Za-z]", display_platform):
+        display_platform = ar_service_text(display_platform)
+        if re.search(r"[A-Za-z]", display_platform):
+            display_platform = "منصات أخرى"
     if lang == "en":
         en_code = f"🆔 <b>Service ID:</b> <code>{esc(service_code)}</code>\n" if verified_provider_code else ""
         en_avg = f"⏱ <b>Average completion time:</b> {esc(tr_text(average_time, 'en'))}\n" if average_time else ""
@@ -3578,9 +4230,21 @@ def service_card(s, uid=None):
                 "• If you encounter any issues, contact our support team for assistance.\n"
                 "• Do not order content for private accounts or links. Such orders will not be processed and may not be eligible for a refund.\n\n"
                 f"For any inquiries, please contact {support_link()}.")
-    return f"━━━━━━━━━━━━━━\n{plat_emoji(s['platform'])} <b>{esc(s['name'])}</b>\n━━━━━━━━━━━━━━\n\n{code_line}📱 <b>المنصة:</b> {esc(ar_platform(s['platform']))}\n📂 <b>القسم:</b> {esc(s.get('sub', ''))}\n💰 <b>السعر لكل 1000:</b> {esc(shown_price)}\n📊 <b>الحد:</b> من {esc(s.get('min', 1))} لـ {esc(s.get('max', 100000))}\n{average_time_line}\n\n{queue_note}\n\n📝 <b>الوصف:</b>\n{esc(desc or "خدمة تزويد متاحة عبر TopReach.")}\n\n⚠ تأكد من صحة الرابط قبل الطلب.\n\n📌 <b>ملاحظات هامة:</b>\n• لا تقم بتقديم طلب آخر على نفس الرابط حتى يتم إكمال الطلب الحالي بالكامل.\n• إذا واجهت أي مشاكل، يرجى الاتصال بفريق الدعم لدينا للحصول على المساعدة.\n• لا تطلب محتوىً لحسابات خاصة أو روابط خاصة. لن تتم معالجة طلبات المحتوى الخاص، وقد لا تكون مؤهلة للاسترداد.\n\nلأي استفسار، يُرجى التواصل مع {support_link()}."
+    return f"━━━━━━━━━━━━━━\n{plat_emoji(s['platform'])} <b>{esc(display_name)}</b>\n━━━━━━━━━━━━━━\n\n{code_line}📱 <b>المنصة:</b> {esc(display_platform)}\n📂 <b>القسم:</b> {esc(display_sub)}\n💰 <b>السعر لكل 1000:</b> {esc(shown_price)}\n📊 <b>الحد:</b> من {esc(s.get('min', 1))} لـ {esc(s.get('max', 100000))}\n{average_time_line}\n\n{queue_note}\n\n📝 <b>الوصف:</b>\n{esc(display_desc)}\n\n⚠ تأكد من صحة الرابط قبل الطلب.\n\n📌 <b>ملاحظات هامة:</b>\n• لا تقم بتقديم طلب آخر على نفس الرابط حتى يتم إكمال الطلب الحالي بالكامل.\n• إذا واجهت أي مشاكل، يرجى الاتصال بفريق الدعم لدينا للحصول على المساعدة.\n• لا تطلب محتوىً لحسابات خاصة أو روابط خاصة. لن تتم معالجة طلبات المحتوى الخاص، وقد لا تكون مؤهلة للاسترداد.\n\nلأي استفسار، يُرجى التواصل مع {support_link()}."
+def localized_platform_label(platform, lang="ar"):
+    canonical = canonical_platform(platform)
+    if lang == "en":
+        if canonical in PLAT_EMOJI:
+            return canonical
+        translated = tr_text(ar_platform(platform), "en")
+        return translated if not re.search(r"[\u0600-\u06FF]", translated) else "Other Platforms"
+    label = ar_platform(platform)
+    if re.search(r"[A-Za-z]", label):
+        label = ar_service_text(label)
+    return label if not re.search(r"[A-Za-z]", label) else "منصات أخرى"
+
 @log_slow("platform_menu_build")
-def plats_kb(prefix="plat:"):
+def plats_kb(prefix="plat:", lang="ar"):
     kb = []; row = []
     services = get_services()
     counts = {}
@@ -3614,7 +4278,7 @@ def plats_kb(prefix="plat:"):
             cnt = all_count
         # Telegram sizes inline buttons from their text; add balanced
         # em-space padding so the two-column grid uses more of the message width.
-        button_label = f"{plat_emoji(p)} {ar_platform(p)} ({cnt})"
+        button_label = f"{plat_emoji(p)} {localized_platform_label(p, lang)} ({cnt})"
         row.append({"text": button_label, "callback_data": f"{prefix}{p}"})
         if len(row) == 2:
             kb.append(row)
@@ -3623,9 +4287,10 @@ def plats_kb(prefix="plat:"):
         kb.append(row)
     return kb
 
-def admin_products_page(page=0):
+def admin_products_page(page=0, uid=None):
     # Paginate platform buttons in the admin product manager, two platforms per row.
-    all_rows = plats_kb("mplat:")
+    lang = user_lang(str(uid)) if uid is not None else "ar"
+    all_rows = plats_kb("mplat:", lang)
     per_page = 8
     total_pages = max(1, (len(all_rows) + per_page - 1) // per_page)
     page = max(0, min(int(page), total_pages - 1))
@@ -3641,9 +4306,10 @@ def admin_products_page(page=0):
     kb.append([{"text": "⬅ لوحة الأدمن", "callback_data": "admin_back"}])
     return kb
 
-def customer_plats_page(page=0):
+def customer_plats_page(page=0, uid=None):
     # Keep the customer platform menu short enough to fit on a phone screen.
-    all_rows = plats_kb()
+    lang = user_lang(str(uid)) if uid is not None else "ar"
+    all_rows = plats_kb(lang=lang)
     per_page = 8
     total_pages = max(1, (len(all_rows) + per_page - 1) // per_page)
     page = max(0, min(int(page), total_pages - 1))
@@ -3752,12 +4418,27 @@ def customer_service_search_page(uid, cid, query, page=0, edit_mid=None):
     else:
         edit(cid, edit_mid, body, kb)
 
+def localized_catalog_text(value, lang="ar", fallback=None):
+    raw = str(value or "").strip()
+    if lang == "en":
+        shown = tr_text(raw, "en")
+        if re.search(r"[\u0600-\u06FF]", shown):
+            return fallback or "Other Services"
+        return shown or (fallback or "Other Services")
+    shown = ar_service_text(raw) if re.search(r"[A-Za-z]", raw) else raw
+    if re.search(r"[A-Za-z]", shown):
+        return fallback or "خدمات متنوعة"
+    return shown or (fallback or "خدمات متنوعة")
+
 def provider_display_sub(item, lang="ar"):
     """Return a localized label without changing stored category/callback keys."""
     if lang != "en":
-        return str(item.get("sub") or "خدمات متنوعة")
+        raw_sub = str(item.get("sub") or "خدمات متنوعة")
+        localized = ar_service_text(raw_sub) if re.search(r"[A-Za-z]", raw_sub) else raw_sub
+        return "خدمات متنوعة" if re.search(r"[A-Za-z]", localized) else localized
     if item.get("supplier") != "smmxserver":
-        return tr_text(str(item.get("sub") or "Other Services"), "en")
+        localized = tr_text(str(item.get("sub") or "Other Services"), "en")
+        return "Other Services" if re.search(r"[\u0600-\u06FF]", localized) else localized
     raw_name = str(item.get("supplier_provider_name") or item.get("name") or "")
     raw_category = str(item.get("supplier_provider_category") or "")
     raw_type = str(item.get("provider_type") or "")
@@ -3786,14 +4467,24 @@ def provider_display_sub(item, lang="ar"):
         candidate = candidate.split("|", 1)[1].strip()
     if not candidate or candidate.lower() in ("default", "services", "other", "others"):
         candidate = raw_type if raw_type and raw_type.lower() != "default" else ""
-    return candidate[:40] if candidate else "Other Services"
+    if re.search(r"[\u0600-\u06FF]", candidate):
+        candidate = tr_text(candidate, "en")
+    return candidate[:40] if candidate and not re.search(r"[\u0600-\u06FF]", candidate) else "Other Services"
 
 
 def provider_display_name(item, lang="ar"):
-    if lang == "en" and item.get("supplier") == "smmxserver":
-        return str(item.get("supplier_provider_name") or item.get("name") or "Service")
-    value = str(item.get("name") or ("Service" if lang == "en" else "خدمة"))
-    return tr_text(value, "en") if lang == "en" else value
+    value = str(item.get("supplier_provider_name") or item.get("name") or "") if item.get("supplier") == "smmxserver" else str(item.get("name") or "")
+    service_id = str(item.get("supplier_service_id") or item.get("id") or "").strip()
+    if lang == "en":
+        if item.get("supplier") == "smmxserver":
+            shown = value or "Service"
+        else:
+            shown = tr_text(value, "en")
+        return f"Service #{service_id}" if re.search(r"[\u0600-\u06FF]", shown) else (shown or "Service")
+    shown = ar_service_text(value) if re.search(r"[A-Za-z]", value) else value
+    if re.search(r"[A-Za-z]", shown):
+        return f"خدمة رقم {service_id}" if service_id else "خدمة تزويد"
+    return shown or "خدمة تزويد"
 
 
 def customer_subs_page(pl, page=0, uid=None):
@@ -3884,16 +4575,17 @@ def user_api_text(uid, show_key=False):
 
 def user_api_kb(uid, show_key=False):
     user = get_user(uid)
+    en = user_lang(uid) == "en"
     rows = []
     if user.get("api_key_hash"):
         if user.get("api_key"):
-            rows.append([{"text":"🙈 إخفاء المفتاح" if show_key else "👁 إظهار المفتاح","callback_data":"api_hide" if show_key else "api_show"}])
-            rows.append([{"text":"📋 نسخ المفتاح","copy_text":{"text":str(user.get("api_key"))}}])
-        rows.append([{"text":"🔄 تغيير المفتاح (إلغاء القديم)","callback_data":"api_rotate_confirm"}])
+            rows.append([{"text":("🙈 Hide Key" if show_key else "👁 Show Key") if en else ("🙈 إخفاء المفتاح" if show_key else "👁 إظهار المفتاح"),"callback_data":"api_hide" if show_key else "api_show"}])
+            rows.append([{"text":"📋 Copy Key" if en else "📋 نسخ المفتاح","copy_text":{"text":str(user.get("api_key"))}}])
+        rows.append([{"text":"🔄 Change API Key (revoke old)" if en else "🔄 تغيير المفتاح (إلغاء القديم)","callback_data":"api_rotate_confirm"}])
     else:
-        rows.append([{"text":"🔑 توليد مفتاح API الخاص بي","callback_data":"api_generate"}])
-    rows.append([{"text":"🔄 تحديث الحالة والرصيد","callback_data":"api_status"}])
-    rows.append([{"text":"⬅ حسابي","callback_data":"account_back"}])
+        rows.append([{"text":"🔑 Generate My API Key" if en else "🔑 توليد مفتاح API الخاص بي","callback_data":"api_generate"}])
+    rows.append([{"text":"🔄 Refresh Status & Balance" if en else "🔄 تحديث الحالة والرصيد","callback_data":"api_status"}])
+    rows.append([{"text":"⬅ My Account" if en else "⬅ حسابي","callback_data":"account_back"}])
     return rows
 
 def api_json_error(message, code=400):
@@ -4283,9 +4975,9 @@ button:disabled{opacity:.65;cursor:wait}
 
 def resume_wallet_country_pending_action(uid, user):
     pending = user.pop("wallet_country_pending_action", None)
-    save_user(user)
     if not isinstance(pending, dict):
         return
+    save_user(user)
     try:
         cid = int(pending.get("cid", uid))
         if pending.get("type") == "callback":
@@ -4501,10 +5193,8 @@ def handle(upd):
             udata = get_user(uid)
             udata["wallet_country_pending_action"] = pending
             save_user(udata)
-            tg("answerCallbackQuery", {"callback_query_id": q["id"], "text":"أكد الدولة مرة واحدة للمتابعة","show_alert":False})
-            launch = tg("sendMessage", {"chat_id":cid,"text":"🌍 <b>تأكيد الدولة مطلوب مرة واحدة</b>\nاضغط الزر لفتح نافذة التأكيد. بعد النجاح هنكمل طلبك تلقائيًا.","parse_mode":"HTML","reply_markup":{"inline_keyboard":[[{"text":"🌍 تأكيد الدولة والمتابعة","web_app":{"url":WALLET_COUNTRY_APP_URL}}]]}})
-            if not launch or launch.status_code != 200:
-                send(cid,"تعذر فتح نافذة تأكيد الدولة حاليًا. حاول مرة أخرى.")
+            tg("answerCallbackQuery", {"callback_query_id": q["id"], "text": "Confirm your country once to continue." if user_lang(uid) == "en" else "أكد الدولة مرة واحدة للمتابعة", "show_alert":False})
+            edit(cid, mid, "🌍 <b>One-time country confirmation required</b>\nTap below to open secure verification. Your request will continue automatically after confirmation." if user_lang(uid) == "en" else "🌍 <b>تأكيد الدولة مطلوب مرة واحدة</b>\nاضغط الزر لفتح نافذة التأكيد. بعد النجاح هنكمل طلبك تلقائيًا.", [[{"text":"🌍 Verify country and continue" if user_lang(uid) == "en" else "🌍 تأكيد الدولة والمتابعة","callback_data":"wallet_country_verify"}]])
             return
         tg("answerCallbackQuery", {"callback_query_id": q["id"]})
         handle_cb(uid, cid, mid, data); return
@@ -4635,7 +5325,7 @@ def broadcast_send_batch(cid, campaign):
     for target in users[start:end]:
         message_text = campaign.get("text", "")
         branded_text = "📢 رسالة من إدارة TopReach\n━━━━━━━━━━━━━━\n\n" + message_text + "\n\n━━━━━━━━━━━━━━\nمع تحيات إدارة TopReach ❤️"
-        response = tg("sendMessage", {"chat_id": str(target), "text": branded_text})
+        response = tg("sendMessage", {"chat_id": str(target), "text": branded_text, "_skip_localization": True})
         try:
             ok = bool(response and response.status_code == 200 and response.json().get("ok"))
         except Exception:
@@ -4681,7 +5371,7 @@ def handle_cb(uid, cid, mid, data):
     if (not is_admin(uid) and not has_verified_wallet_country(uid)
             and (data in ("menu_home", "menu_services", "menu_shop", "menu_api", "usrsearch_start")
                  or data.startswith(("plats_page:", "platp:", "plat:", "sub:", "sub_page:", "subk:", "subp:", "serv:", "servp:", "buy:", "usrsearch_", "api_")))):
-        edit(cid, mid, "🌍 افتح التحقق الآمن مرة واحدة لتحديد دولة حسابك وعملة المحفظة تلقائيًا.", [[{"text":"🌍 تحديد الدولة تلقائيًا","web_app":{"url":WALLET_COUNTRY_APP_URL}}], [{"text":"⬅ القائمة الرئيسية","callback_data":"menu_topup"}]])
+        edit(cid, mid, "🌍 Complete secure verification once to set your account country and wallet currency." if user_lang(uid) == "en" else "🌍 افتح التحقق الآمن مرة واحدة لتحديد دولة حسابك وعملة المحفظة تلقائيًا.", [[{"text":"🌍 Verify country" if user_lang(uid) == "en" else "🌍 تحديد الدولة تلقائيًا","callback_data":"wallet_country_verify"}], [{"text":"⬅ Main menu" if user_lang(uid) == "en" else "⬅ القائمة الرئيسية","callback_data":"menu_topup"}]])
         return
     if data == "ai_support_end":
         clear_state(uid)
@@ -4875,7 +5565,7 @@ def handle_cb(uid, cid, mid, data):
             edit(cid,mid,user_api_text(uid, False),user_api_kb(uid, False)); return
         edit(cid,mid,user_api_text(uid),user_api_kb(uid)); return
     if data == "menu_home":
-        kb = customer_plats_page(0)
+        kb = customer_plats_page(0, uid)
         if not kb: edit(cid, mid, "🛒 <b>المتجر فاضي</b>"); return
         edit(cid, mid, "🏠 <b>القائمة - اختر المنصة:</b>", kb); return
     if data == "menu_topup":
@@ -4903,11 +5593,11 @@ def handle_cb(uid, cid, mid, data):
         pending = [x for x in get_list("topreach:pending_orders") if str(x.get("uid")) == str(uid)]
         txt = ""
         if pending:
-            txt += "⏳ <b>طلبات معلقة:</b>\n" + "\n".join([f"- #{esc(x.get('no'))} {esc(x.get('name','خدمة'))} - {esc(wallet_money(x.get('wallet_total', x.get('total',0)), x.get('wallet_currency', x.get('currency','EGP'))))} (محجوز)" for x in pending]) + "\n\n"
+            txt += "⏳ <b>طلبات معلقة:</b>\n" + "\n".join([f"- #{esc(x.get('no'))} {esc(localized_catalog_text(x.get('name','خدمة'), user_lang(uid), 'Service' if user_lang(uid) == 'en' else 'خدمة'))} - {esc(wallet_money(x.get('wallet_total', x.get('total',0)), x.get('wallet_currency', x.get('currency','EGP'))))} (محجوز)" for x in pending]) + "\n\n"
         if not account.get("orders") and not pending:
             txt = "📦 مفيش طلبات."
         elif account.get("orders"):
-            txt += "✅ <b>طلبات مكتملة:</b>\n" + "\n".join([f"- #{esc(o.get('no'))} {esc(o.get('name','خدمة'))} - {esc(wallet_money(o.get('total',0), o.get('currency','EGP')))}" for o in account.get("orders", [])])
+            txt += "✅ <b>طلبات مكتملة:</b>\n" + "\n".join([f"- #{esc(o.get('no'))} {esc(localized_catalog_text(o.get('name','خدمة'), user_lang(uid), 'Service' if user_lang(uid) == 'en' else 'خدمة'))} - {esc(wallet_money(o.get('total',0), o.get('currency','EGP')))}" for o in account.get("orders", [])])
         edit(cid, mid, txt, [[{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
     if data == "account_back":
         account = get_user(uid)
@@ -5003,7 +5693,7 @@ def handle_cb(uid, cid, mid, data):
             page = max(0, int(data.split(":", 1)[1])) if ":" in data else 0
         except:
             page = 0
-        kb = admin_products_page(page)
+        kb = admin_products_page(page, uid)
         if not get_services():
             edit(cid, mid, "🛠 <b>مفيش خدمات خالص</b>", kb); return
         total_platform_rows = len(plats_kb("mplat:"))
@@ -5055,7 +5745,7 @@ def handle_cb(uid, cid, mid, data):
         sid = str(s.get("id"))
         hid_txt = "🙈 مخفي" if s.get("hidden") else "👁 ظاهر"
         input_label = "معرف / اسم مستخدم" if service_input_type(s) == "username" else "رابط"
-        edit(cid, mid, service_card(s) + f"\n💸 <b>تكلفة المورد لكل 1000:</b> {esc(s.get('cost', 0))} ج\n🧾 <b>بيانات الطلب:</b> {input_label}\n\n📌 الحالة: {hid_txt}", [[{"text": "👁 إظهار" if s.get("hidden") else "🙈 إخفاء", "callback_data": f"svc_toggle:{sid}"}], [{"text": "🗑 حذف", "callback_data": f"mdel:{sid}"}], [{"text": "💰 سعر البيع", "callback_data": f"medit_price:{sid}"}, {"text": "💸 تكلفة المورد", "callback_data": f"medit_cost:{sid}"}, {"text": "📝 وصف الإدارة", "callback_data": f"medit_desc:{sid}"}], [{"text": "🔄 نوع بيانات الطلب: " + input_label, "callback_data": f"svc_input:{sid}"}], [{"text": "⬅ رجوع", "callback_data": f"mplat:{s['platform']}"}]])
+        edit(cid, mid, service_card(s, uid) + f"\n💸 <b>تكلفة المورد لكل 1000:</b> {esc(s.get('cost', 0))} ج\n🧾 <b>بيانات الطلب:</b> {input_label}\n\n📌 الحالة: {hid_txt}", [[{"text": "👁 إظهار" if s.get("hidden") else "🙈 إخفاء", "callback_data": f"svc_toggle:{sid}"}], [{"text": "🗑 حذف", "callback_data": f"mdel:{sid}"}], [{"text": "💰 سعر البيع", "callback_data": f"medit_price:{sid}"}, {"text": "💸 تكلفة المورد", "callback_data": f"medit_cost:{sid}"}, {"text": "📝 وصف الإدارة", "callback_data": f"medit_desc:{sid}"}], [{"text": "🔄 نوع بيانات الطلب: " + input_label, "callback_data": f"svc_input:{sid}"}], [{"text": "⬅ رجوع", "callback_data": f"mplat:{s['platform']}"}]])
     elif data.startswith("svc_input:"):
         sid = data[10:]; servs = get_services()
         for item in servs:
@@ -5070,7 +5760,7 @@ def handle_cb(uid, cid, mid, data):
         sid = data[11:]; now_hidden = toggle_svc_hidden(sid)
         s = next((x for x in get_services() if str(x.get("id")) == str(sid)), None)
         if not s: edit(cid, mid, "الخدمة مش موجودة."); return
-        edit(cid, mid, f"✅ تم {'إخفاء' if now_hidden else 'إظهار'} الخدمة: {esc(s['name'])}", [[{"text": "⬅ رجوع للخدمة", "callback_data": f"mserv:{sid}"}]])
+        edit(cid, mid, f"✅ تم {'إخفاء' if now_hidden else 'إظهار'} الخدمة: {esc(provider_display_name(s, user_lang(uid)))}", [[{"text": "⬅ رجوع للخدمة", "callback_data": f"mserv:{sid}"}]])
     elif data.startswith("mdel:"):
         sid = data[5:]
         current_services = get_services()
@@ -5365,7 +6055,7 @@ def handle_cb(uid, cid, mid, data):
             if float(cfg.get("usd_egp", 0) or 0) > 0:
                 sync_report = import_all_supplier_services()
 
-            kb,msg=api_services_page(0)
+            kb,msg=api_services_page(0, uid)
             sync_line = ""
             if sync_report:
                 added, skipped, _margin, activated, _total, price_updated, _linked, removed_count, refunded_count = sync_report
@@ -5561,19 +6251,32 @@ def handle_cb(uid, cid, mid, data):
     elif data.startswith("api_page:"):
         try: page=max(0,int(data.split(":",1)[1]))
         except: page=0
-        kb,msg=api_services_page(page); edit(cid,mid,msg,kb)
+        kb,msg=api_services_page(page, uid); edit(cid,mid,msg,kb)
     elif data.startswith("api_svc:"):
         sid=data.split(":",1)[1]; catalog=db_get("topreach:supplier:smmxserver:services",[])
         x=next((z for z in catalog if str(z.get("service"))==sid),None)
         if not x: edit(cid,mid,"الخدمة غير موجودة في القائمة المحفوظة."); return
         cfg=supplier_cfg(); fx=float(cfg.get("usd_egp",0) or 0); cost=supplier_rate_egp(x.get("rate",0))
-        txt=(f"🧾 <b>{esc(ar_service_text(x.get('name')))}</b>\n\n🆔 معرف المورد: <code>{esc(sid)}</code>\n📂 التصنيف: {esc(ar_service_text(x.get('category')))}\n🔧 النوع: {esc(ar_service_text(x.get('type')))}\n💵 سعر المورد: {esc(x.get('rate'))} USD / 1000\n💱 التكلفة التقريبية: {cost:.4f} ج / 1000" if fx>0 else f"🧾 <b>{esc(ar_service_text(x.get('name')))}</b>\n\n🆔 معرف المورد: <code>{esc(sid)}</code>\n📂 التصنيف: {esc(ar_service_text(x.get('category')))}\n🔧 النوع: {esc(ar_service_text(x.get('type')))}\n💵 سعر المورد: {esc(x.get('rate'))} USD / 1000\n💱 حدد سعر الدولار أولاً لحساب التكلفة بالجنيه.")
+        en = user_lang(uid) == "en"
+        provider_name = localized_catalog_text(x.get("name"), "en" if en else "ar", f"Service #{sid}" if en else f"خدمة رقم {sid}")
+        provider_category = localized_catalog_text(x.get("category"), "en" if en else "ar")
+        provider_type = localized_catalog_text(x.get("type"), "en" if en else "ar")
+        if en:
+            txt = (f"🧾 <b>{esc(provider_name)}</b>\n\n🆔 Supplier ID: <code>{esc(sid)}</code>\n📂 Category: {esc(provider_category)}\n🔧 Type: {esc(provider_type)}\n💵 Supplier price: {esc(x.get('rate'))} USD / 1,000\n💱 Estimated cost: {cost:.4f} EGP / 1,000" if fx>0 else f"🧾 <b>{esc(provider_name)}</b>\n\n🆔 Supplier ID: <code>{esc(sid)}</code>\n📂 Category: {esc(provider_category)}\n🔧 Type: {esc(provider_type)}\n💵 Supplier price: {esc(x.get('rate'))} USD / 1,000\n💱 Set the USD exchange rate first to calculate the EGP cost.")
+        else:
+            txt = (f"🧾 <b>{esc(provider_name)}</b>\n\n🆔 معرف المورد: <code>{esc(sid)}</code>\n📂 التصنيف: {esc(provider_category)}\n🔧 النوع: {esc(provider_type)}\n💵 سعر المورد: {esc(x.get('rate'))} دولار / 1000\n💱 التكلفة التقريبية: {cost:.4f} جنيه / 1000" if fx>0 else f"🧾 <b>{esc(provider_name)}</b>\n\n🆔 معرف المورد: <code>{esc(sid)}</code>\n📂 التصنيف: {esc(provider_category)}\n🔧 النوع: {esc(provider_type)}\n💵 سعر المورد: {esc(x.get('rate'))} دولار / 1000\n💱 حدد سعر الدولار أولاً لحساب التكلفة بالجنيه.")
         average_time = str(x.get("average_time") or "").strip()
         if average_time:
-            txt += f"\n⏱ متوسط وقت التنفيذ: {esc(average_time)}"
+            txt += (f"\n⏱ Average completion time: {esc(average_time)}" if en else f"\n⏱ متوسط وقت التنفيذ: {esc(format_average_time(average_time))}")
         provider_description = str(x.get("description") or x.get("Description") or x.get("desc") or "").strip()
-        txt += f"\n\n📝 <b>Description:</b>\n{esc(provider_description[:1500] if provider_description else 'المورد لم يرسل وصفًا لهذه الخدمة')}"
-        txt+=f"\n📊 الحدود: {x.get('min')} - {x.get('max')}"
+        if en:
+            description_text = provider_description if not re.search(r"[\u0600-\u06FF]", provider_description) else "No description was provided by the supplier."
+            txt += f"\n\n📝 <b>Description:</b>\n{esc(description_text[:1500] if description_text else 'No description was provided by the supplier.')}"
+            txt += f"\n📊 Limits: {x.get('min')} - {x.get('max')}"
+        else:
+            description_text = localized_catalog_text(provider_description, "ar", "لم يرسل المورد وصفًا لهذه الخدمة")
+            txt += f"\n\n📝 <b>الوصف:</b>\n{esc(description_text[:1500])}"
+            txt += f"\n📊 الحدود: {x.get('min')} - {x.get('max')}"
         edit(cid,mid,txt,[[{"text":"➕ استيراد كخدمة جديدة","callback_data":f"api_import:{sid}"}],[{"text":"🔗 ربط بخدمة موجودة","callback_data":f"api_link_page:{sid}:0"}],[{"text":"⬅ قائمة الخدمات","callback_data":"api_page:0"}]])
     elif data.startswith("api_link_page:"):
         parts=data.split(":")
@@ -5751,13 +6454,13 @@ def handle_cb(uid, cid, mid, data):
             [{"text":back_label,"style":"primary","callback_data":f"usrsearch_page:{back_page}"}]
         ])
     elif data in ("menu_services", "menu_shop"):
-        kb = customer_plats_page(0)
+        kb = customer_plats_page(0, uid)
         if not kb: edit(cid, mid, "🛒 <b>المتجر فاضي</b>"); return
         edit(cid, mid, "🚀 <b>خدمات التزويد - اختر المنصة:</b>", kb)
     elif data.startswith("plats_page:"):
         try: page = int(data.split(":", 1)[1])
         except: page = 0
-        kb = customer_plats_page(page)
+        kb = customer_plats_page(page, uid)
         edit(cid, mid, "🚀 <b>خدمات التزويد - اختر المنصة:</b>", kb)
     elif data.startswith("platp:"):
         try:
@@ -5860,7 +6563,7 @@ def handle_cb(uid, cid, mid, data):
         if not s or s.get("hidden"): return
         save_state(uid, {"step": "order_link", "sid": sid})
         tg("deleteMessage", {"chat_id": cid, "message_id": mid})
-        send(cid, f"🛒 <b>{esc(s['name'])}</b>\n\n{service_input_prompt(s, uid)}")
+        send(cid, f"🛒 <b>{esc(provider_display_name(s, user_lang(uid)))}</b>\n\n{service_input_prompt(s, uid)}")
     elif data == "menu_topup":
         rows=[[{"text":"🟡 Binance","callback_data":"binance_deposit"}]]
         if is_verified_egyptian(uid): rows.append([{"text":"🟣 Vodafone Cash","callback_data":"topup_vod"},{"text":"🟢 Etisalat Cash","callback_data":"topup_ets"}])
@@ -5876,7 +6579,7 @@ def handle_cb(uid, cid, mid, data):
             edit(cid,mid,"🟡 <b>شحن عبر Binance</b>\nBinance متاح للجميع، لكن يجب التحقق من دولة الحساب أولًا لتحديد عملة المحفظة الصحيحة.",[[{"text":"🌍 تحقق من الدولة","callback_data":"wallet_country_verify"}],[{"text":"⬅ رجوع","callback_data":"menu_topup"}]]); return
         cfg=payment_cfg(); cur=user_currency(uid); save_state(uid,{"step":"binance_amount","currency":cur})
         edit(cid,mid,f"🟡 <b>شحن عبر Binance</b>\nعملة محفظتك: <b>{cur}</b>\n\n📷 أرسلت لك صورة QR الخاصة بالدفع بالأسفل. امسحها من تطبيق Binance وتأكد من ظهور الحساب HAMED_ANANY قبل التحويل.\n\nابعت مبلغ الإيداع بعملة {cur} بعد مراجعة تفاصيل الدفع داخل التطبيق.",[[{"text":"⬅ إلغاء","callback_data":"menu_topup"}]])
-        if not send_binance_qr(cid,cfg,cur): send(cid,"⚠️ تعذر إرسال صورة QR الآن. لم يتم بدء التحويل؛ حاول مرة أخرى لاحقًا.")
+        if not send_binance_qr(cid,cfg,cur,user_lang(uid)): send(cid,"⚠️ QR delivery failed. No transfer was started; please try again later." if user_lang(uid) == "en" else "⚠️ تعذر إرسال صورة QR الآن. لم يتم بدء التحويل؛ حاول مرة أخرى لاحقًا.")
         return
     elif data in ("topup_vod", "topup_ets"):
         if not is_verified_egyptian(uid):
@@ -5907,7 +6610,7 @@ def handle_cb(uid, cid, mid, data):
             return
         ord_obj = created["order"]
         no = ord_obj["no"]
-        clear_state(uid); edit(cid, mid, f"⏳ <b>تم استلام طلبك #{no} بنجاح، وجارٍ تجهيز طلبك.</b>\n\n🛒 {esc(s['name'])}\n🔗 {esc(st['link'])}\n📊 الكمية: {esc(st['qty'])}\n💰 المبلغ المحجوز: {esc(wallet_money(wallet_total, cur))}")
+        clear_state(uid); edit(cid, mid, f"⏳ <b>تم استلام طلبك #{no} بنجاح، وجارٍ تجهيز طلبك.</b>\n\n🛒 {esc(provider_display_name(s, user_lang(uid)))}\n🔗 {esc(st['link'])}\n📊 الكمية: {esc(st['qty'])}\n💰 المبلغ المحجوز: {esc(wallet_money(wallet_total, cur))}")
         cfg=supplier_cfg()
         if cfg.get("mode")=="automatic" and s.get("supplier")=="smmxserver" and s.get("api_enabled") and s.get("supplier_service_id") and service_provider_kind(s) in ("default", "custom_comments"):
             try:
@@ -5933,8 +6636,8 @@ def handle_cb(uid, cid, mid, data):
                     )
                     if not attached.get("ok"):
                         raise RuntimeError("المورد قبل الطلب لكن تعذر حفظ رقم المورد ذريًا: " + str(attached.get("code", "unknown")))
-                    edit(cid,mid,f"🔄 <b>طلبك #{no} قيد التنفيذ الآن.</b>\n\n🛒 {esc(s['name'])}\n💰 المبلغ المحجوز: {esc(wallet_money(wallet_total, cur))}")
-                    send(ADMIN_ID,f"🤖 طلب تلقائي #{no} أُرسل إلى SMMXServer.\nمعرف المورد: {esc(result.get('order'))}\nالخدمة: {esc(s['name'])}\nالكمية: {esc(st['qty'])}")
+                    edit(cid,mid,f"🔄 <b>طلبك #{no} قيد التنفيذ الآن.</b>\n\n🛒 {esc(provider_display_name(s, user_lang(uid)))}\n💰 المبلغ المحجوز: {esc(wallet_money(wallet_total, cur))}")
+                    send(ADMIN_ID,f"🤖 طلب تلقائي #{no} أُرسل إلى SMMXServer.\nمعرف المورد: {esc(result.get('order'))}\nالخدمة: {esc(provider_display_name(s, user_lang(uid)))}\nالكمية: {esc(st['qty'])}")
                 else:
                     raise ValueError(str(result.get("error","استجابة المورد لم تتضمن رقم الطلب.")) if isinstance(result,dict) else "استجابة غير متوقعة من المورد.")
             except Exception as e:
@@ -5950,7 +6653,7 @@ def handle_cb(uid, cid, mid, data):
         else:
             if s.get("supplier") == "smmxserver" and service_provider_kind(s) == "unsupported":
                 send(ADMIN_ID, f"⚠️ الخدمة #{esc(s.get('supplier_service_id'))} من نوع {esc(s.get('provider_type'))} غير مدعومة تلقائيًا ببيانات Add Order المتاحة. الطلب محفوظ للتنفيذ اليدوي.")
-            send(ADMIN_ID, f"📦 <b>طلب تزويد جديد #{no}</b>\n\n🛒 {esc(s['name'])}\n🔑 كود الخدمة لدى المزود: <code>{esc(s.get('supplier_service_id') or 'غير مربوط')}</code>\n🔗 {esc(st['link'])}\n📊 {esc(st['qty'])}\n💰 {esc(wallet_money(wallet_total, cur))}\n🆔 {esc(uid)}")
+            send(ADMIN_ID, f"📦 <b>طلب تزويد جديد #{no}</b>\n\n🛒 {esc(provider_display_name(s, user_lang(uid)))}\n🔑 كود الخدمة لدى المزود: <code>{esc(s.get('supplier_service_id') or 'غير مربوط')}</code>\n🔗 {esc(st['link'])}\n📊 {esc(st['qty'])}\n💰 {esc(wallet_money(wallet_total, cur))}\n🆔 {esc(uid)}")
     elif data == "cancel_order": clear_state(uid); edit(cid, mid, "❌ اتلغى الطلب.")
 def ai_support_reply(uid, cid, user_text):
     """Free-tier AI support. It can explain policies but cannot change balances or orders."""
@@ -5983,20 +6686,35 @@ def ai_support_reply(uid, cid, user_text):
     history = db_get(history_key, [])
     if not isinstance(history, list):
         history = []
-    system_prompt = (
-        "أنت موظف دعم عملاء مساعد داخل بوت TopReach لخدمات التسويق الإلكتروني. "
-        "أجب بالعربية المصرية الواضحة ما لم يكتب العميل بلغة أخرى، وباختصار وهدوء. "
-        "لا تدّعِ أنك موظف بشري. لا تخترع أسعارًا أو حالة طلب أو وقت تنفيذ أو سياسات غير مذكورة. "
-        "يمكنك استخدام بيانات العميل الحالية التي تظهر لك في سياق النظام للإجابة عن أسئلته فقط؛ هذه البيانات للقراءة فقط ولا تستطيع تعديل الرصيد أو تنفيذ/إلغاء/استرداد طلب. "
-        "لا تطلب كلمة مرور أو رمز تحقق أو API key أو بيانات دفع سرية. "
-        "إذا كان السؤال عن حالة طلب بعينه، اطلب رقم الطلب ووجّه العميل إلى (طلباتي)، أو إلى الدعم البشري عند الحاجة. "
-        "إذا كانت المشكلة تحتاج فحص حساب أو تنفيذ إجراء مالي، وضّح أن فريق الدعم البشري هو من يراجعها. "
-        "لا تعد باسترداد أموال أو تنفيذ خدمة قبل تأكيد الإدارة. "
-        "معلومات ثابتة: اسم الخدمة TopReach؛ شحن الرصيد يتم عبر وسائل الشحن المعروضة داخل البوت وبعد مراجعة الإدارة؛ "
-        "أسعار الخدمات وحدودها تظهر في بطاقة الخدمة قبل تأكيد الطلب؛ "
-        "الدعم البشري عبر " + SUPPORT + ". "
-        "إذا لم تعرف الإجابة بوضوح، قل ذلك ووجّه العميل للدعم البشري."
-    )
+    if user_lang(uid) == "en":
+        system_prompt = (
+            "You are a customer-support assistant inside the TopReach digital marketing services bot. "
+            "Always reply in clear English only. Never use Arabic characters or Arabic words. Be concise and calm. "
+            "Do not claim to be human. Never invent prices, order statuses, delivery times, or policies. "
+            "You may use only the current customer's read-only account facts provided in this prompt; you cannot change balances or create, cancel, or refund orders. "
+            "Never ask for passwords, verification codes, API keys, or confidential payment data. "
+            "For an order-status question, ask for the order number and direct the customer to My Orders or human support. "
+            "For account checks or financial actions, explain that human support must review the case. "
+            "Do not promise refunds or service delivery before administrator confirmation. "
+            "TopReach is the service name. Wallet top-ups use the methods shown in the bot and require administrator review. "
+            "Service prices and limits appear on each service card before order confirmation. "
+            "Human support: " + SUPPORT + ". If you do not know the answer, say so and direct the customer to human support."
+        )
+    else:
+        system_prompt = (
+            "أنت موظف دعم عملاء مساعد داخل بوت TopReach لخدمات التسويق الإلكتروني. "
+            "أجب بالعربية المصرية فقط، ولا تستخدم أي كلمات أو حروف إنجليزية في ردك إلا أسماء الخدمات والعلامات التجارية والروابط والأكواد الضرورية. أجب باختصار وهدوء. "
+            "لا تدّعِ أنك موظف بشري. لا تخترع أسعارًا أو حالة طلب أو وقت تنفيذ أو سياسات غير مذكورة. "
+            "يمكنك استخدام بيانات العميل الحالية التي تظهر لك في سياق النظام للإجابة عن أسئلته فقط؛ هذه البيانات للقراءة فقط ولا تستطيع تعديل الرصيد أو تنفيذ/إلغاء/استرداد طلب. "
+            "لا تطلب كلمة مرور أو رمز تحقق أو API key أو بيانات دفع سرية. "
+            "إذا كان السؤال عن حالة طلب بعينه، اطلب رقم الطلب ووجّه العميل إلى (طلباتي)، أو إلى الدعم البشري عند الحاجة. "
+            "إذا كانت المشكلة تحتاج فحص حساب أو تنفيذ إجراء مالي، وضّح أن فريق الدعم البشري هو من يراجعها. "
+            "لا تعد باسترداد أموال أو تنفيذ خدمة قبل تأكيد الإدارة. "
+            "معلومات ثابتة: اسم الخدمة TopReach؛ شحن الرصيد يتم عبر وسائل الشحن المعروضة داخل البوت وبعد مراجعة الإدارة؛ "
+            "أسعار الخدمات وحدودها تظهر في بطاقة الخدمة قبل تأكيد الطلب؛ "
+            "الدعم البشري عبر " + SUPPORT + ". "
+            "إذا لم تعرف الإجابة بوضوح، قل ذلك ووجّه العميل للدعم البشري."
+        )
     # Give the model read-only facts for this customer only; never expose another user's data.
     try:
         account = get_user(str(uid))
@@ -6157,11 +6875,11 @@ def handle_text(uid, cid, text):
         send(cid, "🔎 ابعت اسم الخدمة بالعربي أو بالإنجليزي أو كود الخدمة للبحث." if user_lang(uid)!="en" else "🔎 Send the service name in Arabic or English, or enter its service code.")
         return
     if text in ("🏠 القائمة", "القائمة", "🏠 Menu", "Menu"):
-        kb = customer_plats_page(0)
+        kb = customer_plats_page(0, uid)
         if not kb: send(cid, "🛒 <b>المتجر فاضي</b>"); return
         send(cid, "🏠 <b>القائمة - اختر المنصة:</b>", kb); return
     if text in ("🚀 خدمات التزويد", "خدمات التزويد"):
-        kb = customer_plats_page(0)
+        kb = customer_plats_page(0, uid)
         if not kb: send(cid, "🛒 <b>المتجر فاضي</b>"); return
         send(cid, "🚀 <b>خدمات التزويد - اختر المنصة:</b>", kb); return
     if text in ("💰 شحن رصيد", "شحن رصيد", "💰 Add Funds", "Add Funds"):
@@ -6176,9 +6894,9 @@ def handle_text(uid, cid, text):
     if text in ("📋 طلباتي", "طلباتي", "📋 My Orders", "My Orders"):
         u = get_user(uid); po = [x for x in get_list("topreach:pending_orders") if str(x.get("uid")) == str(uid)]
         txt = ""
-        if po: txt += "⏳ <b>طلبات معلقة:</b>\n" + "\n".join([f"- #{esc(x.get('no'))} {esc(x.get('name','خدمة'))} - {esc(wallet_money(x.get('wallet_total', x.get('total',0)), x.get('wallet_currency', x.get('currency','EGP'))))} (محجوز)" for x in po]) + "\n\n"
+        if po: txt += "⏳ <b>طلبات معلقة:</b>\n" + "\n".join([f"- #{esc(x.get('no'))} {esc(localized_catalog_text(x.get('name','خدمة'), user_lang(uid), 'Service' if user_lang(uid) == 'en' else 'خدمة'))} - {esc(wallet_money(x.get('wallet_total', x.get('total',0)), x.get('wallet_currency', x.get('currency','EGP'))))} (محجوز)" for x in po]) + "\n\n"
         if not u.get("orders") and not po: txt = "📦 مفيش طلبات."
-        elif u.get("orders"): txt += "✅ <b>طلبات مكتملة:</b>\n" + "\n".join([f"- #{esc(o.get('no'))} {esc(o.get('name','خدمة'))} - {esc(wallet_money(o.get('total',0), o.get('currency','EGP')))}" for o in u.get("orders", [])])
+        elif u.get("orders"): txt += "✅ <b>طلبات مكتملة:</b>\n" + "\n".join([f"- #{esc(o.get('no'))} {esc(localized_catalog_text(o.get('name','خدمة'), user_lang(uid), 'Service' if user_lang(uid) == 'en' else 'خدمة'))} - {esc(wallet_money(o.get('total',0), o.get('currency','EGP')))}" for o in u.get("orders", [])])
         send(cid, txt, [[{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
     if text in ("🌐 تابعنا", "تابعنا", "🌐 Follow us", "Follow us"):
         send(cid, "🌐 <b>تابع TopReach على منصاتنا الرسمية:</b>\n\nاختر المنصة لفتح صفحتنا الرسمية.", [[{"text": "✈️ قناة Telegram الرسمية", "url": "https://t.me/TopReachPanel"}], [{"text": "📘 صفحة Facebook الرسمية", "url": "https://www.facebook.com/TopReachPanel"}]])
@@ -6349,7 +7067,7 @@ def handle_text(uid, cid, text):
                 s.pop("admin_description", None)
             else:
                 s["admin_description"] = manual_desc[:500]
-        save_services(servs); clear_state(uid); send(cid, f"✅ اتعدلت: {esc(s['name'])}" + ("\nتم حذف وصف الإدارة والعودة لوصف المورد/النص البديل." if step == "edit_desc" and text.strip() in ("-", "مسح الوصف", "حذف الوصف") else "")); return
+        save_services(servs); clear_state(uid); send(cid, f"✅ اتعدلت: {esc(provider_display_name(s, user_lang(uid)))}" + ("\nتم حذف وصف الإدارة والعودة لوصف المورد/النص البديل." if step == "edit_desc" and text.strip() in ("-", "مسح الوصف", "حذف الوصف") else "")); return
     if step == "search_user":
         target = text.strip(); u = get_user(target) if target.isdigit() else None; clear_state(uid)
         if u: send(cid, f"👤 <b>مستخدم {esc(target)}</b>\n💰 EGP: {esc(wallet_money(wallet_balance(u, 'EGP'), 'EGP'))}\n💵 USD: {esc(wallet_money(wallet_balance(u, 'USD'), 'USD'))}")
@@ -6494,7 +7212,7 @@ def handle_text(uid, cid, text):
         shown_total = wallet_money(wallet_total, st["currency"])
         preview = "\n".join(f"• {esc(c)}" for c in comments[:10])
         if len(comments) > 10: preview += f"\n… وعدد {len(comments)-10} تعليقات أخرى"
-        send(cid, f"📋 <b>تأكيد طلب التعليقات</b>\n\n🛒 {esc(s['name'])}\n🔗 الرابط: {esc(st['link'])}\n💬 عدد التعليقات: {qty}\n📝 التعليقات:\n{preview}\n\n💰 الإجمالي: {esc(shown_total)}", [[{"text": "✅ تأكيد", "callback_data": "confirm_order"}, {"text": "❌ إلغاء", "callback_data": "cancel_order"}]])
+        send(cid, f"📋 <b>تأكيد طلب التعليقات</b>\n\n🛒 {esc(provider_display_name(s, user_lang(uid)))}\n🔗 الرابط: {esc(st['link'])}\n💬 عدد التعليقات: {qty}\n📝 التعليقات:\n{preview}\n\n💰 الإجمالي: {esc(shown_total)}", [[{"text": "✅ تأكيد", "callback_data": "confirm_order"}, {"text": "❌ إلغاء", "callback_data": "cancel_order"}]])
     elif step == "order_qty":
         try: qty = int(float(text.strip()))
         except: send(cid, "اكتب رقم صحيح للكمية"); return
@@ -6504,7 +7222,7 @@ def handle_text(uid, cid, text):
         st["qty"] = qty; st["step"] = "order_confirm"; st["currency"] = user_currency(uid); save_state(uid, st)
         total, wallet_total, _unit_price = order_amounts(s, qty, st["currency"], api=False)
         shown_total = wallet_money(wallet_total, st["currency"])
-        send(cid, f"📋 <b>تأكيد الطلب</b>\n\n🛒 {esc(s['name'])}\n{'🆔 المعرف' if st.get('input_type') == 'username' else '🔗 الرابط'}: {esc(st['link'])}\n📊 الكمية: {esc(qty)}\n💰 الإجمالي: {esc(shown_total)}", [[{"text": "✅ تأكيد", "callback_data": "confirm_order"}, {"text": "❌ إلغاء", "callback_data": "cancel_order"}]])
+        send(cid, f"📋 <b>تأكيد الطلب</b>\n\n🛒 {esc(provider_display_name(s, user_lang(uid)))}\n{'🆔 المعرف' if st.get('input_type') == 'username' else '🔗 الرابط'}: {esc(st['link'])}\n📊 الكمية: {esc(qty)}\n💰 الإجمالي: {esc(shown_total)}", [[{"text": "✅ تأكيد", "callback_data": "confirm_order"}, {"text": "❌ إلغاء", "callback_data": "cancel_order"}]])
     elif step == "add_name": st["name"] = text.strip()[:80]; st["step"] = "add_platform"; save_state(uid, st); send(cid, "ابعت اسم المنصة بالانجليزي؟ مثال: " + "Insta" + "gram")
     elif step == "add_platform":
         found = find_plat(text, True)

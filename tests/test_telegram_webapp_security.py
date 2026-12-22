@@ -24,7 +24,7 @@ class TelegramWebAppVerificationTests(unittest.TestCase):
         now = 1_800_000_000
         signed = self._signed_init_data(token, 123456789, now - 30)
         with patch.object(bot, "BOT_TOKEN", token), patch.object(bot.time, "time", return_value=now):
-            self.assertEqual(bot.verify_telegram_webapp_init_data(signed), {"uid": "123456789", "auth_date": now - 30})
+            self.assertEqual(bot.verify_telegram_webapp_init_data(signed), {"uid": "123456789", "auth_date": now - 30, "language_code": ""})
 
     def test_expired_init_data_is_rejected(self):
         token = "test-bot-token"
