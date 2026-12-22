@@ -86,11 +86,13 @@ def clean_text(s):
 DB_BACKEND = "upstash-redis"
 DB_SCHEMA_VERSION = 1
 
+@log_slow("redis_get")
 def _db_backend_get(key):
     if DB_BACKEND == "upstash-redis":
         return redis.get(key) if redis else None
     raise RuntimeError("Unsupported database backend: " + DB_BACKEND)
 
+@log_slow("redis_set")
 def _db_backend_set(key, value):
     if DB_BACKEND == "upstash-redis":
         if not redis:
@@ -99,6 +101,7 @@ def _db_backend_set(key, value):
         return
     raise RuntimeError("Unsupported database backend: " + DB_BACKEND)
 
+@log_slow("redis_mget")
 def _db_backend_get_many(keys):
     if DB_BACKEND == "upstash-redis":
         if not redis:
@@ -4117,6 +4120,7 @@ def webhook():
 def catch_all(path):
     if request.method == "GET": return jsonify({"ok": True})
     return webhook()
+@log_slow("webhook_update_total")
 def handle(upd):
     # Telegram language is the default for every new/returning user; preserve manual bot-language choices.
     telegram_user = (upd.get("callback_query") or {}).get("from") or (upd.get("message") or {}).get("from") or {}
@@ -4277,6 +4281,7 @@ def broadcast_send_batch(cid, campaign):
         db_set("topreach:broadcast_active", {})
         send(cid, f"✅ <b>انتهى إرسال الرسالة الجماعية</b>\n\n👥 إجمالي المستخدمين: {len(users)}\n✅ تم الإرسال بنجاح: {sent_count}\n⚠️ تعذّر الإرسال: {failed_count}", [[{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}]])
 
+@log_slow("callback_screen")
 def handle_cb(uid, cid, mid, data):
     # Enforce permissions at the callback handler, not only by hiding admin buttons.
     # Telegram callback_data can be forged or replayed by any user.
