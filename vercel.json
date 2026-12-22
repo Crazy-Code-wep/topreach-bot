@@ -1,0 +1,10 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "schedules": {
+    "smmxserver-order-status-sync": {
+      "schedule": "*/15 * * * *",
+      "path": "/supplier-status-sync",
+      "requestMethod": "GET"
+    }
+  }
+}
