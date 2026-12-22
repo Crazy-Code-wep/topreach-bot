@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - feature/international-currency-wallet
+      - localization-complete-review
   pull_request:
     branches:
       - main
