@@ -3397,7 +3397,7 @@ def service_card(s, uid=None):
         )
     return f"━━━━━━━━━━━━━━\n{plat_emoji(s['platform'])} <b>{esc(s['name'])}</b>\n━━━━━━━━━━━━━━\n\n{code_line}📱 <b>المنصة:</b> {esc(ar_platform(s['platform']))}\n📂 <b>القسم:</b> {esc(s.get('sub', ''))}\n💰 <b>السعر لكل 1000:</b> {esc(shown_price)}\n📊 <b>الحد:</b> من {esc(s.get('min', 1))} لـ {esc(s.get('max', 100000))}\n{average_time_line}\n\n{queue_note}\n\n📝 <b>الوصف:</b>\n{esc(desc or "خدمة تزويد متاحة عبر TopReach.")}\n\n⚠ تأكد من صحة الرابط قبل الطلب.\n\n📌 <b>ملاحظات هامة:</b>\n• لا تقم بتقديم طلب آخر على نفس الرابط حتى يتم إكمال الطلب الحالي بالكامل.\n• إذا واجهت أي مشاكل، يرجى الاتصال بفريق الدعم لدينا للحصول على المساعدة.\n• لا تطلب محتوىً لحسابات خاصة أو روابط خاصة. لن تتم معالجة طلبات المحتوى الخاص، وقد لا تكون مؤهلة للاسترداد.\n\nلأي استفسار، يُرجى التواصل مع {support_link()}."
 @log_slow("platform_menu_build")
-def plats_kb(prefix="plat:"):
+def plats_kb(prefix="plat:", uid=None):
     kb = []; row = []
     services = get_services()
     counts = {}
@@ -3431,7 +3431,7 @@ def plats_kb(prefix="plat:"):
             cnt = all_count
         # Telegram sizes inline buttons from their text; add balanced
         # em-space padding so the two-column grid uses more of the message width.
-        button_label = f"{plat_emoji(p)} {ar_platform(p)} ({cnt})"
+        button_label = f"{plat_emoji(p)} {(str(p) if user_lang(uid) == \"en\" and prefix == \"plat:\" else ar_platform(p))} ({cnt})"
         row.append({"text": button_label, "callback_data": f"{prefix}{p}"})
         if len(row) == 2:
             kb.append(row)
@@ -3458,9 +3458,9 @@ def admin_products_page(page=0):
     kb.append([{"text": "⬅ لوحة الأدمن", "callback_data": "admin_back"}])
     return kb
 
-def customer_plats_page(page=0):
+def customer_plats_page(page=0, uid=None):
     # Keep the customer platform menu short enough to fit on a phone screen.
-    all_rows = plats_kb()
+    all_rows = plats_kb(uid=uid)
     per_page = 8
     total_pages = max(1, (len(all_rows) + per_page - 1) // per_page)
     page = max(0, min(int(page), total_pages - 1))
@@ -3468,10 +3468,10 @@ def customer_plats_page(page=0):
     if total_pages > 1:
         nav = []
         if page > 0:
-            nav.append({"text": "⬅ السابق", "callback_data": f"plats_page:{page - 1}"})
+            nav.append({"text": "⬅ Previous" if user_lang(uid) == "en" else "⬅ السابق", "callback_data": f"plats_page:{page - 1}"})
         nav.append({"text": f"{page + 1}/{total_pages}", "callback_data": "plats_page:0"})
         if page < total_pages - 1:
-            nav.append({"text": "التالي ➡", "callback_data": f"plats_page:{page + 1}"})
+            nav.append({"text": "Next ➡" if user_lang(uid) == "en" else "التالي ➡", "callback_data": f"plats_page:{page + 1}"})
         kb.append(nav)
     return kb
 
@@ -4680,7 +4680,7 @@ def handle_cb(uid, cid, mid, data):
             edit(cid,mid,user_api_text(uid, False),user_api_kb(uid, False)); return
         edit(cid,mid,user_api_text(uid),user_api_kb(uid)); return
     if data == "menu_home":
-        kb = customer_plats_page(0)
+        kb = customer_plats_page(0, uid)
         if not kb: edit(cid, mid, "🛒 <b>المتجر فاضي</b>"); return
         edit(cid, mid, "🏠 <b>القائمة - اختر المنصة:</b>", kb); return
     if data == "menu_topup":
@@ -5562,7 +5562,7 @@ def handle_cb(uid, cid, mid, data):
     elif data.startswith("plats_page:"):
         try: page = int(data.split(":", 1)[1])
         except: page = 0
-        kb = customer_plats_page(page)
+        kb = customer_plats_page(page, uid)
         edit(cid, mid, "🚀 <b>خدمات التزويد - اختر المنصة:</b>", kb)
     elif data.startswith("platp:"):
         try:
@@ -5624,19 +5624,27 @@ def handle_cb(uid, cid, mid, data):
         key = __import__("hashlib").sha1((str(pl) + "\0" + str(sub)).encode("utf-8")).hexdigest()[:12]
         for item in chunk:
             shown_price = wallet_money(service_unit_price(item, user_currency(uid)), user_currency(uid))
-            kb.append([{"text": f"{plat_emoji(pl)} {esc(item['name'])} - {esc(shown_price)} / 1000", "callback_data": f"servp:{item['id']}|{page}"}])
+            shown_service_name = provider_display_name(item, user_lang(uid))
+            kb.append([{"text": f"{plat_emoji(pl)} {esc(shown_service_name)} - {esc(shown_price)} / 1000", "callback_data": f"servp:{item['id']}|{page}"}])
 
         if total_pages > 1:
             nav = []
             if page > 0:
-                nav.append({"text": "⬅ السابق", "callback_data": f"subp:{key}:{page - 1}"})
+                nav.append({"text": "⬅ Previous" if user_lang(uid) == "en" else "⬅ السابق", "callback_data": f"subp:{key}:{page - 1}"})
             nav.append({"text": f"{page + 1}/{total_pages}", "callback_data": f"subp:{key}:0"})
             if page < total_pages - 1:
-                nav.append({"text": "التالي ➡", "callback_data": f"subp:{key}:{page + 1}"})
+                nav.append({"text": "Next ➡" if user_lang(uid) == "en" else "التالي ➡", "callback_data": f"subp:{key}:{page + 1}"})
             kb.append(nav)
 
-        kb.append([{"text": "⬅ الأقسام", "callback_data": f"plat:{pl}"}])
-        edit(cid, mid, f"📂 <b>{esc(pl)} - {esc(sub)}</b>\nعدد الخدمات: {len(servs)}\nالصفحة: {page + 1}/{total_pages}", kb)
+        shown_platform = str(pl) if user_lang(uid) == "en" else ar_platform(pl)
+        shown_category = provider_display_sub(servs[0], user_lang(uid)) if servs else str(sub)
+        back_label = "⬅ Categories" if user_lang(uid) == "en" else "⬅ الأقسام"
+        if user_lang(uid) == "en":
+            page_text = f"📂 <b>{esc(shown_platform)} - {esc(shown_category)}</b>\nServices: {len(servs)}\nPage: {page + 1}/{total_pages}"
+        else:
+            page_text = f"📂 <b>{esc(shown_platform)} - {esc(shown_category)}</b>\nعدد الخدمات: {len(servs)}\nالصفحة: {page + 1}/{total_pages}"
+        kb.append([{"text": back_label, "callback_data": f"plat:{pl}"}])
+        edit(cid, mid, page_text, kb)
     elif data.startswith("servp:") or data.startswith("serv:"):
         if data.startswith("servp:"):
             try: sid, page_txt = data[6:].rsplit("|", 1); page = max(0, int(page_txt))
