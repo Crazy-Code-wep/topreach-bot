@@ -5553,14 +5553,14 @@ def handle_cb(uid, cid, mid, data):
         if total_subs == 0:
             edit(cid, mid, "مفيش أقسام في المنصة دي.", [[{"text": "⬅ المنصات", "callback_data": "menu_services"}]])
             return
-        edit(cid, mid, f"{plat_emoji(pl)} <b>{esc(pl)} - اختر القسم:</b>\nالصفحة: {page + 1}/{total_pages}", kb)
+        edit(cid, mid, f"{plat_emoji(pl)} <b>{esc(pl)} - Choose a category:</b>\nPage: {page + 1}/{total_pages}", kb)
     elif data.startswith("plat:"):
         pl = data[5:]
         kb, page, total_pages, total_subs = customer_subs_page(pl, 0, uid)
         if total_subs == 0:
             edit(cid, mid, "مفيش أقسام في المنصة دي.", [[{"text": "⬅ المنصات", "callback_data": "menu_services"}]])
             return
-        edit(cid, mid, f"{plat_emoji(pl)} <b>{esc(pl)} - اختر القسم:</b>\nالصفحة: {page + 1}/{total_pages}", kb)
+        edit(cid, mid, f"{plat_emoji(pl)} <b>{esc(pl)} - Choose a category:</b>\nPage: {page + 1}/{total_pages}", kb)
     elif data.startswith(("sub:", "sub_page:", "subk:", "subp:")):
         page = 0
         pl = sub = ""
