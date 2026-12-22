@@ -5298,9 +5298,12 @@ def handle_cb(uid, cid, mid, data):
         st = get_state(uid)
         back_page = int(st.get("page", 0) or 0) if st.get("step") == "service_search_results" else 0
         save_state(uid, {"step":"service_search_results","query":str(st.get("query",""))[:100],"page":back_page})
+        shown_price = wallet_money(service_unit_price(service, user_currency(uid)), user_currency(uid))
+        buy_label = f"🛒 اطلب الآن • {shown_price}/1000" if user_lang(uid) != "en" else f"🛒 Order now • {shown_price}/1000"
+        back_label = "⬅ نتائج البحث" if user_lang(uid) != "en" else "⬅ Search results"
         edit(cid, mid, service_card(service, uid), [
-            [{"text":"🛒 اطلب الآن" if user_lang(uid)!="en" else "🛒 Order now","callback_data":f"buy:{sid}"}],
-            [{"text":"⬅ نتائج البحث" if user_lang(uid)!="en" else "⬅ Search results","callback_data":f"usrsearch_page:{back_page}"}]
+            [{"text":buy_label,"style":"success","callback_data":f"buy:{sid}"}],
+            [{"text":back_label,"style":"primary","callback_data":f"usrsearch_page:{back_page}"}]
         ])
     elif data in ("menu_services", "menu_shop"):
         kb = customer_plats_page(0)
@@ -5393,7 +5396,13 @@ def handle_cb(uid, cid, mid, data):
         s = next((x for x in get_services() if x["id"] == sid), None)
         if not s or s.get("hidden") or is_sub_hidden(s["platform"], s.get("sub", "")): return
         key = __import__("hashlib").sha1((str(s["platform"]) + "\0" + str(s.get("sub", ""))).encode("utf-8")).hexdigest()[:12]
-        edit(cid, mid, service_card(s, uid), [[{"text": "🛒 اطلب الآن", "callback_data": f"buy:{sid}"}], [{"text": "⬅ رجوع", "callback_data": f"subp:{key}:{page}"}]])
+        shown_price = wallet_money(service_unit_price(s, user_currency(uid)), user_currency(uid))
+        buy_label = f"🛒 اطلب الآن • {shown_price}/1000" if user_lang(uid) != "en" else f"🛒 Order now • {shown_price}/1000"
+        back_label = "⬅ رجوع" if user_lang(uid) != "en" else "⬅ Back"
+        edit(cid, mid, service_card(s, uid), [
+            [{"text": buy_label, "style": "success", "callback_data": f"buy:{sid}"}],
+            [{"text": back_label, "style": "primary", "callback_data": f"subp:{key}:{page}"}]
+        ])
     elif data.startswith("buy:"):
         sid = data[4:]; s = next((x for x in get_services() if x["id"] == sid), None)
         if not s or s.get("hidden"): return
