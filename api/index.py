@@ -2841,14 +2841,14 @@ def api_services_page(page=0):
     if nav: kb.append(nav)
     kb.append([{"text":"⬅ إعدادات المورد","callback_data":"admin_api"}])
     return kb, f"📥 <b>خدمات SMMXServer</b>\nإجمالي الخدمات المحفوظة: {len(catalog)}\nاختر خدمة لعرض تفاصيلها وربطها بمتجرك.\nالصفحة: {page+1}"
-def main_menu_kb():
+def main_menu_kb(uid=None):
+    en = user_lang(str(uid)) == "en" if uid is not None else False
     return [
-        [{"text": "🚀 خدمات التزويد", "callback_data": "menu_services"}],
-        [{"text": "💰 شحن رصيد", "callback_data": "menu_topup"}, {"text": "👤 حسابي", "callback_data": "account_back"}],
-        [{"text": "📋 طلباتي", "callback_data": "menu_orders"}, {"text": "🔌 قسم API", "callback_data": "menu_api"}],
-        [{"text": "💱 العملة", "callback_data": "currency_menu"}],
-        [{"text": "✈️ قناة Telegram الرسمية", "url": "https://t.me/TopReachPanel"}, {"text": "📘 صفحة Facebook الرسمية", "url": "https://www.facebook.com/TopReachPanel"}],
-        [{"text": "🆘 الدعم", "url": SUPPORT_URL}],
+        [{"text": "🚀 Services" if en else "🚀 خدمات التزويد", "callback_data": "menu_services"}],
+        [{"text": "💰 Add Funds" if en else "💰 شحن رصيد", "callback_data": "menu_topup"}, {"text": "👤 My Account" if en else "👤 حسابي", "callback_data": "account_back"}],
+        [{"text": "📋 My Orders" if en else "📋 طلباتي", "callback_data": "menu_orders"}, {"text": "🔌 API" if en else "🔌 قسم API", "callback_data": "menu_api"}],
+        [{"text": "✈️ Official Telegram Channel" if en else "✈️ قناة Telegram الرسمية", "url": "https://t.me/TopReachPanel"}, {"text": "📘 Official Facebook Page" if en else "📘 صفحة Facebook الرسمية", "url": "https://www.facebook.com/TopReachPanel"}],
+        [{"text": "🆘 Support" if en else "🆘 الدعم", "url": SUPPORT_URL}],
     ]
 BOTTOM_KB = {"keyboard": [[{"text": "🏠 القائمة"}, {"text": "💰 شحن رصيد"}, {"text": "📋 طلباتي"}], [{"text": "👤 حسابي"}, {"text": "🌐 تابعنا"}], [{"text": "🔌 قسم API"}, {"text": "🆘 الدعم"}]], "resize_keyboard": True, "is_persistent": True}
 BOTTOM_TEXTS = {"🏠 القائمة", "القائمة", "🚀 خدمات التزويد", "خدمات التزويد", "🔎 بحث عن خدمة", "بحث عن خدمة", "🔎 Search Services", "Search Services", "📋 طلباتي", "طلباتي", "💰 شحن رصيد", "شحن رصيد", "👤 حسابي", "حسابي", "🌐 تابعنا", "تابعنا", "🌐 اللغة", "اللغة", "🔌 قسم API", "قسم API", "API", "🆘 الدعم", "الدعم", "🏠 Menu", "Menu", "💰 Add Funds", "Add Funds", "📋 My Orders", "My Orders", "👤 My Account", "My Account", "🌐 Follow us", "Follow us", "🔌 API", "🆘 Support", "Support", "🌐 Language", "🌐 اللغة / Language", "💱 Currency", "💱 العملة"}
@@ -3715,16 +3715,17 @@ def user_api_text(uid, show_key=False):
 
 def user_api_kb(uid, show_key=False):
     user = get_user(uid)
+    en = user_lang(uid) == "en"
     rows = []
     if user.get("api_key_hash"):
         if user.get("api_key"):
-            rows.append([{"text":"🙈 إخفاء المفتاح" if show_key else "👁 إظهار المفتاح","callback_data":"api_hide" if show_key else "api_show"}])
-            rows.append([{"text":"📋 نسخ المفتاح","copy_text":{"text":str(user.get("api_key"))}}])
-        rows.append([{"text":"🔄 تغيير المفتاح (إلغاء القديم)","callback_data":"api_rotate_confirm"}])
+            rows.append([{"text":("🙈 Hide Key" if show_key else "👁 Show Key") if en else ("🙈 إخفاء المفتاح" if show_key else "👁 إظهار المفتاح"),"callback_data":"api_hide" if show_key else "api_show"}])
+            rows.append([{"text":"📋 Copy Key" if en else "📋 نسخ المفتاح","copy_text":{"text":str(user.get("api_key"))}}])
+        rows.append([{"text":"🔄 Change API Key (revoke old)" if en else "🔄 تغيير المفتاح (إلغاء القديم)","callback_data":"api_rotate_confirm"}])
     else:
-        rows.append([{"text":"🔑 توليد مفتاح API الخاص بي","callback_data":"api_generate"}])
-    rows.append([{"text":"🔄 تحديث الحالة والرصيد","callback_data":"api_status"}])
-    rows.append([{"text":"⬅ حسابي","callback_data":"account_back"}])
+        rows.append([{"text":"🔑 Generate My API Key" if en else "🔑 توليد مفتاح API الخاص بي","callback_data":"api_generate"}])
+    rows.append([{"text":"🔄 Refresh Status & Balance" if en else "🔄 تحديث الحالة والرصيد","callback_data":"api_status"}])
+    rows.append([{"text":"⬅ My Account" if en else "⬅ حسابي","callback_data":"account_back"}])
     return rows
 
 def api_json_error(message, code=400):
