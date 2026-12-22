@@ -1375,6 +1375,7 @@ def run_smmxserver_status_sync():
             except Exception as exc:
                 stats["errors"] += 1
                 print("[SUPPLIER_SYNC] order " + no + " check failed: " + type(exc).__name__, flush=True)
+        print("[SUPPLIER_SYNC] summary " + json.dumps(stats, ensure_ascii=False, sort_keys=True), flush=True)
         return stats
     finally:
         try:
@@ -4828,19 +4829,45 @@ def handle_cb(uid, cid, mid, data):
                         reported_cost = round(supplier_charge_usd * fx, 2)
                 except (TypeError, ValueError, OverflowError):
                     reported_cost = None
+            # If SMMXServer omits "charge", use the order's stored estimate.
+            # A reported charge of 0 is valid and must not be replaced by an estimate.
+            cost_source = "supplier_charge" if reported_cost is not None else None
+            if reported_cost is None and supplier_status.strip().lower() in ("completed", "complete"):
+                try:
+                    estimate = float(x.get("estimated_cost"))
+                    if estimate >= 0 and estimate == estimate and estimate not in (float("inf"), float("-inf")):
+                        reported_cost = round(estimate, 2)
+                        cost_source = "estimated"
+                except (TypeError, ValueError, OverflowError):
+                    reported_cost = None
             notice_flag = True if supplier_status.strip().lower() == "partial" and not x.get("partial_notice_sent") else None
             status_update = update_supplier_status_atomic(
                 no, x["uid"], supplier_status, actual_cost=reported_cost,
-                remains=info.get("remains"), partial_notice_sent=notice_flag
+                remains=info.get("remains"), partial_notice_sent=notice_flag,
+                actual_cost_source=cost_source
             )
             if not status_update.get("ok"):
                 edit(cid,mid,"⚠️ تعذر حفظ حالة المورد في قاعدة البيانات. لم يتم تغيير التسوية المالية.")
                 return
             x = status_update["order"]
             if supplier_status.strip().lower() in ("completed","complete"):
+                # Match the scheduled sync behavior: if charge is omitted, settle
+                # using the estimate stored when the order was placed. A real 0 charge remains valid.
+                if x.get("actual_cost") is None:
+                    try:
+                        estimate = float(x.get("estimated_cost"))
+                        if estimate >= 0 and estimate == estimate and estimate not in (float("inf"), float("-inf")):
+                            saved = update_supplier_status_atomic(
+                                no, x["uid"], supplier_status, actual_cost=round(estimate, 2),
+                                remains=info.get("remains"), actual_cost_source="estimated"
+                            )
+                            if saved.get("ok"):
+                                x = saved["order"]
+                    except (TypeError, ValueError, OverflowError):
+                        pass
                 if x.get("actual_cost") is None:
                     save_state(uid, {"step":"order_actual_cost","order_no":no})
-                    edit(cid,mid,"⚠️ المورد أكد اكتمال الطلب، لكن لم يرسل تكلفة فعلية ولا توجد تكلفة محفوظة. ابعت التكلفة الفعلية بالجنيه لتسوية الطلب بأمان.")
+                    edit(cid,mid,"⚠️ المورد أكد اكتمال الطلب، لكن لم يرسل تكلفة فعلية ولا توجد تكلفة تقديرية محفوظة. ابعت التكلفة الفعلية بالجنيه لتسوية الطلب بأمان.")
                     return
                 actual=float(x["actual_cost"])
                 settled = settle_order_atomic(no, "completed", actual_cost=actual)
