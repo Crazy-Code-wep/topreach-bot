@@ -4130,7 +4130,9 @@ def handle(upd):
         language_user = get_user(telegram_uid)
         received_language = telegram_user.get("language_code")
         language_changed = apply_telegram_default_language(language_user, received_language)
-        if language_changed:
+        language_user["last_telegram_language_code"] = str(received_language or "missing")
+        language_user["last_telegram_language_seen_at"] = int(time.time())
+        if language_changed or True:
             save_user(language_user)
         print(
             "[TG_LANGUAGE] "
@@ -4198,7 +4200,25 @@ def handle(upd):
             else:
                 send(cid,"وصلت الصورة. لرفع إثبات Binance، ابدأ طلب الشحن أولًا من زر شحن الرصيد.")
             return
-        if text.startswith("/start"):
+        if text.startswith("/langdebug"):
+            if not is_admin(uid):
+                send(cid, "❌ الأمر ده متاح للأدمن فقط.")
+            else:
+                parts = text.strip().split()
+                target_uid = parts[1] if len(parts) > 1 else uid
+                if not target_uid.isdigit():
+                    send(cid, "استخدم الأمر بالشكل ده: /langdebug USER_ID")
+                else:
+                    target_user = get_user(target_uid)
+                    send(cid,
+                        "🔎 <b>تشخيص لغة Telegram</b>\\n"
+                        + "User ID: <code>" + esc(target_uid) + "</code>\\n"
+                        + "آخر language_code وصل من Telegram: <code>" + esc(target_user.get("last_telegram_language_code") or "لا توجد بيانات") + "</code>\\n"
+                        + "لغة البوت الحالية: <code>" + esc(target_user.get("language") or "غير محددة") + "</code>\\n"
+                        + "مصدر اللغة: <code>" + esc(target_user.get("language_source") or "غير محدد") + "</code>\\n"
+                        + "آخر تحديث: <code>" + esc(str(target_user.get("last_telegram_language_seen_at") or "لا يوجد")) + "</code>"
+                    )
+        elif text.startswith("/start"):
             clear_state(uid)
             send(cid, "👋 أهلاً بيك في <b>TopReach</b>", bottom=True)
         elif text.startswith("/wipe"):
