@@ -5578,7 +5578,8 @@ def handle_cb(uid, cid, mid, data):
         if is_verified_egyptian(uid): rows.append([{"text":"🟣 فودافون كاش","callback_data":"topup_vod"},{"text":"🟢 اتصالات كاش","callback_data":"topup_ets"}])
         else:
             rows.append([{"text":"🌍 تحقق من دولة الحساب","callback_data":"wallet_country_verify"}])
-            rows.append([{"text":"ℹ️ وسائل الدفع المحلية للمصريين فقط","callback_data":"topup_local_info"}])
+            local_payment_notice = "ℹ️ Local payment methods are available to Egyptian users only" if user_lang(uid) == "en" else "ℹ️ وسائل الدفع المحلية للمصريين فقط"
+            rows.append([{"text":local_payment_notice,"callback_data":"topup_local_info"}])
         rows.append([{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}])
         edit(cid, mid, "💰 <b>شحن رصيد</b>\nاختار وسيلة الشحن:", rows); return
     if data == "topup_local_info":
