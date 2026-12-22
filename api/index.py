@@ -4128,8 +4128,18 @@ def handle(upd):
     telegram_uid = str(telegram_user.get("id") or "")
     if telegram_uid.isdigit():
         language_user = get_user(telegram_uid)
-        if apply_telegram_default_language(language_user, telegram_user.get("language_code")):
+        received_language = telegram_user.get("language_code")
+        language_changed = apply_telegram_default_language(language_user, received_language)
+        if language_changed:
             save_user(language_user)
+        print(
+            "[TG_LANGUAGE] "
+            + "telegram_language=" + str(received_language or "missing")
+            + " resolved=" + str(language_user.get("language") or "unset")
+            + " source=" + str(language_user.get("language_source") or "unset")
+            + " manual_override=" + str(language_user.get("language_source") == "user"),
+            flush=True,
+        )
     if "web_app_data" in upd.get("message", {}):
         m = upd["message"]; uid = str(m["from"]["id"]); cid = m["chat"]["id"]
         user = get_user(uid)
