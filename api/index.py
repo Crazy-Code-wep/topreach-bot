@@ -1274,7 +1274,18 @@ def run_smmxserver_status_sync():
             and str(x.get("status") or "").lower() == "processing"
             and str(x.get("supplier") or "").lower() == "smmxserver"
             and str(x.get("supplier_order_id") or "").strip()
-        ][:8]
+        ]
+        # Rotate the queue so a long-running order cannot starve later orders.
+        cursor_raw = redis.get("topreach:supplier_sync:last_order_no")
+        if isinstance(cursor_raw, bytes):
+            cursor_raw = cursor_raw.decode("utf-8")
+        if cursor_raw:
+            cursor_index = next((i for i, item in enumerate(candidates) if str(item.get("no")) == str(cursor_raw)), -1)
+            if cursor_index >= 0:
+                candidates = candidates[cursor_index + 1:] + candidates[:cursor_index + 1]
+        candidates = candidates[:8]
+        if candidates:
+            redis.set("topreach:supplier_sync:last_order_no", str(candidates[-1].get("no")))
         for order in candidates:
             no = str(order.get("no") or "")
             uid = str(order.get("uid") or "")
