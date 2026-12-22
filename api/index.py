@@ -5593,11 +5593,11 @@ def handle_cb(uid, cid, mid, data):
         pending = [x for x in get_list("topreach:pending_orders") if str(x.get("uid")) == str(uid)]
         txt = ""
         if pending:
-            txt += "⏳ <b>طلبات معلقة:</b>\n" + "\n".join([f"- #{esc(x.get('no'))} {esc(x.get('name','خدمة'))} - {esc(wallet_money(x.get('wallet_total', x.get('total',0)), x.get('wallet_currency', x.get('currency','EGP'))))} (محجوز)" for x in pending]) + "\n\n"
+            txt += "⏳ <b>طلبات معلقة:</b>\n" + "\n".join([f"- #{esc(x.get('no'))} {esc(localized_catalog_text(x.get('name','خدمة'), user_lang(uid), 'Service' if user_lang(uid) == 'en' else 'خدمة'))} - {esc(wallet_money(x.get('wallet_total', x.get('total',0)), x.get('wallet_currency', x.get('currency','EGP'))))} (محجوز)" for x in pending]) + "\n\n"
         if not account.get("orders") and not pending:
             txt = "📦 مفيش طلبات."
         elif account.get("orders"):
-            txt += "✅ <b>طلبات مكتملة:</b>\n" + "\n".join([f"- #{esc(o.get('no'))} {esc(o.get('name','خدمة'))} - {esc(wallet_money(o.get('total',0), o.get('currency','EGP')))}" for o in account.get("orders", [])])
+            txt += "✅ <b>طلبات مكتملة:</b>\n" + "\n".join([f"- #{esc(o.get('no'))} {esc(localized_catalog_text(o.get('name','خدمة'), user_lang(uid), 'Service' if user_lang(uid) == 'en' else 'خدمة'))} - {esc(wallet_money(o.get('total',0), o.get('currency','EGP')))}" for o in account.get("orders", [])])
         edit(cid, mid, txt, [[{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
     if data == "account_back":
         account = get_user(uid)
@@ -5760,7 +5760,7 @@ def handle_cb(uid, cid, mid, data):
         sid = data[11:]; now_hidden = toggle_svc_hidden(sid)
         s = next((x for x in get_services() if str(x.get("id")) == str(sid)), None)
         if not s: edit(cid, mid, "الخدمة مش موجودة."); return
-        edit(cid, mid, f"✅ تم {'إخفاء' if now_hidden else 'إظهار'} الخدمة: {esc(s['name'])}", [[{"text": "⬅ رجوع للخدمة", "callback_data": f"mserv:{sid}"}]])
+        edit(cid, mid, f"✅ تم {'إخفاء' if now_hidden else 'إظهار'} الخدمة: {esc(provider_display_name(s, user_lang(uid)))}", [[{"text": "⬅ رجوع للخدمة", "callback_data": f"mserv:{sid}"}]])
     elif data.startswith("mdel:"):
         sid = data[5:]
         current_services = get_services()
@@ -6563,7 +6563,7 @@ def handle_cb(uid, cid, mid, data):
         if not s or s.get("hidden"): return
         save_state(uid, {"step": "order_link", "sid": sid})
         tg("deleteMessage", {"chat_id": cid, "message_id": mid})
-        send(cid, f"🛒 <b>{esc(s['name'])}</b>\n\n{service_input_prompt(s, uid)}")
+        send(cid, f"🛒 <b>{esc(provider_display_name(s, user_lang(uid)))}</b>\n\n{service_input_prompt(s, uid)}")
     elif data == "menu_topup":
         rows=[[{"text":"🟡 Binance","callback_data":"binance_deposit"}]]
         if is_verified_egyptian(uid): rows.append([{"text":"🟣 Vodafone Cash","callback_data":"topup_vod"},{"text":"🟢 Etisalat Cash","callback_data":"topup_ets"}])
@@ -6610,7 +6610,7 @@ def handle_cb(uid, cid, mid, data):
             return
         ord_obj = created["order"]
         no = ord_obj["no"]
-        clear_state(uid); edit(cid, mid, f"⏳ <b>تم استلام طلبك #{no} بنجاح، وجارٍ تجهيز طلبك.</b>\n\n🛒 {esc(s['name'])}\n🔗 {esc(st['link'])}\n📊 الكمية: {esc(st['qty'])}\n💰 المبلغ المحجوز: {esc(wallet_money(wallet_total, cur))}")
+        clear_state(uid); edit(cid, mid, f"⏳ <b>تم استلام طلبك #{no} بنجاح، وجارٍ تجهيز طلبك.</b>\n\n🛒 {esc(provider_display_name(s, user_lang(uid)))}\n🔗 {esc(st['link'])}\n📊 الكمية: {esc(st['qty'])}\n💰 المبلغ المحجوز: {esc(wallet_money(wallet_total, cur))}")
         cfg=supplier_cfg()
         if cfg.get("mode")=="automatic" and s.get("supplier")=="smmxserver" and s.get("api_enabled") and s.get("supplier_service_id") and service_provider_kind(s) in ("default", "custom_comments"):
             try:
@@ -6636,8 +6636,8 @@ def handle_cb(uid, cid, mid, data):
                     )
                     if not attached.get("ok"):
                         raise RuntimeError("المورد قبل الطلب لكن تعذر حفظ رقم المورد ذريًا: " + str(attached.get("code", "unknown")))
-                    edit(cid,mid,f"🔄 <b>طلبك #{no} قيد التنفيذ الآن.</b>\n\n🛒 {esc(s['name'])}\n💰 المبلغ المحجوز: {esc(wallet_money(wallet_total, cur))}")
-                    send(ADMIN_ID,f"🤖 طلب تلقائي #{no} أُرسل إلى SMMXServer.\nمعرف المورد: {esc(result.get('order'))}\nالخدمة: {esc(s['name'])}\nالكمية: {esc(st['qty'])}")
+                    edit(cid,mid,f"🔄 <b>طلبك #{no} قيد التنفيذ الآن.</b>\n\n🛒 {esc(provider_display_name(s, user_lang(uid)))}\n💰 المبلغ المحجوز: {esc(wallet_money(wallet_total, cur))}")
+                    send(ADMIN_ID,f"🤖 طلب تلقائي #{no} أُرسل إلى SMMXServer.\nمعرف المورد: {esc(result.get('order'))}\nالخدمة: {esc(provider_display_name(s, user_lang(uid)))}\nالكمية: {esc(st['qty'])}")
                 else:
                     raise ValueError(str(result.get("error","استجابة المورد لم تتضمن رقم الطلب.")) if isinstance(result,dict) else "استجابة غير متوقعة من المورد.")
             except Exception as e:
@@ -6653,7 +6653,7 @@ def handle_cb(uid, cid, mid, data):
         else:
             if s.get("supplier") == "smmxserver" and service_provider_kind(s) == "unsupported":
                 send(ADMIN_ID, f"⚠️ الخدمة #{esc(s.get('supplier_service_id'))} من نوع {esc(s.get('provider_type'))} غير مدعومة تلقائيًا ببيانات Add Order المتاحة. الطلب محفوظ للتنفيذ اليدوي.")
-            send(ADMIN_ID, f"📦 <b>طلب تزويد جديد #{no}</b>\n\n🛒 {esc(s['name'])}\n🔑 كود الخدمة لدى المزود: <code>{esc(s.get('supplier_service_id') or 'غير مربوط')}</code>\n🔗 {esc(st['link'])}\n📊 {esc(st['qty'])}\n💰 {esc(wallet_money(wallet_total, cur))}\n🆔 {esc(uid)}")
+            send(ADMIN_ID, f"📦 <b>طلب تزويد جديد #{no}</b>\n\n🛒 {esc(provider_display_name(s, user_lang(uid)))}\n🔑 كود الخدمة لدى المزود: <code>{esc(s.get('supplier_service_id') or 'غير مربوط')}</code>\n🔗 {esc(st['link'])}\n📊 {esc(st['qty'])}\n💰 {esc(wallet_money(wallet_total, cur))}\n🆔 {esc(uid)}")
     elif data == "cancel_order": clear_state(uid); edit(cid, mid, "❌ اتلغى الطلب.")
 def ai_support_reply(uid, cid, user_text):
     """Free-tier AI support. It can explain policies but cannot change balances or orders."""
@@ -6894,9 +6894,9 @@ def handle_text(uid, cid, text):
     if text in ("📋 طلباتي", "طلباتي", "📋 My Orders", "My Orders"):
         u = get_user(uid); po = [x for x in get_list("topreach:pending_orders") if str(x.get("uid")) == str(uid)]
         txt = ""
-        if po: txt += "⏳ <b>طلبات معلقة:</b>\n" + "\n".join([f"- #{esc(x.get('no'))} {esc(x.get('name','خدمة'))} - {esc(wallet_money(x.get('wallet_total', x.get('total',0)), x.get('wallet_currency', x.get('currency','EGP'))))} (محجوز)" for x in po]) + "\n\n"
+        if po: txt += "⏳ <b>طلبات معلقة:</b>\n" + "\n".join([f"- #{esc(x.get('no'))} {esc(localized_catalog_text(x.get('name','خدمة'), user_lang(uid), 'Service' if user_lang(uid) == 'en' else 'خدمة'))} - {esc(wallet_money(x.get('wallet_total', x.get('total',0)), x.get('wallet_currency', x.get('currency','EGP'))))} (محجوز)" for x in po]) + "\n\n"
         if not u.get("orders") and not po: txt = "📦 مفيش طلبات."
-        elif u.get("orders"): txt += "✅ <b>طلبات مكتملة:</b>\n" + "\n".join([f"- #{esc(o.get('no'))} {esc(o.get('name','خدمة'))} - {esc(wallet_money(o.get('total',0), o.get('currency','EGP')))}" for o in u.get("orders", [])])
+        elif u.get("orders"): txt += "✅ <b>طلبات مكتملة:</b>\n" + "\n".join([f"- #{esc(o.get('no'))} {esc(localized_catalog_text(o.get('name','خدمة'), user_lang(uid), 'Service' if user_lang(uid) == 'en' else 'خدمة'))} - {esc(wallet_money(o.get('total',0), o.get('currency','EGP')))}" for o in u.get("orders", [])])
         send(cid, txt, [[{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
     if text in ("🌐 تابعنا", "تابعنا", "🌐 Follow us", "Follow us"):
         send(cid, "🌐 <b>تابع TopReach على منصاتنا الرسمية:</b>\n\nاختر المنصة لفتح صفحتنا الرسمية.", [[{"text": "✈️ قناة Telegram الرسمية", "url": "https://t.me/TopReachPanel"}], [{"text": "📘 صفحة Facebook الرسمية", "url": "https://www.facebook.com/TopReachPanel"}]])
@@ -7067,7 +7067,7 @@ def handle_text(uid, cid, text):
                 s.pop("admin_description", None)
             else:
                 s["admin_description"] = manual_desc[:500]
-        save_services(servs); clear_state(uid); send(cid, f"✅ اتعدلت: {esc(s['name'])}" + ("\nتم حذف وصف الإدارة والعودة لوصف المورد/النص البديل." if step == "edit_desc" and text.strip() in ("-", "مسح الوصف", "حذف الوصف") else "")); return
+        save_services(servs); clear_state(uid); send(cid, f"✅ اتعدلت: {esc(provider_display_name(s, user_lang(uid)))}" + ("\nتم حذف وصف الإدارة والعودة لوصف المورد/النص البديل." if step == "edit_desc" and text.strip() in ("-", "مسح الوصف", "حذف الوصف") else "")); return
     if step == "search_user":
         target = text.strip(); u = get_user(target) if target.isdigit() else None; clear_state(uid)
         if u: send(cid, f"👤 <b>مستخدم {esc(target)}</b>\n💰 EGP: {esc(wallet_money(wallet_balance(u, 'EGP'), 'EGP'))}\n💵 USD: {esc(wallet_money(wallet_balance(u, 'USD'), 'USD'))}")
@@ -7212,7 +7212,7 @@ def handle_text(uid, cid, text):
         shown_total = wallet_money(wallet_total, st["currency"])
         preview = "\n".join(f"• {esc(c)}" for c in comments[:10])
         if len(comments) > 10: preview += f"\n… وعدد {len(comments)-10} تعليقات أخرى"
-        send(cid, f"📋 <b>تأكيد طلب التعليقات</b>\n\n🛒 {esc(s['name'])}\n🔗 الرابط: {esc(st['link'])}\n💬 عدد التعليقات: {qty}\n📝 التعليقات:\n{preview}\n\n💰 الإجمالي: {esc(shown_total)}", [[{"text": "✅ تأكيد", "callback_data": "confirm_order"}, {"text": "❌ إلغاء", "callback_data": "cancel_order"}]])
+        send(cid, f"📋 <b>تأكيد طلب التعليقات</b>\n\n🛒 {esc(provider_display_name(s, user_lang(uid)))}\n🔗 الرابط: {esc(st['link'])}\n💬 عدد التعليقات: {qty}\n📝 التعليقات:\n{preview}\n\n💰 الإجمالي: {esc(shown_total)}", [[{"text": "✅ تأكيد", "callback_data": "confirm_order"}, {"text": "❌ إلغاء", "callback_data": "cancel_order"}]])
     elif step == "order_qty":
         try: qty = int(float(text.strip()))
         except: send(cid, "اكتب رقم صحيح للكمية"); return
@@ -7222,7 +7222,7 @@ def handle_text(uid, cid, text):
         st["qty"] = qty; st["step"] = "order_confirm"; st["currency"] = user_currency(uid); save_state(uid, st)
         total, wallet_total, _unit_price = order_amounts(s, qty, st["currency"], api=False)
         shown_total = wallet_money(wallet_total, st["currency"])
-        send(cid, f"📋 <b>تأكيد الطلب</b>\n\n🛒 {esc(s['name'])}\n{'🆔 المعرف' if st.get('input_type') == 'username' else '🔗 الرابط'}: {esc(st['link'])}\n📊 الكمية: {esc(qty)}\n💰 الإجمالي: {esc(shown_total)}", [[{"text": "✅ تأكيد", "callback_data": "confirm_order"}, {"text": "❌ إلغاء", "callback_data": "cancel_order"}]])
+        send(cid, f"📋 <b>تأكيد الطلب</b>\n\n🛒 {esc(provider_display_name(s, user_lang(uid)))}\n{'🆔 المعرف' if st.get('input_type') == 'username' else '🔗 الرابط'}: {esc(st['link'])}\n📊 الكمية: {esc(qty)}\n💰 الإجمالي: {esc(shown_total)}", [[{"text": "✅ تأكيد", "callback_data": "confirm_order"}, {"text": "❌ إلغاء", "callback_data": "cancel_order"}]])
     elif step == "add_name": st["name"] = text.strip()[:80]; st["step"] = "add_platform"; save_state(uid, st); send(cid, "ابعت اسم المنصة بالانجليزي؟ مثال: " + "Insta" + "gram")
     elif step == "add_platform":
         found = find_plat(text, True)
