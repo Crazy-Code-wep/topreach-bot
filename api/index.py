@@ -3374,30 +3374,9 @@ def service_card(s, uid=None):
     average_time = format_average_time(s.get("average_time"))
     average_time_line = f"⏱ <b>متوسط وقت التنفيذ:</b> {esc(average_time)}\n" if average_time else ""
     queue_note = ("⏳ <b>Estimated completion time:</b> 24–72 hours, depending on order volume and your position in the queue." if user_lang(uid) == "en" else "⏳ <b>مدة تنفيذ الطلب:</b> قد تستغرق عملية التنفيذ من 24 إلى 72 ساعة حتى الاكتمال، وذلك حسب ضغط الطلبات وموقع طلبك في قائمة الانتظار.")
-    if user_lang(uid) == "en":
-        shown_name = provider_display_name(s, "en")
-        shown_platform = str(s.get("platform") or "Other")
-        shown_sub = provider_display_sub(s, "en")
-        average_time_line = f"⏱ <b>Average start time:</b> {esc(average_time)}\n" if average_time else ""
-        code_line = f"🆔 <b>Service code:</b> <code>{esc(service_code)}</code>\n" if verified_provider_code else ""
-        return (
-            f"━━━━━━━━━━━━━━\n{plat_emoji(s['platform'])} <b>{esc(shown_name)}</b>\n━━━━━━━━━━━━━━\n\n"
-            f"{code_line}📱 <b>Platform:</b> {esc(shown_platform)}\n"
-            f"📂 <b>Category:</b> {esc(shown_sub)}\n"
-            f"💰 <b>Price per 1,000:</b> {esc(shown_price)}\n"
-            f"📊 <b>Limits:</b> {esc(s.get('min', 1))} – {esc(s.get('max', 100000))}\n"
-            f"{average_time_line}\n{queue_note}\n\n"
-            f"📝 <b>Description:</b>\n{esc(desc or 'Service available through TopReach.')}\n\n"
-            "⚠ Please make sure the link is correct before ordering.\n\n"
-            "📌 <b>Important notes:</b>\n"
-            "• Do not place another order for the same link until the current order is completed.\n"
-            "• Contact our support team if you experience any issues.\n"
-            "• Private accounts or links cannot be processed and may not be eligible for refunds.\n\n"
-            f"For help, contact {support_link()}."
-        )
     return f"━━━━━━━━━━━━━━\n{plat_emoji(s['platform'])} <b>{esc(s['name'])}</b>\n━━━━━━━━━━━━━━\n\n{code_line}📱 <b>المنصة:</b> {esc(ar_platform(s['platform']))}\n📂 <b>القسم:</b> {esc(s.get('sub', ''))}\n💰 <b>السعر لكل 1000:</b> {esc(shown_price)}\n📊 <b>الحد:</b> من {esc(s.get('min', 1))} لـ {esc(s.get('max', 100000))}\n{average_time_line}\n\n{queue_note}\n\n📝 <b>الوصف:</b>\n{esc(desc or "خدمة تزويد متاحة عبر TopReach.")}\n\n⚠ تأكد من صحة الرابط قبل الطلب.\n\n📌 <b>ملاحظات هامة:</b>\n• لا تقم بتقديم طلب آخر على نفس الرابط حتى يتم إكمال الطلب الحالي بالكامل.\n• إذا واجهت أي مشاكل، يرجى الاتصال بفريق الدعم لدينا للحصول على المساعدة.\n• لا تطلب محتوىً لحسابات خاصة أو روابط خاصة. لن تتم معالجة طلبات المحتوى الخاص، وقد لا تكون مؤهلة للاسترداد.\n\nلأي استفسار، يُرجى التواصل مع {support_link()}."
 @log_slow("platform_menu_build")
-def plats_kb(prefix="plat:", uid=None):
+def plats_kb(prefix="plat:"):
     kb = []; row = []
     services = get_services()
     counts = {}
@@ -3431,7 +3410,7 @@ def plats_kb(prefix="plat:", uid=None):
             cnt = all_count
         # Telegram sizes inline buttons from their text; add balanced
         # em-space padding so the two-column grid uses more of the message width.
-        button_label = f"{plat_emoji(p)} {(str(p) if user_lang(uid) == \"en\" and prefix == \"plat:\" else ar_platform(p))} ({cnt})"
+        button_label = f"{plat_emoji(p)} {ar_platform(p)} ({cnt})"
         row.append({"text": button_label, "callback_data": f"{prefix}{p}"})
         if len(row) == 2:
             kb.append(row)
@@ -3458,9 +3437,9 @@ def admin_products_page(page=0):
     kb.append([{"text": "⬅ لوحة الأدمن", "callback_data": "admin_back"}])
     return kb
 
-def customer_plats_page(page=0, uid=None):
+def customer_plats_page(page=0):
     # Keep the customer platform menu short enough to fit on a phone screen.
-    all_rows = plats_kb(uid=uid)
+    all_rows = plats_kb()
     per_page = 8
     total_pages = max(1, (len(all_rows) + per_page - 1) // per_page)
     page = max(0, min(int(page), total_pages - 1))
@@ -3468,10 +3447,10 @@ def customer_plats_page(page=0, uid=None):
     if total_pages > 1:
         nav = []
         if page > 0:
-            nav.append({"text": "⬅ Previous" if user_lang(uid) == "en" else "⬅ السابق", "callback_data": f"plats_page:{page - 1}"})
+            nav.append({"text": "⬅ السابق", "callback_data": f"plats_page:{page - 1}"})
         nav.append({"text": f"{page + 1}/{total_pages}", "callback_data": "plats_page:0"})
         if page < total_pages - 1:
-            nav.append({"text": "Next ➡" if user_lang(uid) == "en" else "التالي ➡", "callback_data": f"plats_page:{page + 1}"})
+            nav.append({"text": "التالي ➡", "callback_data": f"plats_page:{page + 1}"})
         kb.append(nav)
     return kb
 
@@ -4680,8 +4659,8 @@ def handle_cb(uid, cid, mid, data):
             edit(cid,mid,user_api_text(uid, False),user_api_kb(uid, False)); return
         edit(cid,mid,user_api_text(uid),user_api_kb(uid)); return
     if data == "menu_home":
-        kb = customer_plats_page(0, uid)
-        if not kb: edit(cid, mid, "🛒 <b>The store is empty.</b>" if user_lang(uid) == "en" else "🛒 <b>المتجر فاضي</b>"); return
+        kb = customer_plats_page(0)
+        if not kb: edit(cid, mid, "🛒 <b>المتجر فاضي</b>"); return
         edit(cid, mid, "🏠 <b>القائمة - اختر المنصة:</b>", kb); return
     if data == "menu_topup":
         rows = [[{"text":"🟡 Binance","callback_data":"binance_deposit"}]]
@@ -5558,11 +5537,11 @@ def handle_cb(uid, cid, mid, data):
     elif data in ("menu_services", "menu_shop"):
         kb = customer_plats_page(0)
         if not kb: edit(cid, mid, "🛒 <b>المتجر فاضي</b>"); return
-        edit(cid, mid, "🚀 <b>Services - Choose a platform:</b>" if user_lang(uid) == "en" else "🚀 <b>خدمات التزويد - اختر المنصة:</b>", kb)
+        edit(cid, mid, "🚀 <b>خدمات التزويد - اختر المنصة:</b>", kb)
     elif data.startswith("plats_page:"):
         try: page = int(data.split(":", 1)[1])
         except: page = 0
-        kb = customer_plats_page(page, uid)
+        kb = customer_plats_page(page)
         edit(cid, mid, "🚀 <b>خدمات التزويد - اختر المنصة:</b>", kb)
     elif data.startswith("platp:"):
         try:
@@ -5601,7 +5580,7 @@ def handle_cb(uid, cid, mid, data):
                     pl, sub = item_pl, item_sub
                     keyed_services.append(item)
             if not pl:
-                edit(cid, mid, "Category not found or no services are available." if user_lang(uid) == "en" else "القسم غير موجود أو لم تعد به خدمات متاحة.", [[{"text": "⬅ Platforms" if user_lang(uid) == "en" else "⬅ المنصات", "callback_data": "menu_services"}]])
+                edit(cid, mid, "القسم غير موجود أو لم تعد به خدمات متاحة.", [[{"text": "⬅ المنصات", "callback_data": "menu_services"}]])
                 return
         elif data.startswith("sub_page:"):
             rest = data[len("sub_page:"):]
@@ -5609,7 +5588,7 @@ def handle_cb(uid, cid, mid, data):
             except: edit(cid, mid, "تعذر فتح صفحة الخدمات."); return
         else:
             pl, sub = data[4:].split("|", 1)
-        if is_sub_hidden(pl, sub): edit(cid, mid, "This category is hidden." if user_lang(uid) == "en" else "القسم ده مخفي."); return
+        if is_sub_hidden(pl, sub): edit(cid, mid, "القسم ده مخفي."); return
         servs = keyed_services if keyed_services is not None else [x for x in services if x["platform"] == pl and x.get("sub") == sub and not x.get("hidden")]
         # Each subsection is ordered by the actual retail price shown to this
         # customer (EGP or USD), never by provider cost or insertion order.
@@ -5624,27 +5603,19 @@ def handle_cb(uid, cid, mid, data):
         key = __import__("hashlib").sha1((str(pl) + "\0" + str(sub)).encode("utf-8")).hexdigest()[:12]
         for item in chunk:
             shown_price = wallet_money(service_unit_price(item, user_currency(uid)), user_currency(uid))
-            shown_service_name = provider_display_name(item, user_lang(uid))
-            kb.append([{"text": f"{plat_emoji(pl)} {esc(shown_service_name)} - {esc(shown_price)} / 1000", "callback_data": f"servp:{item['id']}|{page}"}])
+            kb.append([{"text": f"{plat_emoji(pl)} {esc(item['name'])} - {esc(shown_price)} / 1000", "callback_data": f"servp:{item['id']}|{page}"}])
 
         if total_pages > 1:
             nav = []
             if page > 0:
-                nav.append({"text": "⬅ Previous" if user_lang(uid) == "en" else "⬅ السابق", "callback_data": f"subp:{key}:{page - 1}"})
+                nav.append({"text": "⬅ السابق", "callback_data": f"subp:{key}:{page - 1}"})
             nav.append({"text": f"{page + 1}/{total_pages}", "callback_data": f"subp:{key}:0"})
             if page < total_pages - 1:
-                nav.append({"text": "Next ➡" if user_lang(uid) == "en" else "التالي ➡", "callback_data": f"subp:{key}:{page + 1}"})
+                nav.append({"text": "التالي ➡", "callback_data": f"subp:{key}:{page + 1}"})
             kb.append(nav)
 
-        shown_platform = str(pl) if user_lang(uid) == "en" else ar_platform(pl)
-        shown_category = provider_display_sub(servs[0], user_lang(uid)) if servs else str(sub)
-        back_label = "⬅ Categories" if user_lang(uid) == "en" else "⬅ الأقسام"
-        if user_lang(uid) == "en":
-            page_text = f"📂 <b>{esc(shown_platform)} - {esc(shown_category)}</b>\nServices: {len(servs)}\nPage: {page + 1}/{total_pages}"
-        else:
-            page_text = f"📂 <b>{esc(shown_platform)} - {esc(shown_category)}</b>\nعدد الخدمات: {len(servs)}\nالصفحة: {page + 1}/{total_pages}"
-        kb.append([{"text": back_label, "callback_data": f"plat:{pl}"}])
-        edit(cid, mid, page_text, kb)
+        kb.append([{"text": "⬅ الأقسام", "callback_data": f"plat:{pl}"}])
+        edit(cid, mid, f"📂 <b>{esc(pl)} - {esc(sub)}</b>\nعدد الخدمات: {len(servs)}\nالصفحة: {page + 1}/{total_pages}", kb)
     elif data.startswith("servp:") or data.startswith("serv:"):
         if data.startswith("servp:"):
             try: sid, page_txt = data[6:].rsplit("|", 1); page = max(0, int(page_txt))
