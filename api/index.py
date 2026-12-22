@@ -3286,10 +3286,7 @@ def normalize_custom_comments(value):
         return []
     return [line.strip() for line in value.splitlines() if line.strip()]
 
-def service_input_prompt(s):
-    pl = canonical_platform(s.get("platform", ""))
-    if service_input_type(s) == "username":
-        return "🆔 ابعت المعرف أو اسم المستخدم المطلوب للخدمة (بدون رابط).\nمثال: @username أو 123456789"
+def service_input_examples(pl):
     examples = {
         "Facebook": "https://www.facebook.com/username",
         "Instagram": "https://www.instagram.com/username/",
@@ -3308,7 +3305,17 @@ def service_input_prompt(s):
         "LinkedIn": "https://www.linkedin.com/in/username/",
         "Reddit": "https://www.reddit.com/user/username/"
     }
-    example = examples.get(pl, "https://www.example.com/username")
+    return examples.get(pl, "https://www.example.com/username")
+
+def service_input_prompt(s, uid=None):
+    pl = canonical_platform(s.get("platform", ""))
+    if user_lang(uid) == "en":
+        if service_input_type(s) == "username":
+            return "🆔 Send the required ID or username (without a link).\nExample: @username or 123456789"
+        return f"🔗 Send a valid {tr_text(ar_platform(pl), 'en')} link starting with https://\n\nExample:\n{service_input_examples(pl)}"
+    if service_input_type(s) == "username":
+        return "🆔 ابعت المعرف أو اسم المستخدم المطلوب للخدمة (بدون رابط).\nمثال: @username أو 123456789"
+    example = service_input_examples(pl)
     return f"🔗 ابعت رابط {esc(ar_platform(pl))} صحيح يبدأ بـ https://\n\nمثال:\n{example}"
 def format_average_time(value):
     """Format supplier average-time values for Arabic display; numeric values are minutes."""
@@ -3380,7 +3387,7 @@ def service_card(s, uid=None):
     display_desc = tr_text(desc or ("Growth service available through TopReach." if lang == "en" else "خدمة تزويد متاحة عبر TopReach."), lang)
     if lang == "en":
         en_code = f"🆔 <b>Service ID:</b> <code>{esc(service_code)}</code>\n" if verified_provider_code else ""
-        en_avg = f"⏱ <b>Average completion time:</b> {esc(average_time)}\n" if average_time else ""
+        en_avg = f"⏱ <b>Average completion time:</b> {esc(tr_text(average_time, 'en'))}\n" if average_time else ""
         return (f"━━━━━━━━━━━━━━\n{plat_emoji(s['platform'])} <b>{esc(display_name)}</b>\n━━━━━━━━━━━━━━\n\n"
                 f"{en_code}📱 <b>Platform:</b> {esc(tr_text(ar_platform(s['platform']), lang))}\n"
                 f"📂 <b>Category:</b> {esc(display_sub)}\n💰 <b>Price per 1,000:</b> {esc(shown_price)}\n"
@@ -3569,8 +3576,10 @@ def customer_service_search_page(uid, cid, query, page=0, edit_mid=None):
 
 def provider_display_sub(item, lang="ar"):
     """Return a localized label without changing stored category/callback keys."""
-    if lang != "en" or item.get("supplier") != "smmxserver":
+    if lang != "en":
         return str(item.get("sub") or "خدمات متنوعة")
+    if item.get("supplier") != "smmxserver":
+        return tr_text(str(item.get("sub") or "Other Services"), "en")
     raw_name = str(item.get("supplier_provider_name") or item.get("name") or "")
     raw_category = str(item.get("supplier_provider_category") or "")
     raw_type = str(item.get("provider_type") or "")
@@ -3605,7 +3614,8 @@ def provider_display_sub(item, lang="ar"):
 def provider_display_name(item, lang="ar"):
     if lang == "en" and item.get("supplier") == "smmxserver":
         return str(item.get("supplier_provider_name") or item.get("name") or "Service")
-    return str(item.get("name") or "خدمة")
+    value = str(item.get("name") or ("Service" if lang == "en" else "خدمة"))
+    return tr_text(value, "en") if lang == "en" else value
 
 
 def customer_subs_page(pl, page=0, uid=None):
@@ -5663,7 +5673,7 @@ def handle_cb(uid, cid, mid, data):
         if not s or s.get("hidden"): return
         save_state(uid, {"step": "order_link", "sid": sid})
         tg("deleteMessage", {"chat_id": cid, "message_id": mid})
-        send(cid, f"🛒 <b>{esc(s['name'])}</b>\n\n{service_input_prompt(s)}")
+        send(cid, f"🛒 <b>{esc(s['name'])}</b>\n\n{service_input_prompt(s, uid)}")
     elif data == "menu_topup":
         rows=[[{"text":"🟡 Binance","callback_data":"binance_deposit"}]]
         if is_verified_egyptian(uid): rows.append([{"text":"🟣 Vodafone Cash","callback_data":"topup_vod"},{"text":"🟢 Etisalat Cash","callback_data":"topup_ets"}])
