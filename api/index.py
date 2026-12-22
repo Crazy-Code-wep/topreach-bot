@@ -1854,20 +1854,29 @@ TG_SESSION = requests.Session()
 BINANCE_QR_B64 = "iVBORw0KGgoAAAANSUhEUgAAAWgAAAFoAQAAAABSnlx4AAACNElEQVR42u2aS2oEMRBDpZD7X1lZ1M/bgAYS0BCIZ1qr14WsKpvCLz5fiDrqqKOO+m+ovwGAtRZFiAIoYJfzNARdvKGmTqFxEyL7VWjfSQh6eINFVRSWuvr/Pg1Bs1pV0eoVyLGaEPyIWoKK81S1QvATflJYqS5yUbOAcNBD0MN7XYOi2lZEsdIJQ9DLe+uXIAb4/q4Q9KmpzSeVtEVtJCwzB3Ydghbex5lDvc3l2qAQdNY3prifDZOqqq4Xkfr2qQmCkFSRsPyjk/i+gRA0q8lxbQIiGzafGUoImtTC7IpiFbPEKvb4t1/dGUTqrr5z4XSa6zAhaFGr+smdTAkCwcb/RPAQtPQ7ZdU1/S66hNDGwonkIWjLg5OzK39ru03NcDa8rWqpmvjuLXsYqy56gP1bCLrqeyPI1TqwR2tT4CFo6ucn8x14Tk6c6WD6S/O8qjZJ3EEad46SeZU1n2wmmVkgoav8O18LQVe/I7ZJVyBUtfOqA7Y7xQxBl7oNXMd25iaTCkPQpu69Uc8e2aNCsQcpmQ9a8zcrcO8Ipah39AbE5G/vfjkj2MooW+nsuaySv628277vrFjX+3APNUPQlb/nCxf8U+TpL937ZX2msaw630ks5y8EXX6yHbz23ib1XIQYmwlBk3/zfIN7y0dzfpn8bc8ng/0JI3MJou6Fx78/oe5MyHEXknxa+hB05UFsRbNbnR7SQrwQE4Ie3nwKvAP3XkXm8zwErfk7TKKOOuqo/436B0CVMfQDIVMbAAAAAElFTkSuQmCC"
 BINANCE_QR_UID = "443417596"
 
-def send_binance_qr(chat_id, cfg, currency):
+def send_binance_qr(chat_id, cfg, currency, lang="ar"):
     try:
         configured_uid = str(cfg.get("binance_uid") or BINANCE_QR_UID).strip()
         if configured_uid != BINANCE_QR_UID:
             print("[BINANCE_QR_CONFIG] configured UID does not match the embedded QR", flush=True)
             return False
         image_bytes = base64.b64decode(BINANCE_QR_B64, validate=True)
-        caption = ("🟡 <b>Binance Pay</b>\n"
-                   "امسح الكود من تطبيق Binance لإتمام الدفع.\n"
-                   "👤 الحساب: <code>HAMED_ANANY</code>\n"
-                   "أو إرسال على\n"
-                   f"🔑 UID: <code>{esc(cfg.get('binance_uid') or '443417596')}</code>\n"
-                   f"💱 عملة محفظتك: <b>{esc(currency)}</b>\n\n"
-                   "تأكد من بيانات الدفع والمبلغ داخل تطبيق Binance قبل التأكيد.")
+        if lang == "en":
+            caption = ("🟡 <b>Binance Pay</b>\n"
+                       "Scan the QR code in the Binance app to complete your payment.\n"
+                       "👤 Account: <code>HAMED_ANANY</code>\n"
+                       "Or send the payment to\n"
+                       f"🔑 UID: <code>{esc(cfg.get('binance_uid') or '443417596')}</code>\n"
+                       f"💱 Wallet currency: <b>{esc(currency)}</b>\n\n"
+                       "Verify the payment details and amount in the Binance app before confirming.")
+        else:
+            caption = ("🟡 <b>Binance Pay</b>\n"
+                       "امسح الكود من تطبيق Binance لإتمام الدفع.\n"
+                       "👤 الحساب: <code>HAMED_ANANY</code>\n"
+                       "أو إرسال على\n"
+                       f"🔑 UID: <code>{esc(cfg.get('binance_uid') or '443417596')}</code>\n"
+                       f"💱 عملة محفظتك: <b>{esc(currency)}</b>\n\n"
+                       "تأكد من بيانات الدفع والمبلغ داخل تطبيق Binance قبل التأكيد.")
         response = TG_SESSION.post(
             API + "/sendPhoto",
             data={"chat_id": str(chat_id), "caption": caption, "parse_mode": "HTML"},
@@ -3676,23 +3685,32 @@ def user_api_text(uid, show_key=False):
     user = get_user(uid)
     has_key = bool(user.get("api_key_hash"))
     saved_key = str(user.get("api_key", "") or "")
+    en = user_lang(uid) == "en"
     key_line = ""
     if has_key and not saved_key:
-        key_line = "\n\n⚠️ المفتاح الحالي أُنشئ قبل تحديث النظام ولا يمكن استرجاعه. أنشئ مفتاحًا جديدًا مرة واحدة."
+        key_line = ("\n\n⚠️ Your current key was created before the system update and cannot be recovered. Generate a new key once."
+                    if en else "\n\n⚠️ المفتاح الحالي أُنشئ قبل تحديث النظام ولا يمكن استرجاعه. أنشئ مفتاحًا جديدًا مرة واحدة.")
     elif saved_key and show_key:
-        key_line = "\n\n🔑 <b>مفتاح API الخاص بك:</b>\n<code>" + esc(saved_key) + "</code>"
+        key_line = ("\n\n🔑 <b>Your API key:</b>\n<code>" + esc(saved_key) + "</code>" if en else
+                    "\n\n🔑 <b>مفتاح API الخاص بك:</b>\n<code>" + esc(saved_key) + "</code>")
     elif saved_key:
-        key_line = "\n\n🔐 مفتاحك محفوظ داخل حسابك. اضغط «إظهار المفتاح» لعرضه أو «نسخ المفتاح» لنسخه."
+        key_line = ("\n\n🔐 Your key is saved. Tap “Show Key” or “Copy Key” to view or copy it." if en else
+                    "\n\n🔐 مفتاحك محفوظ داخل حسابك. اضغط «إظهار المفتاح» لعرضه أو «نسخ المفتاح» لنسخه.")
+    status = ("🟢 Enabled" if user.get("api_enabled", True) else "⚪ Disabled") if en else ("🟢 مفعّل" if user.get("api_enabled", True) else "⚪ غير مفعّل")
     return (
         "🔌 <b>TopReach API</b>\n\n"
-        f"الحالة: {'🟢 مفعّل' if has_key and user.get('api_enabled', True) else '⚪ غير مفعّل'}\n"
-        f"💰 رصيد API: <b>{esc(wallet_money(wallet_balance(user, user_currency(uid), 'available'), user_currency(uid)))}</b>\n"
-        "يتم استخدام نفس رصيد حسابك العادي؛ أي طلب من موقعك يُخصم من محفظتك هنا.\n\n"
-        f"🔗 API URL:\n<code>{esc(request.host_url.rstrip('/') + '/api/v2')}</code>\n"
-        "🔐 المصادقة: <code>key</code> أو <code>Authorization: Bearer</code>"
+        + (f"Status: {status}\n💰 API Balance: <b>{esc(wallet_money(wallet_balance(user, user_currency(uid), 'available'), user_currency(uid)))}</b>\n"
+           "Your API uses the same balance as your regular account. Orders placed from your website are deducted from this wallet.\n\n" if en else
+           f"الحالة: {status}\n💰 رصيد API: <b>{esc(wallet_money(wallet_balance(user, user_currency(uid), 'available'), user_currency(uid)))}</b>\n"
+           "يتم استخدام نفس رصيد حسابك العادي؛ أي طلب من موقعك يُخصم من محفظتك هنا.\n\n")
+        + f"🔗 API URL:\n<code>{esc(request.host_url.rstrip('/') + '/api/v2')}</code>\n"
+        + ("🔐 Authentication: <code>key</code> or <code>Authorization: Bearer</code>" if en else
+           "🔐 المصادقة: <code>key</code> أو <code>Authorization: Bearer</code>")
         + key_line
-        + ("\n\n⚠️ إنشاء مفتاح جديد يلغي المفتاح القديم فورًا." if has_key else "\n\nلم تنشئ مفتاح API بعد.")
-        + "\n\n💎 <b>ميزة مستخدمي API:</b> أسعار أقل لأصحاب المواقع والمنصات عند تنفيذ الطلبات عبر API."
+        + (("\n\n⚠️ Generating a new key immediately invalidates the old one." if en else "\n\n⚠️ إنشاء مفتاح جديد يلغي المفتاح القديم فورًا.")
+           if has_key else ("\n\nYou have not created an API key yet." if en else "\n\nلم تنشئ مفتاح API بعد."))
+        + ("\n\n💎 <b>API user benefit:</b> Lower prices for website and platform owners placing orders through the API."
+           if en else "\n\n💎 <b>ميزة مستخدمي API:</b> أسعار أقل لأصحاب المواقع والمنصات عند تنفيذ الطلبات عبر API.")
     )
 
 def user_api_kb(uid, show_key=False):
@@ -4707,7 +4725,7 @@ def handle_cb(uid, cid, mid, data):
             edit(cid,mid,"🟡 <b>شحن عبر Binance</b>\nBinance متاح للمصريين وغير المصريين، لكن لازم نتحقق من دولة حسابك أولًا لتحديد عملة المحفظة الصحيحة وحماية رصيدك. أكمل التحقق من الدولة ثم ارجع للشحن.",[[{"text":"🌍 تحقق من الدولة","callback_data":"wallet_country_verify"}],[{"text":"⬅ رجوع","callback_data":"menu_topup"}]]); return
         cfg=payment_cfg(); cur=user_currency(uid); save_state(uid,{"step":"binance_amount","currency":cur})
         edit(cid,mid,f"🟡 <b>شحن عبر Binance</b>\nعملة محفظتك: <b>{cur}</b>\n\n📷 أرسلت لك صورة QR الخاصة بالدفع بالأسفل. امسحها من تطبيق Binance وتأكد من ظهور الحساب HAMED_ANANY قبل التحويل.\n\nابعت مبلغ الإيداع بعملة {cur} بعد مراجعة تفاصيل الدفع داخل التطبيق.",[[{"text":"⬅ إلغاء","callback_data":"menu_topup"}]])
-        if not send_binance_qr(cid,cfg,cur):
+        if not send_binance_qr(cid,cfg,cur,user_lang(cid)):
             clear_state(uid)
             send(cid,"⚠️ تعذر إرسال صورة QR المطابقة لإعدادات Binance. تم إيقاف طلب الشحن؛ لم يتم تسجيل أي عملية. راجع إعدادات UID وصورة QR.")
         return
