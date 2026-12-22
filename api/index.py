@@ -5769,14 +5769,17 @@ def ai_support_reply(uid, cid, user_text):
     """Free-tier AI support. It can explain policies but cannot change balances or orders."""
     api_key = os.environ.get("GROQ_API_KEY", "").strip()
     if not api_key:
-        send(cid, "⚠️ خدمة الدعم الذكي غير مهيأة حاليًا. تقدر تتواصل مع الدعم البشري: " + support_link())
+        if user_lang(uid) == "en":
+            send(cid, "⚠️ AI support is not configured right now. You can contact human support: " + support_link())
+        else:
+            send(cid, "⚠️ خدمة الدعم الذكي غير مهيأة حاليًا. تقدر تتواصل مع الدعم البشري: " + support_link())
         return
     clean_message = str(user_text or "").strip()
     if not clean_message:
-        send(cid, "اكتب سؤالك علشان أقدر أساعدك.")
+        send(cid, "Please enter your question so I can help." if user_lang(uid) == "en" else "اكتب سؤالك علشان أقدر أساعدك.")
         return
     if len(clean_message) > 2000:
-        send(cid, "⚠️ الرسالة طويلة. اختصر سؤالك في 2000 حرف كحد أقصى.")
+        send(cid, "⚠️ Your message is too long. Keep it under 2,000 characters." if user_lang(uid) == "en" else "⚠️ الرسالة طويلة. اختصر سؤالك في 2000 حرف كحد أقصى.")
         return
     today = time.strftime("%Y-%m-%d", time.gmtime())
     quota_key = f"topreach:ai_support_quota:{uid}"
@@ -5784,7 +5787,10 @@ def ai_support_reply(uid, cid, user_text):
     if not isinstance(quota, dict) or quota.get("date") != today:
         quota = {"date": today, "count": 0}
     if int(quota.get("count", 0) or 0) >= 10:
-        send(cid, "وصلت للحد المجاني اليومي للدعم الذكي (10 رسائل). جرّب مرة أخرى غدًا أو تواصل مع " + support_link())
+        if user_lang(uid) == "en":
+            send(cid, "You've reached the daily free AI support limit (10 messages). Try again tomorrow or contact " + support_link())
+        else:
+            send(cid, "وصلت للحد المجاني اليومي للدعم الذكي (10 رسائل). جرّب مرة أخرى غدًا أو تواصل مع " + support_link())
         return
     history_key = f"topreach:ai_support_history:{uid}"
     history = db_get(history_key, [])
@@ -6267,7 +6273,7 @@ def handle_text(uid, cid, text):
         s = next((x for x in get_services() if x["id"] == st.get("sid")), None)
         if not s or s.get("hidden"): send(cid, "الخدمة مش موجودة."); clear_state(uid); return
         value = text.strip()
-        if not value: send(cid, "❌ البيانات لا يمكن أن تكون فارغة.\n\n" + service_input_prompt(s)); return
+        if not value: send(cid, "❌ البيانات لا يمكن أن تكون فارغة.\n\n" + service_input_prompt(s, uid)); return
         if service_input_type(s) == "link":
             if not re.match(r"^https://[^\s/]+(?:/[^\s]*)?$", value, re.IGNORECASE):
                 send(cid, "❌ الرابط غير صحيح. ابعت رابطًا يبدأ بـ https://\n\n" + service_input_prompt(s)); return
