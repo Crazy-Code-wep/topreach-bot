@@ -1891,7 +1891,25 @@ def send_binance_qr(chat_id, cfg, currency, lang="ar"):
 
 @log_slow("telegram_api")
 def tg(m, d):
+    # Last-mile localization guard for Telegram API calls that bypass send()/edit().
+    # Preserve user-authored broadcast content; only localize known bot UI payloads.
     try:
+        if isinstance(d, dict) and m in ("sendMessage", "editMessageText", "sendPhoto", "answerCallbackQuery"):
+            chat_id = d.get("chat_id")
+            if chat_id is None and m == "answerCallbackQuery":
+                chat_id = None
+            lang = user_lang(str(chat_id)) if chat_id is not None and "user_lang" in globals() else "en"
+            if "text" in d and isinstance(d["text"], str):
+                d = dict(d)
+                d["text"] = tr_text(d["text"], lang) if "tr_text" in globals() else d["text"]
+            if "caption" in d and isinstance(d["caption"], str):
+                d = dict(d)
+                d["caption"] = tr_text(d["caption"], lang) if "tr_text" in globals() else d["caption"]
+            markup = d.get("reply_markup")
+            if isinstance(markup, dict) and isinstance(markup.get("inline_keyboard"), list) and "tr_keyboard" in globals():
+                d = dict(d)
+                d["reply_markup"] = dict(markup)
+                d["reply_markup"]["inline_keyboard"] = tr_keyboard(markup["inline_keyboard"], lang)
         return TG_SESSION.post(f"{API}/{m}", json=d, timeout=(2, 5))
     except requests.exceptions.RequestException:
         return None
@@ -3419,6 +3437,9 @@ def service_card(s, uid=None):
     lang = user_lang(uid) if uid is not None else "ar"
     display_name = provider_display_name(s, lang)
     display_sub = provider_display_sub(s, lang)
+    if lang == "ar" and desc and re.search(r"[A-Za-z]", desc):
+        # Supplier descriptions are commonly English-only; never leak them into Arabic UI.
+        desc = "خدمة تزويد متاحة عبر TopReach."
     display_desc = tr_text(desc or ("Growth service available through TopReach." if lang == "en" else "خدمة تزويد متاحة عبر TopReach."), lang)
     if lang == "en":
         en_code = f"🆔 <b>Service ID:</b> <code>{esc(service_code)}</code>\n" if verified_provider_code else ""
@@ -3612,7 +3633,8 @@ def customer_service_search_page(uid, cid, query, page=0, edit_mid=None):
 def provider_display_sub(item, lang="ar"):
     """Return a localized label without changing stored category/callback keys."""
     if lang != "en":
-        return str(item.get("sub") or "خدمات متنوعة")
+        raw_sub = str(item.get("sub") or "خدمات متنوعة")
+        return ar_service_text(raw_sub) if re.search(r"[A-Za-z]", raw_sub) else raw_sub
     if item.get("supplier") != "smmxserver":
         return tr_text(str(item.get("sub") or "Other Services"), "en")
     raw_name = str(item.get("supplier_provider_name") or item.get("name") or "")
