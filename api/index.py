@@ -7,6 +7,7 @@ ADMIN_ID = os.environ.get("ADMIN_ID", "")
 UPSTASH_URL = os.environ.get("UPSTASH_REDIS_REST_URL", "")
 UPSTASH_TOKEN = os.environ.get("UPSTASH_REDIS_REST_TOKEN", "")
 WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET", "")
+CRON_SECRET = os.environ.get("CRON_SECRET", "")
 SUPPORT = "@TopReachSupport"
 SUPPORT_URL = "https://t.me/" + SUPPORT.lstrip("@")
 def support_link(): return f'<a href="{SUPPORT_URL}">الدعم</a>'
@@ -1182,7 +1183,7 @@ return cjson.encode({ok=true,order=target,uid=ARGV[2],wallet_currency=currency,w
 
 
 
-def update_supplier_status_atomic(no, uid, supplier_status, actual_cost=None, remains=None, partial_notice_sent=None):
+def update_supplier_status_atomic(no, uid, supplier_status, actual_cost=None, remains=None, partial_notice_sent=None, actual_cost_source=None):
     """Persist supplier status and optional cost to both order queues atomically."""
     global REDIS_DOWN
     if not redis or REDIS_DOWN:
@@ -1196,6 +1197,7 @@ def update_supplier_status_atomic(no, uid, supplier_status, actual_cost=None, re
         cost = str(round(value, 2))
     remains_value = "" if remains is None else str(remains)[:100]
     notice = "" if partial_notice_sent is None else ("1" if partial_notice_sent else "0")
+    cost_source = str(actual_cost_source or "")[:30]
     script = r'''
 local all_raw = redis.call('GET', KEYS[1])
 local pending_raw = redis.call('GET', KEYS[2])
@@ -1216,12 +1218,14 @@ target.supplier_status = ARGV[3]
 if ARGV[4] ~= '' then target.actual_cost = tonumber(ARGV[4]) end
 if ARGV[5] ~= '' then target.supplier_remains = ARGV[5] end
 if ARGV[6] ~= '' then target.partial_notice_sent = (ARGV[6] == '1') end
+if ARGV[7] ~= '' then target.actual_cost_source = ARGV[7] end
 for _, item in ipairs(pending) do
   if tostring(item.no) == ARGV[1] and tostring(item.uid or '') == ARGV[2] then
     item.supplier_status = ARGV[3]
     if ARGV[4] ~= '' then item.actual_cost = tonumber(ARGV[4]) end
     if ARGV[5] ~= '' then item.supplier_remains = ARGV[5] end
     if ARGV[6] ~= '' then item.partial_notice_sent = (ARGV[6] == '1') end
+    if ARGV[7] ~= '' then item.actual_cost_source = ARGV[7] end
   end
 end
 redis.call('SET', KEYS[1], cjson.encode(all))
@@ -1230,7 +1234,7 @@ return cjson.encode({ok=true,order=target})
 '''
     try:
         raw = redis.eval(script, keys=["topreach:all_orders", "topreach:pending_orders"],
-                         args=[str(no), str(uid), status, cost, remains_value, notice])
+                         args=[str(no), str(uid), status, cost, remains_value, notice, cost_source])
         if isinstance(raw, bytes):
             raw = raw.decode("utf-8")
         result = json.loads(raw) if isinstance(raw, str) else raw
@@ -1246,6 +1250,127 @@ return cjson.encode({ok=true,order=target})
     except Exception:
         REDIS_DOWN = True
         raise
+
+def run_smmxserver_status_sync():
+    """Poll active SMMXServer orders and settle only supplier-confirmed outcomes."""
+    if not redis or REDIS_DOWN:
+        raise RuntimeError("Database unavailable; supplier status sync refused.")
+    lock_key = "topreach:locks:smmxserver_status_sync"
+    lock_token = str(time.time_ns())
+    acquired = redis.set(lock_key, lock_token, ex=240, nx=True)
+    if not acquired:
+        return {"ok": True, "skipped": "already_running", "checked": 0, "completed": 0, "refunded": 0, "errors": 0}
+    stats = {"ok": True, "checked": 0, "completed": 0, "refunded": 0, "partial_notices": 0, "errors": 0, "skipped": 0}
+    try:
+        raw = _db_backend_get("topreach:pending_orders")
+        if isinstance(raw, bytes):
+            raw = raw.decode("utf-8")
+        pending = json.loads(raw) if raw else []
+        if not isinstance(pending, list):
+            raise RuntimeError("Pending order queue is invalid.")
+        candidates = [
+            dict(x) for x in pending
+            if isinstance(x, dict)
+            and str(x.get("status") or "").lower() == "processing"
+            and str(x.get("supplier") or "").lower() == "smmxserver"
+            and str(x.get("supplier_order_id") or "").strip()
+        ][:8]
+        for order in candidates:
+            no = str(order.get("no") or "")
+            uid = str(order.get("uid") or "")
+            supplier_id = str(order.get("supplier_order_id") or "").strip()
+            if not no or not uid:
+                stats["skipped"] += 1
+                continue
+            try:
+                response = supplier_request("status", order=supplier_id)
+                info = response if isinstance(response, dict) and "status" in response else (
+                    response.get(supplier_id, {}) if isinstance(response, dict) else {}
+                )
+                if not isinstance(info, dict) or info.get("error") or not info.get("status"):
+                    raise ValueError("Unrecognized supplier status response")
+                supplier_status = str(info.get("status") or "Unknown").strip()
+                normalized = supplier_status.lower()
+                reported_cost = None
+                if info.get("charge") is not None:
+                    try:
+                        charge_usd = float(info.get("charge"))
+                        fx = float(supplier_cfg().get("usd_egp", 0) or 0)
+                        if charge_usd >= 0 and fx > 0:
+                            reported_cost = round(charge_usd * fx, 2)
+                    except (TypeError, ValueError, OverflowError):
+                        reported_cost = None
+                partial_first_notice = normalized == "partial" and not order.get("partial_notice_sent")
+                status_update = update_supplier_status_atomic(
+                    no, uid, supplier_status,
+                    actual_cost=reported_cost,
+                    remains=info.get("remains"),
+                    partial_notice_sent=True if partial_first_notice else None,
+                    actual_cost_source="supplier_charge" if reported_cost is not None else None,
+                )
+                if not status_update.get("ok"):
+                    stats["errors"] += 1
+                    print("[SUPPLIER_SYNC] order status save rejected: " + str(status_update.get("code", "unknown")), flush=True)
+                    continue
+                current = status_update["order"]
+                if normalized in ("completed", "complete"):
+                    actual_cost = current.get("actual_cost")
+                    cost_source = current.get("actual_cost_source")
+                    if actual_cost is None:
+                        estimate = current.get("estimated_cost")
+                        try:
+                            estimate = float(estimate)
+                            if estimate < 0 or estimate != estimate or estimate in (float("inf"), float("-inf")):
+                                estimate = None
+                        except (TypeError, ValueError, OverflowError):
+                            estimate = None
+                        if estimate is not None:
+                            saved = update_supplier_status_atomic(
+                                no, uid, supplier_status, actual_cost=estimate,
+                                remains=info.get("remains"), actual_cost_source="estimated",
+                            )
+                            if saved.get("ok"):
+                                current = saved["order"]
+                                actual_cost = current.get("actual_cost")
+                                cost_source = current.get("actual_cost_source")
+                    if actual_cost is None:
+                        stats["errors"] += 1
+                        print("[SUPPLIER_SYNC] completion confirmed but no safe cost is available for order " + no, flush=True)
+                        continue
+                    settled = settle_order_atomic(no, "completed", actual_cost=float(actual_cost))
+                    if settled.get("ok"):
+                        send(uid, f"✅ اكتمل طلبك #{no} بنجاح! شكرًا لثقتك في TopReach." if user_lang(uid) == "ar" else f"✅ Your order #{no} has been completed successfully. Thank you for choosing TopReach.")
+                        stats["completed"] += 1
+                        print("[SUPPLIER_SYNC] completed order " + no + " cost_source=" + str(cost_source or "existing"), flush=True)
+                    elif settled.get("code") != "already_settled":
+                        stats["errors"] += 1
+                        print("[SUPPLIER_SYNC] completion settlement refused for order " + no + ": " + str(settled.get("code", "unknown")), flush=True)
+                elif normalized in ("canceled", "cancelled", "refunded", "failed"):
+                    reason = "Supplier confirmed " + supplier_status
+                    settled = settle_order_atomic(no, "refunded", reason=reason)
+                    if settled.get("ok"):
+                        send(uid, f"⚠️ تم إلغاء طلبك #{no} من المورد وإرجاع المبلغ المحجوز إلى رصيدك." if user_lang(uid) == "ar" else f"⚠️ Your order #{no} was canceled by the supplier and the reserved amount has been returned to your wallet.")
+                        stats["refunded"] += 1
+                    elif settled.get("code") != "already_settled":
+                        stats["errors"] += 1
+                        print("[SUPPLIER_SYNC] refund settlement refused for order " + no + ": " + str(settled.get("code", "unknown")), flush=True)
+                elif normalized == "partial" and partial_first_notice:
+                    send(uid, f"⚠️ تم تنفيذ جزء من طلبك #{no}. جارٍ مراجعة الكمية المنفذة وتسوية الرصيد." if user_lang(uid) == "ar" else f"⚠️ Part of your order #{no} has been delivered. The remaining quantity and wallet settlement are being reviewed.")
+                    stats["partial_notices"] += 1
+                stats["checked"] += 1
+            except Exception as exc:
+                stats["errors"] += 1
+                print("[SUPPLIER_SYNC] order " + no + " check failed: " + type(exc).__name__, flush=True)
+        return stats
+    finally:
+        try:
+            redis.eval(
+                "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
+                keys=[lock_key], args=[lock_token],
+            )
+        except Exception:
+            print("[SUPPLIER_SYNC] lock release failed", flush=True)
+
 
 
 def mark_order_processing_atomic(no, uid):
@@ -3803,6 +3928,20 @@ def wallet_country_mini_app():
     save_user(user)
     resume_wallet_country_pending_action(uid, user)
     return jsonify({"ok":True,"country":country,"currency":currency})
+
+@app.route("/supplier-status-sync", methods=["GET"])
+def supplier_status_sync_endpoint():
+    expected = CRON_SECRET.strip()
+    supplied = request.headers.get("Authorization", "")
+    if not expected or not hmac.compare_digest(supplied, "Bearer " + expected):
+        return jsonify({"ok": False, "error": "unauthorized"}), 401
+    try:
+        result = run_smmxserver_status_sync()
+        return jsonify(result), 200
+    except Exception as exc:
+        print("[SUPPLIER_SYNC_FATAL] " + type(exc).__name__, flush=True)
+        return jsonify({"ok": False, "error": "sync_failed"}), 503
+
 
 @app.route("/telegram-status", methods=["GET"])
 def telegram_status():
