@@ -4132,8 +4132,7 @@ def handle(upd):
         language_changed = apply_telegram_default_language(language_user, received_language)
         language_user["last_telegram_language_code"] = str(received_language or "missing")
         language_user["last_telegram_language_seen_at"] = int(time.time())
-        if language_changed or True:
-            save_user(language_user)
+        save_user(language_user)
         print(
             "[TG_LANGUAGE] "
             + "telegram_language=" + str(received_language or "missing")
