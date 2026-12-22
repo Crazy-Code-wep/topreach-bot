@@ -3830,7 +3830,17 @@ def service_card(s, uid=None):
     if lang == "ar" and desc and re.search(r"[A-Za-z]", desc):
         # Supplier descriptions are commonly English-only; never leak them into Arabic UI.
         desc = "خدمة تزويد متاحة عبر TopReach."
+    if lang == "en" and desc and re.search(r"[\u0600-\u06FF]", desc):
+        # Never leak Arabic admin/provider descriptions into English UI.
+        desc = "Growth service available through TopReach."
     display_desc = tr_text(desc or ("Growth service available through TopReach." if lang == "en" else "خدمة تزويد متاحة عبر TopReach."), lang)
+    display_platform = tr_text(ar_platform(s["platform"]), lang)
+    if lang == "en" and re.search(r"[\u0600-\u06FF]", display_platform):
+        display_platform = canonical_platform(s["platform"]) if re.search(r"[A-Za-z]", str(s.get("platform") or "")) else "Other Platforms"
+    if lang == "ar" and re.search(r"[A-Za-z]", display_platform):
+        display_platform = ar_service_text(display_platform)
+        if re.search(r"[A-Za-z]", display_platform):
+            display_platform = "منصات أخرى"
     if lang == "en":
         en_code = f"🆔 <b>Service ID:</b> <code>{esc(service_code)}</code>\n" if verified_provider_code else ""
         en_avg = f"⏱ <b>Average completion time:</b> {esc(tr_text(average_time, 'en'))}\n" if average_time else ""
@@ -3846,7 +3856,7 @@ def service_card(s, uid=None):
                 "• If you encounter any issues, contact our support team for assistance.\n"
                 "• Do not order content for private accounts or links. Such orders will not be processed and may not be eligible for a refund.\n\n"
                 f"For any inquiries, please contact {support_link()}.")
-    return f"━━━━━━━━━━━━━━\n{plat_emoji(s['platform'])} <b>{esc(s['name'])}</b>\n━━━━━━━━━━━━━━\n\n{code_line}📱 <b>المنصة:</b> {esc(ar_platform(s['platform']))}\n📂 <b>القسم:</b> {esc(s.get('sub', ''))}\n💰 <b>السعر لكل 1000:</b> {esc(shown_price)}\n📊 <b>الحد:</b> من {esc(s.get('min', 1))} لـ {esc(s.get('max', 100000))}\n{average_time_line}\n\n{queue_note}\n\n📝 <b>الوصف:</b>\n{esc(desc or "خدمة تزويد متاحة عبر TopReach.")}\n\n⚠ تأكد من صحة الرابط قبل الطلب.\n\n📌 <b>ملاحظات هامة:</b>\n• لا تقم بتقديم طلب آخر على نفس الرابط حتى يتم إكمال الطلب الحالي بالكامل.\n• إذا واجهت أي مشاكل، يرجى الاتصال بفريق الدعم لدينا للحصول على المساعدة.\n• لا تطلب محتوىً لحسابات خاصة أو روابط خاصة. لن تتم معالجة طلبات المحتوى الخاص، وقد لا تكون مؤهلة للاسترداد.\n\nلأي استفسار، يُرجى التواصل مع {support_link()}."
+    return f"━━━━━━━━━━━━━━\n{plat_emoji(s['platform'])} <b>{esc(display_name)}</b>\n━━━━━━━━━━━━━━\n\n{code_line}📱 <b>المنصة:</b> {esc(display_platform)}\n📂 <b>القسم:</b> {esc(display_sub)}\n💰 <b>السعر لكل 1000:</b> {esc(shown_price)}\n📊 <b>الحد:</b> من {esc(s.get('min', 1))} لـ {esc(s.get('max', 100000))}\n{average_time_line}\n\n{queue_note}\n\n📝 <b>الوصف:</b>\n{esc(display_desc)}\n\n⚠ تأكد من صحة الرابط قبل الطلب.\n\n📌 <b>ملاحظات هامة:</b>\n• لا تقم بتقديم طلب آخر على نفس الرابط حتى يتم إكمال الطلب الحالي بالكامل.\n• إذا واجهت أي مشاكل، يرجى الاتصال بفريق الدعم لدينا للحصول على المساعدة.\n• لا تطلب محتوىً لحسابات خاصة أو روابط خاصة. لن تتم معالجة طلبات المحتوى الخاص، وقد لا تكون مؤهلة للاسترداد.\n\nلأي استفسار، يُرجى التواصل مع {support_link()}."
 @log_slow("platform_menu_build")
 def plats_kb(prefix="plat:"):
     kb = []; row = []
@@ -4024,9 +4034,11 @@ def provider_display_sub(item, lang="ar"):
     """Return a localized label without changing stored category/callback keys."""
     if lang != "en":
         raw_sub = str(item.get("sub") or "خدمات متنوعة")
-        return ar_service_text(raw_sub) if re.search(r"[A-Za-z]", raw_sub) else raw_sub
+        localized = ar_service_text(raw_sub) if re.search(r"[A-Za-z]", raw_sub) else raw_sub
+        return "خدمات متنوعة" if re.search(r"[A-Za-z]", localized) else localized
     if item.get("supplier") != "smmxserver":
-        return tr_text(str(item.get("sub") or "Other Services"), "en")
+        localized = tr_text(str(item.get("sub") or "Other Services"), "en")
+        return "Other Services" if re.search(r"[\u0600-\u06FF]", localized) else localized
     raw_name = str(item.get("supplier_provider_name") or item.get("name") or "")
     raw_category = str(item.get("supplier_provider_category") or "")
     raw_type = str(item.get("provider_type") or "")
@@ -4055,14 +4067,24 @@ def provider_display_sub(item, lang="ar"):
         candidate = candidate.split("|", 1)[1].strip()
     if not candidate or candidate.lower() in ("default", "services", "other", "others"):
         candidate = raw_type if raw_type and raw_type.lower() != "default" else ""
-    return candidate[:40] if candidate else "Other Services"
+    if re.search(r"[\u0600-\u06FF]", candidate):
+        candidate = tr_text(candidate, "en")
+    return candidate[:40] if candidate and not re.search(r"[\u0600-\u06FF]", candidate) else "Other Services"
 
 
 def provider_display_name(item, lang="ar"):
-    if lang == "en" and item.get("supplier") == "smmxserver":
-        return str(item.get("supplier_provider_name") or item.get("name") or "Service")
-    value = str(item.get("name") or ("Service" if lang == "en" else "خدمة"))
-    return tr_text(value, "en") if lang == "en" else value
+    value = str(item.get("supplier_provider_name") or item.get("name") or "") if item.get("supplier") == "smmxserver" else str(item.get("name") or "")
+    service_id = str(item.get("supplier_service_id") or item.get("id") or "").strip()
+    if lang == "en":
+        if item.get("supplier") == "smmxserver":
+            shown = value or "Service"
+        else:
+            shown = tr_text(value, "en")
+        return f"Service #{service_id}" if re.search(r"[\u0600-\u06FF]", shown) else (shown or "Service")
+    shown = ar_service_text(value) if re.search(r"[A-Za-z]", value) else value
+    if re.search(r"[A-Za-z]", shown):
+        return f"خدمة رقم {service_id}" if service_id else "خدمة تزويد"
+    return shown or "خدمة تزويد"
 
 
 def customer_subs_page(pl, page=0, uid=None):
