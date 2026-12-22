@@ -4200,8 +4200,8 @@ def handle(upd):
                 send(cid,"وصلت الصورة. لرفع إثبات Binance، ابدأ طلب الشحن أولًا من زر شحن الرصيد.")
             return
         if text.startswith("/langdebug"):
-            if not is_admin(uid):
-                send(cid, "❌ الأمر ده متاح للأدمن فقط.")
+            if not can_admin(uid):
+                send(cid, "❌ الأمر ده متاح للأدمن والمشرفين فقط.")
             else:
                 parts = text.strip().split()
                 target_uid = parts[1] if len(parts) > 1 else uid
