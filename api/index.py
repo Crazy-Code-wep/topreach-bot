@@ -3014,6 +3014,11 @@ def user_lang(uid):
 def tr_text(value, lang):
     if lang != "en" or not isinstance(value, str):
         return value
+    # Normalize the top-up prompt before applying phrase translations. This also
+    # repairs malformed mixed-language text produced by older deployments.
+    value = value.replace("اختار وسيلة الشحن:", "Choose a payment method:")
+    value = value.replace("اختار and سيلة الشحن:", "Choose a payment method:")
+    value = value.replace("اختار and وسيلة الشحن:", "Choose a payment method:")
     replacements = [
         ("🏠 <b>القائمة - اختر المنصة:</b>", "🏠 <b>Menu - Choose a platform:</b>"),
         ("🚀 <b>خدمات التزويد - اختر المنصة:</b>", "🚀 <b>Services - Choose a platform:</b>"),
