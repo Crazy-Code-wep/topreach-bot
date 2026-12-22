@@ -3774,7 +3774,6 @@ def tr_text(value, lang):
         ("راجع الطلب في لوحة الأدمن وحالة المورد قبل إعادة الإرسال.", "Review the order in the admin panel and check the supplier status before resubmitting."),
         ("الخدمة غير مدعومة تلقائيًا", "This service is not supported for automatic processing"),
         ("الطلب محفوظ للتنفيذ اليدوي.", "The order has been saved for manual processing."),
-    ]
         ("لم تتم إضافة أي رصيد. لو شايف إن فيه خطأ، تواصل مع الدعم.", "No balance was added. If you believe this is an error, contact Support."),
     ]
     out = value
