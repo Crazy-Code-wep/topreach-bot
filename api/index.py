@@ -1894,7 +1894,8 @@ def tg(m, d):
     # Last-mile localization guard for Telegram API calls that bypass send()/edit().
     # Preserve user-authored broadcast content; only localize known bot UI payloads.
     try:
-        if isinstance(d, dict) and m in ("sendMessage", "editMessageText", "sendPhoto", "answerCallbackQuery"):
+        if isinstance(d, dict) and not d.get("_skip_localization") and m in ("sendMessage", "editMessageText", "sendPhoto", "answerCallbackQuery"):
+
             chat_id = d.get("chat_id")
             if chat_id is None and m == "answerCallbackQuery":
                 chat_id = None
@@ -1910,6 +1911,9 @@ def tg(m, d):
                 d = dict(d)
                 d["reply_markup"] = dict(markup)
                 d["reply_markup"]["inline_keyboard"] = tr_keyboard(markup["inline_keyboard"], lang)
+        if isinstance(d, dict) and "_skip_localization" in d:
+            d = dict(d)
+            d.pop("_skip_localization", None)
         return TG_SESSION.post(f"{API}/{m}", json=d, timeout=(2, 5))
     except requests.exceptions.RequestException:
         return None
@@ -4897,7 +4901,7 @@ def broadcast_send_batch(cid, campaign):
     for target in users[start:end]:
         message_text = campaign.get("text", "")
         branded_text = "📢 رسالة من إدارة TopReach\n━━━━━━━━━━━━━━\n\n" + message_text + "\n\n━━━━━━━━━━━━━━\nمع تحيات إدارة TopReach ❤️"
-        response = tg("sendMessage", {"chat_id": str(target), "text": branded_text})
+        response = tg("sendMessage", {"chat_id": str(target), "text": branded_text, "_skip_localization": True})
         try:
             ok = bool(response and response.status_code == 200 and response.json().get("ok"))
         except Exception:
