@@ -2849,20 +2849,24 @@ def api_settings_kb():
             [{"text":"💱 تحديد سعر الدولار يدويًا","callback_data":"api_set_fx"}],
             [{"text":"🖐 تشغيل يدوي" + (" ✅" if mode=="manual" else ""),"callback_data":"api_mode:manual"},{"text":"🤖 تشغيل تلقائي" + (" ✅" if mode=="automatic" else ""),"callback_data":"api_mode:automatic"}],
             [{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}]]
-def api_services_page(page=0):
+def api_services_page(page=0, uid=None):
+    lang = user_lang(str(uid)) if uid is not None else "ar"
     catalog=db_get("topreach:supplier:smmxserver:services", [])
     if not isinstance(catalog,list): catalog=[]
     size=12; start=page*size; chunk=catalog[start:start+size]
     kb=[]
     for x in chunk:
-        sid=str(x.get("service","")); name=ar_service_text(x.get("name","خدمة"))[:36]
+        sid=str(x.get("service",""))
+        raw_name = str(x.get("name") or "Service")
+        name = raw_name[:36] if lang == "en" else ar_service_text(raw_name)[:36]
         kb.append([{"text":f"#{sid} {name}","callback_data":f"api_svc:{sid}"}])
     nav=[]
     if page>0: nav.append({"text":"⬅ السابق","callback_data":f"api_page:{page-1}"})
     if start+size<len(catalog): nav.append({"text":"التالي ➡","callback_data":f"api_page:{page+1}"})
     if nav: kb.append(nav)
     kb.append([{"text":"⬅ إعدادات المورد","callback_data":"admin_api"}])
-    return kb, f"📥 <b>خدمات SMMXServer</b>\nإجمالي الخدمات المحفوظة: {len(catalog)}\nاختر خدمة لعرض تفاصيلها وربطها بمتجرك.\nالصفحة: {page+1}"
+    body = (f"📥 <b>SMMXServer Services</b>\nSaved services: {len(catalog)}\nChoose a service to view its details and link it to your store.\nPage: {page+1}" if lang == "en" else f"📥 <b>خدمات SMMXServer</b>\nإجمالي الخدمات المحفوظة: {len(catalog)}\nاختر خدمة لعرض تفاصيلها وربطها بمتجرك.\nالصفحة: {page+1}")
+    return kb, body
 def main_menu_kb(uid=None):
     en = user_lang(str(uid)) == "en" if uid is not None else False
     return [
@@ -3857,8 +3861,20 @@ def service_card(s, uid=None):
                 "• Do not order content for private accounts or links. Such orders will not be processed and may not be eligible for a refund.\n\n"
                 f"For any inquiries, please contact {support_link()}.")
     return f"━━━━━━━━━━━━━━\n{plat_emoji(s['platform'])} <b>{esc(display_name)}</b>\n━━━━━━━━━━━━━━\n\n{code_line}📱 <b>المنصة:</b> {esc(display_platform)}\n📂 <b>القسم:</b> {esc(display_sub)}\n💰 <b>السعر لكل 1000:</b> {esc(shown_price)}\n📊 <b>الحد:</b> من {esc(s.get('min', 1))} لـ {esc(s.get('max', 100000))}\n{average_time_line}\n\n{queue_note}\n\n📝 <b>الوصف:</b>\n{esc(display_desc)}\n\n⚠ تأكد من صحة الرابط قبل الطلب.\n\n📌 <b>ملاحظات هامة:</b>\n• لا تقم بتقديم طلب آخر على نفس الرابط حتى يتم إكمال الطلب الحالي بالكامل.\n• إذا واجهت أي مشاكل، يرجى الاتصال بفريق الدعم لدينا للحصول على المساعدة.\n• لا تطلب محتوىً لحسابات خاصة أو روابط خاصة. لن تتم معالجة طلبات المحتوى الخاص، وقد لا تكون مؤهلة للاسترداد.\n\nلأي استفسار، يُرجى التواصل مع {support_link()}."
+def localized_platform_label(platform, lang="ar"):
+    canonical = canonical_platform(platform)
+    if lang == "en":
+        if canonical in PLAT_EMOJI:
+            return canonical
+        translated = tr_text(ar_platform(platform), "en")
+        return translated if not re.search(r"[\u0600-\u06FF]", translated) else "Other Platforms"
+    label = ar_platform(platform)
+    if re.search(r"[A-Za-z]", label):
+        label = ar_service_text(label)
+    return label if not re.search(r"[A-Za-z]", label) else "منصات أخرى"
+
 @log_slow("platform_menu_build")
-def plats_kb(prefix="plat:"):
+def plats_kb(prefix="plat:", lang="ar"):
     kb = []; row = []
     services = get_services()
     counts = {}
@@ -3892,7 +3908,7 @@ def plats_kb(prefix="plat:"):
             cnt = all_count
         # Telegram sizes inline buttons from their text; add balanced
         # em-space padding so the two-column grid uses more of the message width.
-        button_label = f"{plat_emoji(p)} {ar_platform(p)} ({cnt})"
+        button_label = f"{plat_emoji(p)} {localized_platform_label(p, lang)} ({cnt})"
         row.append({"text": button_label, "callback_data": f"{prefix}{p}"})
         if len(row) == 2:
             kb.append(row)
@@ -3901,9 +3917,10 @@ def plats_kb(prefix="plat:"):
         kb.append(row)
     return kb
 
-def admin_products_page(page=0):
+def admin_products_page(page=0, uid=None):
     # Paginate platform buttons in the admin product manager, two platforms per row.
-    all_rows = plats_kb("mplat:")
+    lang = user_lang(str(uid)) if uid is not None else "ar"
+    all_rows = plats_kb("mplat:", lang)
     per_page = 8
     total_pages = max(1, (len(all_rows) + per_page - 1) // per_page)
     page = max(0, min(int(page), total_pages - 1))
@@ -3919,9 +3936,10 @@ def admin_products_page(page=0):
     kb.append([{"text": "⬅ لوحة الأدمن", "callback_data": "admin_back"}])
     return kb
 
-def customer_plats_page(page=0):
+def customer_plats_page(page=0, uid=None):
     # Keep the customer platform menu short enough to fit on a phone screen.
-    all_rows = plats_kb()
+    lang = user_lang(str(uid)) if uid is not None else "ar"
+    all_rows = plats_kb(lang=lang)
     per_page = 8
     total_pages = max(1, (len(all_rows) + per_page - 1) // per_page)
     page = max(0, min(int(page), total_pages - 1))
@@ -5165,7 +5183,7 @@ def handle_cb(uid, cid, mid, data):
             edit(cid,mid,user_api_text(uid, False),user_api_kb(uid, False)); return
         edit(cid,mid,user_api_text(uid),user_api_kb(uid)); return
     if data == "menu_home":
-        kb = customer_plats_page(0)
+        kb = customer_plats_page(0, uid)
         if not kb: edit(cid, mid, "🛒 <b>المتجر فاضي</b>"); return
         edit(cid, mid, "🏠 <b>القائمة - اختر المنصة:</b>", kb); return
     if data == "menu_topup":
@@ -5293,7 +5311,7 @@ def handle_cb(uid, cid, mid, data):
             page = max(0, int(data.split(":", 1)[1])) if ":" in data else 0
         except:
             page = 0
-        kb = admin_products_page(page)
+        kb = admin_products_page(page, uid)
         if not get_services():
             edit(cid, mid, "🛠 <b>مفيش خدمات خالص</b>", kb); return
         total_platform_rows = len(plats_kb("mplat:"))
@@ -5655,7 +5673,7 @@ def handle_cb(uid, cid, mid, data):
             if float(cfg.get("usd_egp", 0) or 0) > 0:
                 sync_report = import_all_supplier_services()
 
-            kb,msg=api_services_page(0)
+            kb,msg=api_services_page(0, uid)
             sync_line = ""
             if sync_report:
                 added, skipped, _margin, activated, _total, price_updated, _linked, removed_count, refunded_count = sync_report
@@ -5851,7 +5869,7 @@ def handle_cb(uid, cid, mid, data):
     elif data.startswith("api_page:"):
         try: page=max(0,int(data.split(":",1)[1]))
         except: page=0
-        kb,msg=api_services_page(page); edit(cid,mid,msg,kb)
+        kb,msg=api_services_page(page, uid); edit(cid,mid,msg,kb)
     elif data.startswith("api_svc:"):
         sid=data.split(":",1)[1]; catalog=db_get("topreach:supplier:smmxserver:services",[])
         x=next((z for z in catalog if str(z.get("service"))==sid),None)
@@ -6047,7 +6065,7 @@ def handle_cb(uid, cid, mid, data):
     elif data.startswith("plats_page:"):
         try: page = int(data.split(":", 1)[1])
         except: page = 0
-        kb = customer_plats_page(page)
+        kb = customer_plats_page(page, uid)
         edit(cid, mid, "🚀 <b>خدمات التزويد - اختر المنصة:</b>", kb)
     elif data.startswith("platp:"):
         try:
