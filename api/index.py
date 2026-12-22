@@ -3016,6 +3016,9 @@ def tr_text(value, lang):
         ("📋 طلباتي", "📋 My Orders"),
         ("🏠 القائمة", "🏠 Menu"),
         ("🌐 اللغة / Language", "🌐 Language"),
+        ("🌐 تابعنا", "🌐 Follow us"),
+        ("🌐 اللغة", "🌐 Language"),
+        ("اختر لغة البوت / Choose your language", "Choose your language"),
         ("🔌 قسم API", "🔌 API"),
         ("🆘 الدعم", "🆘 Support"),
         ("منصات أخرى", "Other Platforms"),
@@ -3173,7 +3176,7 @@ def customer_bottom_keyboard(uid):
     if user_lang(uid) == "en":
         rows = [[{"text":"🏠 Menu"},{"text":"💰 Add Funds"},{"text":"📋 My Orders"}],
                 [{"text":"🔎 Search Services"},{"text":"👤 My Account"}],
-                [{"text":"🌐 تابعنا"},{"text":"🌐 اللغة"}],
+                [{"text":"🌐 Follow us"},{"text":"🌐 Language"}],
                 [{"text":"🔌 API"},{"text":"🆘 Support"}]]
     else:
         rows = [[{"text":"🏠 القائمة"},{"text":"💰 شحن رصيد"},{"text":"📋 طلباتي"}],
