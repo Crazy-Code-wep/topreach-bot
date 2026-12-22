@@ -6575,7 +6575,8 @@ def handle_cb(uid, cid, mid, data):
         if is_verified_egyptian(uid): rows.append([{"text":"🟣 فودافون كاش","callback_data":"topup_vod"},{"text":"🟢 اتصالات كاش","callback_data":"topup_ets"}])
         else:
             rows.append([{"text":"🌍 تحقق من دولة الحساب","callback_data":"wallet_country_verify"}])
-            rows.append([{"text":"ℹ️ وسائل الدفع المحلية للمصريين فقط","callback_data":"topup_local_info"}])
+            local_payment_notice = "ℹ️ Local payment methods are available to Egyptian users only" if user_lang(uid) == "en" else "ℹ️ وسائل الدفع المحلية للمصريين فقط"
+            rows.append([{"text":local_payment_notice,"callback_data":"topup_local_info"}])
         edit(cid,mid,"💰 <b>شحن رصيد</b>\nاختار وسيلة الشحن:",rows)
     elif data == "topup_local_info":
         edit(cid,mid,egypt_topup_unavailable_text(),[[{"text":"⬅ رجوع","callback_data":"menu_topup"}]])
@@ -6893,7 +6894,8 @@ def handle_text(uid, cid, text):
         if is_verified_egyptian(uid): rows.append([{"text":"🟣 Vodafone Cash","callback_data":"topup_vod"},{"text":"🟢 Etisalat Cash","callback_data":"topup_ets"}])
         else:
             rows.append([{"text":"🌍 تحقق من دولة الحساب","callback_data":"wallet_country_verify"}])
-            rows.append([{"text":"ℹ️ وسائل الدفع المحلية للمصريين فقط","callback_data":"topup_local_info"}])
+            local_payment_notice = "ℹ️ Local payment methods are available to Egyptian users only" if user_lang(uid) == "en" else "ℹ️ وسائل الدفع المحلية للمصريين فقط"
+            rows.append([{"text":local_payment_notice,"callback_data":"topup_local_info"}])
         send(cid,"💰 <b>شحن رصيد</b>\nاختار وسيلة الشحن:",rows); return
     if text in ("👤 حسابي", "حسابي", "👤 My Account", "My Account"):
         u = get_user(uid); cur = user_currency(uid); send(cid, f"👤 <b>حسابك</b>\n🆔 <code>{esc(uid)}</code>\n💱 العملة: {cur}\n💰 <b>رصيدك:</b> {esc(wallet_money(wallet_balance(u, cur, 'available'), cur))}\n\nتقدر تشتري بيه أي خدمة من خدمات التزويد", [[{"text":"🔌 قسم API","callback_data":"menu_api"}], [{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]]); return
