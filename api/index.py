@@ -1854,20 +1854,29 @@ TG_SESSION = requests.Session()
 BINANCE_QR_B64 = "iVBORw0KGgoAAAANSUhEUgAAAWgAAAFoAQAAAABSnlx4AAACNElEQVR42u2aS2oEMRBDpZD7X1lZ1M/bgAYS0BCIZ1qr14WsKpvCLz5fiDrqqKOO+m+ovwGAtRZFiAIoYJfzNARdvKGmTqFxEyL7VWjfSQh6eINFVRSWuvr/Pg1Bs1pV0eoVyLGaEPyIWoKK81S1QvATflJYqS5yUbOAcNBD0MN7XYOi2lZEsdIJQ9DLe+uXIAb4/q4Q9KmpzSeVtEVtJCwzB3Ydghbex5lDvc3l2qAQdNY3prifDZOqqq4Xkfr2qQmCkFSRsPyjk/i+gRA0q8lxbQIiGzafGUoImtTC7IpiFbPEKvb4t1/dGUTqrr5z4XSa6zAhaFGr+smdTAkCwcb/RPAQtPQ7ZdU1/S66hNDGwonkIWjLg5OzK39ru03NcDa8rWqpmvjuLXsYqy56gP1bCLrqeyPI1TqwR2tT4CFo6ucn8x14Tk6c6WD6S/O8qjZJ3EEad46SeZU1n2wmmVkgoav8O18LQVe/I7ZJVyBUtfOqA7Y7xQxBl7oNXMd25iaTCkPQpu69Uc8e2aNCsQcpmQ9a8zcrcO8Ipah39AbE5G/vfjkj2MooW+nsuaySv628277vrFjX+3APNUPQlb/nCxf8U+TpL937ZX2msaw630ks5y8EXX6yHbz23ib1XIQYmwlBk3/zfIN7y0dzfpn8bc8ng/0JI3MJou6Fx78/oe5MyHEXknxa+hB05UFsRbNbnR7SQrwQE4Ie3nwKvAP3XkXm8zwErfk7TKKOOuqo/436B0CVMfQDIVMbAAAAAElFTkSuQmCC"
 BINANCE_QR_UID = "443417596"
 
-def send_binance_qr(chat_id, cfg, currency):
+def send_binance_qr(chat_id, cfg, currency, lang="ar"):
     try:
         configured_uid = str(cfg.get("binance_uid") or BINANCE_QR_UID).strip()
         if configured_uid != BINANCE_QR_UID:
             print("[BINANCE_QR_CONFIG] configured UID does not match the embedded QR", flush=True)
             return False
         image_bytes = base64.b64decode(BINANCE_QR_B64, validate=True)
-        caption = ("🟡 <b>Binance Pay</b>\n"
-                   "امسح الكود من تطبيق Binance لإتمام الدفع.\n"
-                   "👤 الحساب: <code>HAMED_ANANY</code>\n"
-                   "أو إرسال على\n"
-                   f"🔑 UID: <code>{esc(cfg.get('binance_uid') or '443417596')}</code>\n"
-                   f"💱 عملة محفظتك: <b>{esc(currency)}</b>\n\n"
-                   "تأكد من بيانات الدفع والمبلغ داخل تطبيق Binance قبل التأكيد.")
+        if lang == "en":
+            caption = ("🟡 <b>Binance Pay</b>\n"
+                       "Scan the QR code in the Binance app to complete your payment.\n"
+                       "👤 Account: <code>HAMED_ANANY</code>\n"
+                       "Or send the payment to\n"
+                       f"🔑 UID: <code>{esc(cfg.get('binance_uid') or '443417596')}</code>\n"
+                       f"💱 Wallet currency: <b>{esc(currency)}</b>\n\n"
+                       "Verify the payment details and amount in the Binance app before confirming.")
+        else:
+            caption = ("🟡 <b>Binance Pay</b>\n"
+                       "امسح الكود من تطبيق Binance لإتمام الدفع.\n"
+                       "👤 الحساب: <code>HAMED_ANANY</code>\n"
+                       "أو إرسال على\n"
+                       f"🔑 UID: <code>{esc(cfg.get('binance_uid') or '443417596')}</code>\n"
+                       f"💱 عملة محفظتك: <b>{esc(currency)}</b>\n\n"
+                       "تأكد من بيانات الدفع والمبلغ داخل تطبيق Binance قبل التأكيد.")
         response = TG_SESSION.post(
             API + "/sendPhoto",
             data={"chat_id": str(chat_id), "caption": caption, "parse_mode": "HTML"},
@@ -3286,10 +3295,7 @@ def normalize_custom_comments(value):
         return []
     return [line.strip() for line in value.splitlines() if line.strip()]
 
-def service_input_prompt(s):
-    pl = canonical_platform(s.get("platform", ""))
-    if service_input_type(s) == "username":
-        return "🆔 ابعت المعرف أو اسم المستخدم المطلوب للخدمة (بدون رابط).\nمثال: @username أو 123456789"
+def service_input_examples(pl):
     examples = {
         "Facebook": "https://www.facebook.com/username",
         "Instagram": "https://www.instagram.com/username/",
@@ -3308,7 +3314,17 @@ def service_input_prompt(s):
         "LinkedIn": "https://www.linkedin.com/in/username/",
         "Reddit": "https://www.reddit.com/user/username/"
     }
-    example = examples.get(pl, "https://www.example.com/username")
+    return examples.get(pl, "https://www.example.com/username")
+
+def service_input_prompt(s, uid=None):
+    pl = canonical_platform(s.get("platform", ""))
+    if user_lang(uid) == "en":
+        if service_input_type(s) == "username":
+            return "🆔 Send the required ID or username (without a link).\nExample: @username or 123456789"
+        return f"🔗 Send a valid {tr_text(ar_platform(pl), 'en')} link starting with https://\n\nExample:\n{service_input_examples(pl)}"
+    if service_input_type(s) == "username":
+        return "🆔 ابعت المعرف أو اسم المستخدم المطلوب للخدمة (بدون رابط).\nمثال: @username أو 123456789"
+    example = service_input_examples(pl)
     return f"🔗 ابعت رابط {esc(ar_platform(pl))} صحيح يبدأ بـ https://\n\nمثال:\n{example}"
 def format_average_time(value):
     """Format supplier average-time values for Arabic display; numeric values are minutes."""
@@ -3374,6 +3390,25 @@ def service_card(s, uid=None):
     average_time = format_average_time(s.get("average_time"))
     average_time_line = f"⏱ <b>متوسط وقت التنفيذ:</b> {esc(average_time)}\n" if average_time else ""
     queue_note = ("⏳ <b>Estimated completion time:</b> 24–72 hours, depending on order volume and your position in the queue." if user_lang(uid) == "en" else "⏳ <b>مدة تنفيذ الطلب:</b> قد تستغرق عملية التنفيذ من 24 إلى 72 ساعة حتى الاكتمال، وذلك حسب ضغط الطلبات وموقع طلبك في قائمة الانتظار.")
+    lang = user_lang(uid) if uid is not None else "ar"
+    display_name = provider_display_name(s, lang)
+    display_sub = provider_display_sub(s, lang)
+    display_desc = tr_text(desc or ("Growth service available through TopReach." if lang == "en" else "خدمة تزويد متاحة عبر TopReach."), lang)
+    if lang == "en":
+        en_code = f"🆔 <b>Service ID:</b> <code>{esc(service_code)}</code>\n" if verified_provider_code else ""
+        en_avg = f"⏱ <b>Average completion time:</b> {esc(tr_text(average_time, 'en'))}\n" if average_time else ""
+        return (f"━━━━━━━━━━━━━━\n{plat_emoji(s['platform'])} <b>{esc(display_name)}</b>\n━━━━━━━━━━━━━━\n\n"
+                f"{en_code}📱 <b>Platform:</b> {esc(tr_text(ar_platform(s['platform']), lang))}\n"
+                f"📂 <b>Category:</b> {esc(display_sub)}\n💰 <b>Price per 1,000:</b> {esc(shown_price)}\n"
+                f"📊 <b>Quantity limits:</b> {s.get('min', 1)} to {s.get('max', 100000)}\n{en_avg}\n"
+                "⏳ <b>Estimated completion time:</b> 24–72 hours, depending on order volume and queue position.\n\n"
+                f"📝 <b>Description:</b>\n{esc(display_desc)}\n\n"
+                "⚠ Make sure the link is correct before placing an order.\n\n"
+                "📌 <b>Important notes:</b>\n"
+                "• Do not place another order for the same link until the current order is completed.\n"
+                "• If you encounter any issues, contact our support team for assistance.\n"
+                "• Do not order content for private accounts or links. Such orders will not be processed and may not be eligible for a refund.\n\n"
+                f"For any inquiries, please contact {support_link()}.")
     return f"━━━━━━━━━━━━━━\n{plat_emoji(s['platform'])} <b>{esc(s['name'])}</b>\n━━━━━━━━━━━━━━\n\n{code_line}📱 <b>المنصة:</b> {esc(ar_platform(s['platform']))}\n📂 <b>القسم:</b> {esc(s.get('sub', ''))}\n💰 <b>السعر لكل 1000:</b> {esc(shown_price)}\n📊 <b>الحد:</b> من {esc(s.get('min', 1))} لـ {esc(s.get('max', 100000))}\n{average_time_line}\n\n{queue_note}\n\n📝 <b>الوصف:</b>\n{esc(desc or "خدمة تزويد متاحة عبر TopReach.")}\n\n⚠ تأكد من صحة الرابط قبل الطلب.\n\n📌 <b>ملاحظات هامة:</b>\n• لا تقم بتقديم طلب آخر على نفس الرابط حتى يتم إكمال الطلب الحالي بالكامل.\n• إذا واجهت أي مشاكل، يرجى الاتصال بفريق الدعم لدينا للحصول على المساعدة.\n• لا تطلب محتوىً لحسابات خاصة أو روابط خاصة. لن تتم معالجة طلبات المحتوى الخاص، وقد لا تكون مؤهلة للاسترداد.\n\nلأي استفسار، يُرجى التواصل مع {support_link()}."
 @log_slow("platform_menu_build")
 def plats_kb(prefix="plat:"):
@@ -3550,8 +3585,10 @@ def customer_service_search_page(uid, cid, query, page=0, edit_mid=None):
 
 def provider_display_sub(item, lang="ar"):
     """Return a localized label without changing stored category/callback keys."""
-    if lang != "en" or item.get("supplier") != "smmxserver":
+    if lang != "en":
         return str(item.get("sub") or "خدمات متنوعة")
+    if item.get("supplier") != "smmxserver":
+        return tr_text(str(item.get("sub") or "Other Services"), "en")
     raw_name = str(item.get("supplier_provider_name") or item.get("name") or "")
     raw_category = str(item.get("supplier_provider_category") or "")
     raw_type = str(item.get("provider_type") or "")
@@ -3586,7 +3623,8 @@ def provider_display_sub(item, lang="ar"):
 def provider_display_name(item, lang="ar"):
     if lang == "en" and item.get("supplier") == "smmxserver":
         return str(item.get("supplier_provider_name") or item.get("name") or "Service")
-    return str(item.get("name") or "خدمة")
+    value = str(item.get("name") or ("Service" if lang == "en" else "خدمة"))
+    return tr_text(value, "en") if lang == "en" else value
 
 
 def customer_subs_page(pl, page=0, uid=None):
@@ -3647,23 +3685,32 @@ def user_api_text(uid, show_key=False):
     user = get_user(uid)
     has_key = bool(user.get("api_key_hash"))
     saved_key = str(user.get("api_key", "") or "")
+    en = user_lang(uid) == "en"
     key_line = ""
     if has_key and not saved_key:
-        key_line = "\n\n⚠️ المفتاح الحالي أُنشئ قبل تحديث النظام ولا يمكن استرجاعه. أنشئ مفتاحًا جديدًا مرة واحدة."
+        key_line = ("\n\n⚠️ Your current key was created before the system update and cannot be recovered. Generate a new key once."
+                    if en else "\n\n⚠️ المفتاح الحالي أُنشئ قبل تحديث النظام ولا يمكن استرجاعه. أنشئ مفتاحًا جديدًا مرة واحدة.")
     elif saved_key and show_key:
-        key_line = "\n\n🔑 <b>مفتاح API الخاص بك:</b>\n<code>" + esc(saved_key) + "</code>"
+        key_line = ("\n\n🔑 <b>Your API key:</b>\n<code>" + esc(saved_key) + "</code>" if en else
+                    "\n\n🔑 <b>مفتاح API الخاص بك:</b>\n<code>" + esc(saved_key) + "</code>")
     elif saved_key:
-        key_line = "\n\n🔐 مفتاحك محفوظ داخل حسابك. اضغط «إظهار المفتاح» لعرضه أو «نسخ المفتاح» لنسخه."
+        key_line = ("\n\n🔐 Your key is saved. Tap “Show Key” or “Copy Key” to view or copy it." if en else
+                    "\n\n🔐 مفتاحك محفوظ داخل حسابك. اضغط «إظهار المفتاح» لعرضه أو «نسخ المفتاح» لنسخه.")
+    status = ("🟢 Enabled" if user.get("api_enabled", True) else "⚪ Disabled") if en else ("🟢 مفعّل" if user.get("api_enabled", True) else "⚪ غير مفعّل")
     return (
         "🔌 <b>TopReach API</b>\n\n"
-        f"الحالة: {'🟢 مفعّل' if has_key and user.get('api_enabled', True) else '⚪ غير مفعّل'}\n"
-        f"💰 رصيد API: <b>{esc(wallet_money(wallet_balance(user, user_currency(uid), 'available'), user_currency(uid)))}</b>\n"
-        "يتم استخدام نفس رصيد حسابك العادي؛ أي طلب من موقعك يُخصم من محفظتك هنا.\n\n"
-        f"🔗 API URL:\n<code>{esc(request.host_url.rstrip('/') + '/api/v2')}</code>\n"
-        "🔐 المصادقة: <code>key</code> أو <code>Authorization: Bearer</code>"
+        + (f"Status: {status}\n💰 API Balance: <b>{esc(wallet_money(wallet_balance(user, user_currency(uid), 'available'), user_currency(uid)))}</b>\n"
+           "Your API uses the same balance as your regular account. Orders placed from your website are deducted from this wallet.\n\n" if en else
+           f"الحالة: {status}\n💰 رصيد API: <b>{esc(wallet_money(wallet_balance(user, user_currency(uid), 'available'), user_currency(uid)))}</b>\n"
+           "يتم استخدام نفس رصيد حسابك العادي؛ أي طلب من موقعك يُخصم من محفظتك هنا.\n\n")
+        + f"🔗 API URL:\n<code>{esc(request.host_url.rstrip('/') + '/api/v2')}</code>\n"
+        + ("🔐 Authentication: <code>key</code> or <code>Authorization: Bearer</code>" if en else
+           "🔐 المصادقة: <code>key</code> أو <code>Authorization: Bearer</code>")
         + key_line
-        + ("\n\n⚠️ إنشاء مفتاح جديد يلغي المفتاح القديم فورًا." if has_key else "\n\nلم تنشئ مفتاح API بعد.")
-        + "\n\n💎 <b>ميزة مستخدمي API:</b> أسعار أقل لأصحاب المواقع والمنصات عند تنفيذ الطلبات عبر API."
+        + (("\n\n⚠️ Generating a new key immediately invalidates the old one." if en else "\n\n⚠️ إنشاء مفتاح جديد يلغي المفتاح القديم فورًا.")
+           if has_key else ("\n\nYou have not created an API key yet." if en else "\n\nلم تنشئ مفتاح API بعد."))
+        + ("\n\n💎 <b>API user benefit:</b> Lower prices for website and platform owners placing orders through the API."
+           if en else "\n\n💎 <b>ميزة مستخدمي API:</b> أسعار أقل لأصحاب المواقع والمنصات عند تنفيذ الطلبات عبر API.")
     )
 
 def user_api_kb(uid, show_key=False):
@@ -4678,7 +4725,7 @@ def handle_cb(uid, cid, mid, data):
             edit(cid,mid,"🟡 <b>شحن عبر Binance</b>\nBinance متاح للمصريين وغير المصريين، لكن لازم نتحقق من دولة حسابك أولًا لتحديد عملة المحفظة الصحيحة وحماية رصيدك. أكمل التحقق من الدولة ثم ارجع للشحن.",[[{"text":"🌍 تحقق من الدولة","callback_data":"wallet_country_verify"}],[{"text":"⬅ رجوع","callback_data":"menu_topup"}]]); return
         cfg=payment_cfg(); cur=user_currency(uid); save_state(uid,{"step":"binance_amount","currency":cur})
         edit(cid,mid,f"🟡 <b>شحن عبر Binance</b>\nعملة محفظتك: <b>{cur}</b>\n\n📷 أرسلت لك صورة QR الخاصة بالدفع بالأسفل. امسحها من تطبيق Binance وتأكد من ظهور الحساب HAMED_ANANY قبل التحويل.\n\nابعت مبلغ الإيداع بعملة {cur} بعد مراجعة تفاصيل الدفع داخل التطبيق.",[[{"text":"⬅ إلغاء","callback_data":"menu_topup"}]])
-        if not send_binance_qr(cid,cfg,cur):
+        if not send_binance_qr(cid,cfg,cur,user_lang(cid)):
             clear_state(uid)
             send(cid,"⚠️ تعذر إرسال صورة QR المطابقة لإعدادات Binance. تم إيقاف طلب الشحن؛ لم يتم تسجيل أي عملية. راجع إعدادات UID وصورة QR.")
         return
@@ -5603,7 +5650,8 @@ def handle_cb(uid, cid, mid, data):
         key = __import__("hashlib").sha1((str(pl) + "\0" + str(sub)).encode("utf-8")).hexdigest()[:12]
         for item in chunk:
             shown_price = wallet_money(service_unit_price(item, user_currency(uid)), user_currency(uid))
-            kb.append([{"text": f"{plat_emoji(pl)} {esc(item['name'])} - {esc(shown_price)} / 1000", "callback_data": f"servp:{item['id']}|{page}"}])
+            shown_name = provider_display_name(item, user_lang(uid))
+            kb.append([{"text": f"{plat_emoji(pl)} {esc(shown_name)} - {esc(shown_price)} / 1000", "callback_data": f"servp:{item['id']}|{page}"}])
 
         if total_pages > 1:
             nav = []
@@ -5614,8 +5662,14 @@ def handle_cb(uid, cid, mid, data):
                 nav.append({"text": "التالي ➡", "callback_data": f"subp:{key}:{page + 1}"})
             kb.append(nav)
 
-        kb.append([{"text": "⬅ الأقسام", "callback_data": f"plat:{pl}"}])
-        edit(cid, mid, f"📂 <b>{esc(pl)} - {esc(sub)}</b>\nعدد الخدمات: {len(servs)}\nالصفحة: {page + 1}/{total_pages}", kb)
+        kb.append([{"text": "⬅ Categories" if user_lang(uid) == "en" else "⬅ الأقسام", "callback_data": f"plat:{pl}"}])
+        representative = next((x for x in servs if str(x.get("sub", "")) == str(sub)), {})
+        shown_sub = provider_display_sub(representative, user_lang(uid)) if representative else tr_text(sub, user_lang(uid))
+        if user_lang(uid) == "en":
+            section_body = f"📂 <b>{esc(tr_text(ar_platform(pl), 'en'))} - {esc(shown_sub)}</b>\nServices: {len(servs)}\nPage: {page + 1}/{total_pages}"
+        else:
+            section_body = f"📂 <b>{esc(ar_platform(pl))} - {esc(shown_sub)}</b>\nعدد الخدمات: {len(servs)}\nالصفحة: {page + 1}/{total_pages}"
+        edit(cid, mid, section_body, kb)
     elif data.startswith("servp:") or data.startswith("serv:"):
         if data.startswith("servp:"):
             try: sid, page_txt = data[6:].rsplit("|", 1); page = max(0, int(page_txt))
@@ -5637,7 +5691,7 @@ def handle_cb(uid, cid, mid, data):
         if not s or s.get("hidden"): return
         save_state(uid, {"step": "order_link", "sid": sid})
         tg("deleteMessage", {"chat_id": cid, "message_id": mid})
-        send(cid, f"🛒 <b>{esc(s['name'])}</b>\n\n{service_input_prompt(s)}")
+        send(cid, f"🛒 <b>{esc(s['name'])}</b>\n\n{service_input_prompt(s, uid)}")
     elif data == "menu_topup":
         rows=[[{"text":"🟡 Binance","callback_data":"binance_deposit"}]]
         if is_verified_egyptian(uid): rows.append([{"text":"🟣 Vodafone Cash","callback_data":"topup_vod"},{"text":"🟢 Etisalat Cash","callback_data":"topup_ets"}])
@@ -5733,14 +5787,17 @@ def ai_support_reply(uid, cid, user_text):
     """Free-tier AI support. It can explain policies but cannot change balances or orders."""
     api_key = os.environ.get("GROQ_API_KEY", "").strip()
     if not api_key:
-        send(cid, "⚠️ خدمة الدعم الذكي غير مهيأة حاليًا. تقدر تتواصل مع الدعم البشري: " + support_link())
+        if user_lang(uid) == "en":
+            send(cid, "⚠️ AI support is not configured right now. You can contact human support: " + support_link())
+        else:
+            send(cid, "⚠️ خدمة الدعم الذكي غير مهيأة حاليًا. تقدر تتواصل مع الدعم البشري: " + support_link())
         return
     clean_message = str(user_text or "").strip()
     if not clean_message:
-        send(cid, "اكتب سؤالك علشان أقدر أساعدك.")
+        send(cid, "Please enter your question so I can help." if user_lang(uid) == "en" else "اكتب سؤالك علشان أقدر أساعدك.")
         return
     if len(clean_message) > 2000:
-        send(cid, "⚠️ الرسالة طويلة. اختصر سؤالك في 2000 حرف كحد أقصى.")
+        send(cid, "⚠️ Your message is too long. Keep it under 2,000 characters." if user_lang(uid) == "en" else "⚠️ الرسالة طويلة. اختصر سؤالك في 2000 حرف كحد أقصى.")
         return
     today = time.strftime("%Y-%m-%d", time.gmtime())
     quota_key = f"topreach:ai_support_quota:{uid}"
@@ -5748,7 +5805,10 @@ def ai_support_reply(uid, cid, user_text):
     if not isinstance(quota, dict) or quota.get("date") != today:
         quota = {"date": today, "count": 0}
     if int(quota.get("count", 0) or 0) >= 10:
-        send(cid, "وصلت للحد المجاني اليومي للدعم الذكي (10 رسائل). جرّب مرة أخرى غدًا أو تواصل مع " + support_link())
+        if user_lang(uid) == "en":
+            send(cid, "You've reached the daily free AI support limit (10 messages). Try again tomorrow or contact " + support_link())
+        else:
+            send(cid, "وصلت للحد المجاني اليومي للدعم الذكي (10 رسائل). جرّب مرة أخرى غدًا أو تواصل مع " + support_link())
         return
     history_key = f"topreach:ai_support_history:{uid}"
     history = db_get(history_key, [])
@@ -5962,7 +6022,13 @@ def handle_text(uid, cid, text):
         send(cid, user_api_text(uid), user_api_kb(uid)); return
     if text in ("🆘 الدعم", "الدعم", "🆘 Support", "Support"):
         save_state(uid, {"step":"ai_support"})
-        send(cid, "🤖 <b>أهلًا بيك في دعم TopReach الذكي</b>\n\nاكتب سؤالك أو المشكلة اللي بتواجهك، وهحاول أساعدك. لو احتجت تدخل بشري تقدر تتواصل مع " + support_link() + ".\n\nلإنهاء المحادثة اضغط الزر بالأسفل أو اكتب /start.", [[{"text":"⏹ إنهاء المحادثة","callback_data":"ai_support_end"}]])
+        if user_lang(uid) == "en":
+            support_text = "🤖 <b>Welcome to TopReach AI Support</b>\n\nType your question or describe the issue you're experiencing, and I'll do my best to help. If you need human assistance, contact " + support_link() + ".\n\nTo end the conversation, press the button below or type /start."
+            support_button = "⏹ End conversation"
+        else:
+            support_text = "🤖 <b>أهلًا بيك في دعم TopReach الذكي</b>\n\nاكتب سؤالك أو المشكلة اللي بتواجهك، وهحاول أساعدك. لو احتجت تدخل بشري تقدر تتواصل مع " + support_link() + ".\n\nلإنهاء المحادثة اضغط الزر بالأسفل أو اكتب /start."
+            support_button = "⏹ إنهاء المحادثة"
+        send(cid, support_text, [[{"text":support_button,"callback_data":"ai_support_end"}]])
         return
     st = get_state(uid); step = st.get("step")
     if step == "ai_support":
@@ -6225,7 +6291,7 @@ def handle_text(uid, cid, text):
         s = next((x for x in get_services() if x["id"] == st.get("sid")), None)
         if not s or s.get("hidden"): send(cid, "الخدمة مش موجودة."); clear_state(uid); return
         value = text.strip()
-        if not value: send(cid, "❌ البيانات لا يمكن أن تكون فارغة.\n\n" + service_input_prompt(s)); return
+        if not value: send(cid, "❌ البيانات لا يمكن أن تكون فارغة.\n\n" + service_input_prompt(s, uid)); return
         if service_input_type(s) == "link":
             if not re.match(r"^https://[^\s/]+(?:/[^\s]*)?$", value, re.IGNORECASE):
                 send(cid, "❌ الرابط غير صحيح. ابعت رابطًا يبدأ بـ https://\n\n" + service_input_prompt(s)); return
