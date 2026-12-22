@@ -2858,7 +2858,7 @@ def api_services_page(page=0, uid=None):
     for x in chunk:
         sid=str(x.get("service",""))
         raw_name = str(x.get("name") or "Service")
-        name = raw_name[:36] if lang == "en" else ar_service_text(raw_name)[:36]
+        name = localized_catalog_text(raw_name, lang, f"Service #{sid}" if lang == "en" else f"خدمة رقم {sid}")[:36]
         kb.append([{"text":f"#{sid} {name}","callback_data":f"api_svc:{sid}"}])
     nav=[]
     if page>0: nav.append({"text":"⬅ السابق","callback_data":f"api_page:{page-1}"})
@@ -4189,6 +4189,18 @@ def customer_service_search_page(uid, cid, query, page=0, edit_mid=None):
     else:
         edit(cid, edit_mid, body, kb)
 
+def localized_catalog_text(value, lang="ar", fallback=None):
+    raw = str(value or "").strip()
+    if lang == "en":
+        shown = tr_text(raw, "en")
+        if re.search(r"[\u0600-\u06FF]", shown):
+            return fallback or "Other Services"
+        return shown or (fallback or "Other Services")
+    shown = ar_service_text(raw) if re.search(r"[A-Za-z]", raw) else raw
+    if re.search(r"[A-Za-z]", shown):
+        return fallback or "خدمات متنوعة"
+    return shown or (fallback or "خدمات متنوعة")
+
 def provider_display_sub(item, lang="ar"):
     """Return a localized label without changing stored category/callback keys."""
     if lang != "en":
@@ -5504,7 +5516,7 @@ def handle_cb(uid, cid, mid, data):
         sid = str(s.get("id"))
         hid_txt = "🙈 مخفي" if s.get("hidden") else "👁 ظاهر"
         input_label = "معرف / اسم مستخدم" if service_input_type(s) == "username" else "رابط"
-        edit(cid, mid, service_card(s) + f"\n💸 <b>تكلفة المورد لكل 1000:</b> {esc(s.get('cost', 0))} ج\n🧾 <b>بيانات الطلب:</b> {input_label}\n\n📌 الحالة: {hid_txt}", [[{"text": "👁 إظهار" if s.get("hidden") else "🙈 إخفاء", "callback_data": f"svc_toggle:{sid}"}], [{"text": "🗑 حذف", "callback_data": f"mdel:{sid}"}], [{"text": "💰 سعر البيع", "callback_data": f"medit_price:{sid}"}, {"text": "💸 تكلفة المورد", "callback_data": f"medit_cost:{sid}"}, {"text": "📝 وصف الإدارة", "callback_data": f"medit_desc:{sid}"}], [{"text": "🔄 نوع بيانات الطلب: " + input_label, "callback_data": f"svc_input:{sid}"}], [{"text": "⬅ رجوع", "callback_data": f"mplat:{s['platform']}"}]])
+        edit(cid, mid, service_card(s, uid) + f"\n💸 <b>تكلفة المورد لكل 1000:</b> {esc(s.get('cost', 0))} ج\n🧾 <b>بيانات الطلب:</b> {input_label}\n\n📌 الحالة: {hid_txt}", [[{"text": "👁 إظهار" if s.get("hidden") else "🙈 إخفاء", "callback_data": f"svc_toggle:{sid}"}], [{"text": "🗑 حذف", "callback_data": f"mdel:{sid}"}], [{"text": "💰 سعر البيع", "callback_data": f"medit_price:{sid}"}, {"text": "💸 تكلفة المورد", "callback_data": f"medit_cost:{sid}"}, {"text": "📝 وصف الإدارة", "callback_data": f"medit_desc:{sid}"}], [{"text": "🔄 نوع بيانات الطلب: " + input_label, "callback_data": f"svc_input:{sid}"}], [{"text": "⬅ رجوع", "callback_data": f"mplat:{s['platform']}"}]])
     elif data.startswith("svc_input:"):
         sid = data[10:]; servs = get_services()
         for item in servs:
@@ -6016,13 +6028,26 @@ def handle_cb(uid, cid, mid, data):
         x=next((z for z in catalog if str(z.get("service"))==sid),None)
         if not x: edit(cid,mid,"الخدمة غير موجودة في القائمة المحفوظة."); return
         cfg=supplier_cfg(); fx=float(cfg.get("usd_egp",0) or 0); cost=supplier_rate_egp(x.get("rate",0))
-        txt=(f"🧾 <b>{esc(ar_service_text(x.get('name')))}</b>\n\n🆔 معرف المورد: <code>{esc(sid)}</code>\n📂 التصنيف: {esc(ar_service_text(x.get('category')))}\n🔧 النوع: {esc(ar_service_text(x.get('type')))}\n💵 سعر المورد: {esc(x.get('rate'))} USD / 1000\n💱 التكلفة التقريبية: {cost:.4f} ج / 1000" if fx>0 else f"🧾 <b>{esc(ar_service_text(x.get('name')))}</b>\n\n🆔 معرف المورد: <code>{esc(sid)}</code>\n📂 التصنيف: {esc(ar_service_text(x.get('category')))}\n🔧 النوع: {esc(ar_service_text(x.get('type')))}\n💵 سعر المورد: {esc(x.get('rate'))} USD / 1000\n💱 حدد سعر الدولار أولاً لحساب التكلفة بالجنيه.")
+        en = user_lang(uid) == "en"
+        provider_name = localized_catalog_text(x.get("name"), "en" if en else "ar", f"Service #{sid}" if en else f"خدمة رقم {sid}")
+        provider_category = localized_catalog_text(x.get("category"), "en" if en else "ar")
+        provider_type = localized_catalog_text(x.get("type"), "en" if en else "ar")
+        if en:
+            txt = (f"🧾 <b>{esc(provider_name)}</b>\n\n🆔 Supplier ID: <code>{esc(sid)}</code>\n📂 Category: {esc(provider_category)}\n🔧 Type: {esc(provider_type)}\n💵 Supplier price: {esc(x.get('rate'))} USD / 1,000\n💱 Estimated cost: {cost:.4f} EGP / 1,000" if fx>0 else f"🧾 <b>{esc(provider_name)}</b>\n\n🆔 Supplier ID: <code>{esc(sid)}</code>\n📂 Category: {esc(provider_category)}\n🔧 Type: {esc(provider_type)}\n💵 Supplier price: {esc(x.get('rate'))} USD / 1,000\n💱 Set the USD exchange rate first to calculate the EGP cost.")
+        else:
+            txt = (f"🧾 <b>{esc(provider_name)}</b>\n\n🆔 معرف المورد: <code>{esc(sid)}</code>\n📂 التصنيف: {esc(provider_category)}\n🔧 النوع: {esc(provider_type)}\n💵 سعر المورد: {esc(x.get('rate'))} دولار / 1000\n💱 التكلفة التقريبية: {cost:.4f} جنيه / 1000" if fx>0 else f"🧾 <b>{esc(provider_name)}</b>\n\n🆔 معرف المورد: <code>{esc(sid)}</code>\n📂 التصنيف: {esc(provider_category)}\n🔧 النوع: {esc(provider_type)}\n💵 سعر المورد: {esc(x.get('rate'))} دولار / 1000\n💱 حدد سعر الدولار أولاً لحساب التكلفة بالجنيه.")
         average_time = str(x.get("average_time") or "").strip()
         if average_time:
-            txt += f"\n⏱ متوسط وقت التنفيذ: {esc(average_time)}"
+            txt += (f"\n⏱ Average completion time: {esc(average_time)}" if en else f"\n⏱ متوسط وقت التنفيذ: {esc(format_average_time(average_time))}")
         provider_description = str(x.get("description") or x.get("Description") or x.get("desc") or "").strip()
-        txt += f"\n\n📝 <b>Description:</b>\n{esc(provider_description[:1500] if provider_description else 'المورد لم يرسل وصفًا لهذه الخدمة')}"
-        txt+=f"\n📊 الحدود: {x.get('min')} - {x.get('max')}"
+        if en:
+            description_text = provider_description if not re.search(r"[\u0600-\u06FF]", provider_description) else "No description was provided by the supplier."
+            txt += f"\n\n📝 <b>Description:</b>\n{esc(description_text[:1500] if description_text else 'No description was provided by the supplier.')}"
+            txt += f"\n📊 Limits: {x.get('min')} - {x.get('max')}"
+        else:
+            description_text = localized_catalog_text(provider_description, "ar", "لم يرسل المورد وصفًا لهذه الخدمة")
+            txt += f"\n\n📝 <b>الوصف:</b>\n{esc(description_text[:1500])}"
+            txt += f"\n📊 الحدود: {x.get('min')} - {x.get('max')}"
         edit(cid,mid,txt,[[{"text":"➕ استيراد كخدمة جديدة","callback_data":f"api_import:{sid}"}],[{"text":"🔗 ربط بخدمة موجودة","callback_data":f"api_link_page:{sid}:0"}],[{"text":"⬅ قائمة الخدمات","callback_data":"api_page:0"}]])
     elif data.startswith("api_link_page:"):
         parts=data.split(":")
