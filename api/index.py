@@ -4068,10 +4068,7 @@ def tr_keyboard(kb, lang):
                 continue
             item = dict(button)
             if "text" in item:
-                # Local Egyptian payment methods keep their Arabic brand labels,
-                # even when the rest of the bot interface is in English.
-                if str(item.get("callback_data") or "") not in ("topup_vod", "topup_ets"):
-                    item["text"] = tr_text(item["text"], lang)
+                item["text"] = tr_text(item["text"], lang)
             new_row.append(item)
         result.append(new_row)
     return result
@@ -6574,7 +6571,7 @@ def handle_cb(uid, cid, mid, data):
         send(cid, f"🛒 <b>{esc(provider_display_name(s, user_lang(uid)))}</b>\n\n{service_input_prompt(s, uid)}")
     elif data == "menu_topup":
         rows=[[{"text":"🟡 Binance","callback_data":"binance_deposit"}]]
-        if is_verified_egyptian(uid): rows.append([{"text":"🟣 Vodafone Cash","callback_data":"topup_vod"},{"text":"🟢 Etisalat Cash","callback_data":"topup_ets"}])
+        if is_verified_egyptian(uid): rows.append([{"text":"🟣 فودافون كاش","callback_data":"topup_vod"},{"text":"🟢 اتصالات كاش","callback_data":"topup_ets"}])
         else:
             rows.append([{"text":"🌍 تحقق من دولة الحساب","callback_data":"wallet_country_verify"}])
             rows.append([{"text":"ℹ️ وسائل الدفع المحلية للمصريين فقط","callback_data":"topup_local_info"}])
