@@ -2913,26 +2913,39 @@ def send(cid, text, kb=None, bottom=False):
     except Exception as exc:
         print("[TG_SEND_ERROR] response_check_failed=" + type(exc).__name__, flush=True)
 def edit(cid, mid, text, kb=None):
-    # Move every new screen to the end of the chat instead of editing an
-    # old message in place. This keeps the active menu visible without
-    # scrolling through newer/older conversation messages.
+    # Update the active Telegram message in place: one API request per screen
+    # transition instead of sendMessage + deleteMessage.
     lang = user_lang(str(cid))
     text = tr_text(text, lang)
     kb = _style_navigation_buttons(_full_width_inline_keyboard(tr_keyboard(kb, lang)))
-    d = {"chat_id": cid, "text": text, "parse_mode": "HTML"}
-    if kb is not None: d["reply_markup"] = {"inline_keyboard": kb}
-    sent = tg("sendMessage", d)
+    d = {"chat_id": cid, "message_id": mid, "text": text, "parse_mode": "HTML"}
+    if kb is not None:
+        d["reply_markup"] = {"inline_keyboard": kb}
+    response = tg("editMessageText", d)
     try:
-        if not sent or sent.status_code != 200 or not sent.json().get("ok"):
-            fallback = {"chat_id": cid, "message_id": mid, "text": text, "parse_mode": "HTML"}
-            if kb is not None: fallback["reply_markup"] = {"inline_keyboard": kb}
-            return tg("editMessageText", fallback)
+        payload = response.json() if response is not None else {}
+        if response is not None and response.status_code == 200 and isinstance(payload, dict) and payload.get("ok"):
+            return response
+        description = str(payload.get("description", "")) if isinstance(payload, dict) else ""
+        # Telegram returns this when the user taps the already-open page.
+        if "message is not modified" in description.lower():
+            return response
     except Exception:
-        fallback = {"chat_id": cid, "message_id": mid, "text": text, "parse_mode": "HTML"}
-        if kb is not None: fallback["reply_markup"] = {"inline_keyboard": kb}
-        return tg("editMessageText", fallback)
-    tg("deleteMessage", {"chat_id": cid, "message_id": mid})
-    return sent
+        pass
+
+    # Fallback only when Telegram cannot edit the original message.
+    fallback = {"chat_id": cid, "text": text, "parse_mode": "HTML"}
+    if kb is not None:
+        fallback["reply_markup"] = {"inline_keyboard": kb}
+    sent = tg("sendMessage", fallback)
+    try:
+        payload = sent.json() if sent is not None else {}
+        if sent is not None and sent.status_code == 200 and isinstance(payload, dict) and payload.get("ok"):
+            tg("deleteMessage", {"chat_id": cid, "message_id": mid})
+            return sent
+    except Exception:
+        pass
+    return response
 
 # --- Customer language support (Arabic / English) ---
 def telegram_default_language(language_code):
