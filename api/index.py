@@ -2862,10 +2862,39 @@ def _full_width_inline_keyboard(kb):
         result.append(new_row)
     return result
 
+def _style_navigation_buttons(kb):
+    """Use the same primary-blue style for pagination and back/navigation buttons."""
+    if not isinstance(kb, list):
+        return kb
+    nav_words = (
+        "السابق", "التالي", "رجوع", "العودة", "القائمة الرئيسية", "المنصات",
+        "الأقسام", "نتائج البحث", "بحث جديد", "لوحة الأدمن", "لوحة الادمن",
+        "إعدادات المورد", "اعدادات المورد", "تفاصيل خدمة المورد", "التقرير",
+        "back", "previous", "next", "platforms", "categories", "main menu",
+        "search results", "new search", "admin panel", "supplier settings",
+    )
+    for row in kb:
+        if not isinstance(row, list):
+            continue
+        for button in row:
+            if not isinstance(button, dict) or "text" not in button:
+                continue
+            label = str(button.get("text", "")).strip().lower()
+            callback = str(button.get("callback_data", "")).lower()
+            is_page_counter = bool(re.fullmatch(r"\d+\s*/\s*\d+", label))
+            is_navigation = any(word in label for word in nav_words) or is_page_counter
+            is_pagination_callback = any(token in callback for token in (
+                "_page:", "page:", "platp:", "subp:", "api_page:", "api_link_page:",
+                "usrsearch_page:", "match_report:", "admin_products_page:",
+            ))
+            if is_navigation or is_pagination_callback:
+                button["style"] = "primary"
+    return kb
+
 def send(cid, text, kb=None, bottom=False):
     lang = user_lang(str(cid))
     text = tr_text(text, lang)
-    kb = _full_width_inline_keyboard(tr_keyboard(kb, lang))
+    kb = _style_navigation_buttons(_full_width_inline_keyboard(tr_keyboard(kb, lang)))
     d = {"chat_id": cid, "text": text, "parse_mode": "HTML"}
     if kb: d["reply_markup"] = {"inline_keyboard": kb}
     if bottom: d["reply_markup"] = customer_bottom_keyboard(str(cid))
@@ -2889,7 +2918,7 @@ def edit(cid, mid, text, kb=None):
     # scrolling through newer/older conversation messages.
     lang = user_lang(str(cid))
     text = tr_text(text, lang)
-    kb = _full_width_inline_keyboard(tr_keyboard(kb, lang))
+    kb = _style_navigation_buttons(_full_width_inline_keyboard(tr_keyboard(kb, lang)))
     d = {"chat_id": cid, "text": text, "parse_mode": "HTML"}
     if kb is not None: d["reply_markup"] = {"inline_keyboard": kb}
     sent = tg("sendMessage", d)
@@ -5299,7 +5328,7 @@ def handle_cb(uid, cid, mid, data):
         back_page = int(st.get("page", 0) or 0) if st.get("step") == "service_search_results" else 0
         save_state(uid, {"step":"service_search_results","query":str(st.get("query",""))[:100],"page":back_page})
         shown_price = wallet_money(service_unit_price(service, user_currency(uid)), user_currency(uid))
-        buy_label = f"🛒 اطلب الآن • {shown_price}/1000" if user_lang(uid) != "en" else f"🛒 Order now • {shown_price}/1000"
+        buy_label = f"🛒 اطلب الآن • {shown_price}" if user_lang(uid) != "en" else f"🛒 Order now • {shown_price}"
         back_label = "⬅ نتائج البحث" if user_lang(uid) != "en" else "⬅ Search results"
         edit(cid, mid, service_card(service, uid), [
             [{"text":buy_label,"style":"success","callback_data":f"buy:{sid}"}],
@@ -5397,7 +5426,7 @@ def handle_cb(uid, cid, mid, data):
         if not s or s.get("hidden") or is_sub_hidden(s["platform"], s.get("sub", "")): return
         key = __import__("hashlib").sha1((str(s["platform"]) + "\0" + str(s.get("sub", ""))).encode("utf-8")).hexdigest()[:12]
         shown_price = wallet_money(service_unit_price(s, user_currency(uid)), user_currency(uid))
-        buy_label = f"🛒 اطلب الآن • {shown_price}/1000" if user_lang(uid) != "en" else f"🛒 Order now • {shown_price}/1000"
+        buy_label = f"🛒 اطلب الآن • {shown_price}" if user_lang(uid) != "en" else f"🛒 Order now • {shown_price}"
         back_label = "⬅ رجوع" if user_lang(uid) != "en" else "⬅ Back"
         edit(cid, mid, service_card(s, uid), [
             [{"text": buy_label, "style": "success", "callback_data": f"buy:{sid}"}],
