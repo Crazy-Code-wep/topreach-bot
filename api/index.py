@@ -5603,7 +5603,8 @@ def handle_cb(uid, cid, mid, data):
         key = __import__("hashlib").sha1((str(pl) + "\0" + str(sub)).encode("utf-8")).hexdigest()[:12]
         for item in chunk:
             shown_price = wallet_money(service_unit_price(item, user_currency(uid)), user_currency(uid))
-            kb.append([{"text": f"{plat_emoji(pl)} {esc(item['name'])} - {esc(shown_price)} / 1000", "callback_data": f"servp:{item['id']}|{page}"}])
+            shown_name = provider_display_name(item, user_lang(uid))
+            kb.append([{"text": f"{plat_emoji(pl)} {esc(shown_name)} - {esc(shown_price)} / 1000", "callback_data": f"servp:{item['id']}|{page}"}])
 
         if total_pages > 1:
             nav = []
@@ -5614,8 +5615,14 @@ def handle_cb(uid, cid, mid, data):
                 nav.append({"text": "التالي ➡", "callback_data": f"subp:{key}:{page + 1}"})
             kb.append(nav)
 
-        kb.append([{"text": "⬅ الأقسام", "callback_data": f"plat:{pl}"}])
-        edit(cid, mid, f"📂 <b>{esc(pl)} - {esc(sub)}</b>\nعدد الخدمات: {len(servs)}\nالصفحة: {page + 1}/{total_pages}", kb)
+        kb.append([{"text": "⬅ Categories" if user_lang(uid) == "en" else "⬅ الأقسام", "callback_data": f"plat:{pl}"}])
+        representative = next((x for x in servs if str(x.get("sub", "")) == str(sub)), {})
+        shown_sub = provider_display_sub(representative, user_lang(uid)) if representative else tr_text(sub, user_lang(uid))
+        if user_lang(uid) == "en":
+            section_body = f"📂 <b>{esc(tr_text(ar_platform(pl), 'en'))} - {esc(shown_sub)}</b>\nServices: {len(servs)}\nPage: {page + 1}/{total_pages}"
+        else:
+            section_body = f"📂 <b>{esc(ar_platform(pl))} - {esc(shown_sub)}</b>\nعدد الخدمات: {len(servs)}\nالصفحة: {page + 1}/{total_pages}"
+        edit(cid, mid, section_body, kb)
     elif data.startswith("servp:") or data.startswith("serv:"):
         if data.startswith("servp:"):
             try: sid, page_txt = data[6:].rsplit("|", 1); page = max(0, int(page_txt))
@@ -5962,7 +5969,13 @@ def handle_text(uid, cid, text):
         send(cid, user_api_text(uid), user_api_kb(uid)); return
     if text in ("🆘 الدعم", "الدعم", "🆘 Support", "Support"):
         save_state(uid, {"step":"ai_support"})
-        send(cid, "🤖 <b>أهلًا بيك في دعم TopReach الذكي</b>\n\nاكتب سؤالك أو المشكلة اللي بتواجهك، وهحاول أساعدك. لو احتجت تدخل بشري تقدر تتواصل مع " + support_link() + ".\n\nلإنهاء المحادثة اضغط الزر بالأسفل أو اكتب /start.", [[{"text":"⏹ إنهاء المحادثة","callback_data":"ai_support_end"}]])
+        if user_lang(uid) == "en":
+            support_text = "🤖 <b>Welcome to TopReach AI Support</b>\n\nType your question or describe the issue you're experiencing, and I'll do my best to help. If you need human assistance, contact " + support_link() + ".\n\nTo end the conversation, press the button below or type /start."
+            support_button = "⏹ End conversation"
+        else:
+            support_text = "🤖 <b>أهلًا بيك في دعم TopReach الذكي</b>\n\nاكتب سؤالك أو المشكلة اللي بتواجهك، وهحاول أساعدك. لو احتجت تدخل بشري تقدر تتواصل مع " + support_link() + ".\n\nلإنهاء المحادثة اضغط الزر بالأسفل أو اكتب /start."
+            support_button = "⏹ إنهاء المحادثة"
+        send(cid, support_text, [[{"text":support_button,"callback_data":"ai_support_end"}]])
         return
     st = get_state(uid); step = st.get("step")
     if step == "ai_support":
