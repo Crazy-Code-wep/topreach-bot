@@ -3527,7 +3527,7 @@ def customer_service_search_page(uid, cid, query, page=0, edit_mid=None):
     kb = []
     for item in services[page * page_size:(page + 1) * page_size]:
         shown_price = wallet_money(service_unit_price(item, user_currency(uid)), user_currency(uid))
-        kb.append([{"text": f"{plat_emoji(item.get('platform', ''))} {str(item.get('name', 'خدمة'))[:45]} - {shown_price}/1000",
+        kb.append([{"text": f"{plat_emoji(item.get('platform', ''))} {provider_display_name(item, user_lang(uid))[:45]} - {shown_price}/1000",
                    "callback_data": f"usrsearch_serv:{item.get('id')}"}])
     if total_pages > 1:
         nav = []
@@ -3548,34 +3548,76 @@ def customer_service_search_page(uid, cid, query, page=0, edit_mid=None):
     else:
         edit(cid, edit_mid, body, kb)
 
-def customer_subs_page(pl, page=0):
-    """Paginate a platform's customer-facing subcategories."""
+def provider_display_sub(item, lang="ar"):
+    """Return a localized label without changing stored category/callback keys."""
+    if lang != "en" or item.get("supplier") != "smmxserver":
+        return str(item.get("sub") or "خدمات متنوعة")
+    raw_name = str(item.get("supplier_provider_name") or item.get("name") or "")
+    raw_category = str(item.get("supplier_provider_category") or "")
+    raw_type = str(item.get("provider_type") or "")
+    hay = unicodedata.normalize("NFKC", " ".join((raw_name, raw_category, raw_type))).lower()
+    labels = (
+        (("followers", "follower", "subscribers", "subscriber"), "Followers"),
+        (("likes", "like", "reactions", "reaction"), "Likes & Reactions"),
+        (("views", "view"), "Views"),
+        (("comments", "comment"), "Comments"),
+        (("shares", "share"), "Shares"),
+        (("members", "member"), "Members"),
+        (("live stream", "livestream", "live viewers"), "Live Streaming"),
+        (("website traffic", "web traffic", "site traffic"), "Website Traffic"),
+        (("reviews", "review"), "Reviews"),
+        (("downloads", "download"), "Downloads"),
+        (("watch time",), "Watch Time"),
+        (("stories", "story"), "Story Views"),
+        (("saves", "save"), "Saves"),
+        (("votes", "vote"), "Votes"),
+    )
+    for words, label in labels:
+        if any(word in hay for word in words):
+            return label
+    candidate = raw_category
+    if "|" in candidate:
+        candidate = candidate.split("|", 1)[1].strip()
+    if not candidate or candidate.lower() in ("default", "services", "other", "others"):
+        candidate = raw_type if raw_type and raw_type.lower() != "default" else ""
+    return candidate[:40] if candidate else "Other Services"
+
+
+def provider_display_name(item, lang="ar"):
+    if lang == "en" and item.get("supplier") == "smmxserver":
+        return str(item.get("supplier_provider_name") or item.get("name") or "Service")
+    return str(item.get("name") or "خدمة")
+
+
+def customer_subs_page(pl, page=0, uid=None):
+    """Paginated localized subcategories; callback keys remain based on stored values."""
+    lang = user_lang(uid) if uid is not None else "ar"
     counts = {}
+    labels = {}
     hidden_subs = set(get_hidden_subs())
     for item in get_services():
         if item.get("platform") == pl and not item.get("hidden"):
             sub_name = item.get("sub", "")
             if sub_name and f"{pl}|{sub_name}" not in hidden_subs:
                 counts[sub_name] = counts.get(sub_name, 0) + 1
-
+                labels[sub_name] = provider_display_sub(item, lang)
     items = list(counts.items())
     per_page = 8
     total_pages = max(1, (len(items) + per_page - 1) // per_page)
     page = max(0, min(int(page), total_pages - 1))
     kb = []
     for sub, cnt in items[page * per_page:(page + 1) * per_page]:
-        key = __import__("hashlib").sha1((str(pl) + "\0" + str(sub)).encode("utf-8")).hexdigest()[:12]
-        kb.append([{"text": f"📂 {esc(sub)} ({cnt})", "callback_data": f"subk:{key}"}])
-
+        key = __import__("hashlib").sha1((str(pl) + "\\0" + str(sub)).encode("utf-8")).hexdigest()[:12]
+        kb.append([{"text": f"📂 {esc(labels.get(sub, sub))} ({cnt})", "callback_data": f"subk:{key}"}])
     if total_pages > 1:
         nav = []
         if page > 0:
-            nav.append({"text": "⬅ السابق", "callback_data": f"platp:{pl}:{page - 1}"})
+            nav.append({"text": "⬅ Previous" if lang == "en" else "⬅ السابق", "callback_data": f"platp:{pl}:{page - 1}"})
         nav.append({"text": f"{page + 1}/{total_pages}", "callback_data": f"platp:{pl}:0"})
         if page < total_pages - 1:
-            nav.append({"text": "التالي ➡", "callback_data": f"platp:{pl}:{page + 1}"})
+            nav.append({"text": "Next ➡" if lang == "en" else "التالي ➡", "callback_data": f"platp:{pl}:{page + 1}"})
         kb.append(nav)
-    kb.append([{"text": "⬅ المنصات", "callback_data": "menu_services"}])
+    kb.append([{"text": "⬅ Platforms" if lang == "en" else "⬅ المنصات", "callback_data": "menu_services"}])
     return kb, page, total_pages, len(items)
 
 
@@ -5507,14 +5549,14 @@ def handle_cb(uid, cid, mid, data):
             page = max(0, int(page_txt))
         except:
             edit(cid, mid, "تعذر فتح صفحة الأقسام."); return
-        kb, page, total_pages, total_subs = customer_subs_page(pl, page)
+        kb, page, total_pages, total_subs = customer_subs_page(pl, page, uid)
         if total_subs == 0:
             edit(cid, mid, "مفيش أقسام في المنصة دي.", [[{"text": "⬅ المنصات", "callback_data": "menu_services"}]])
             return
         edit(cid, mid, f"{plat_emoji(pl)} <b>{esc(pl)} - اختر القسم:</b>\nالصفحة: {page + 1}/{total_pages}", kb)
     elif data.startswith("plat:"):
         pl = data[5:]
-        kb, page, total_pages, total_subs = customer_subs_page(pl, 0)
+        kb, page, total_pages, total_subs = customer_subs_page(pl, 0, uid)
         if total_subs == 0:
             edit(cid, mid, "مفيش أقسام في المنصة دي.", [[{"text": "⬅ المنصات", "callback_data": "menu_services"}]])
             return
