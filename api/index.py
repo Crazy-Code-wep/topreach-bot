@@ -3374,6 +3374,27 @@ def service_card(s, uid=None):
     average_time = format_average_time(s.get("average_time"))
     average_time_line = f"⏱ <b>متوسط وقت التنفيذ:</b> {esc(average_time)}\n" if average_time else ""
     queue_note = ("⏳ <b>Estimated completion time:</b> 24–72 hours, depending on order volume and your position in the queue." if user_lang(uid) == "en" else "⏳ <b>مدة تنفيذ الطلب:</b> قد تستغرق عملية التنفيذ من 24 إلى 72 ساعة حتى الاكتمال، وذلك حسب ضغط الطلبات وموقع طلبك في قائمة الانتظار.")
+    if user_lang(uid) == "en":
+        shown_name = provider_display_name(s, "en")
+        shown_platform = str(s.get("platform") or "Other")
+        shown_sub = provider_display_sub(s, "en")
+        average_time_line = f"⏱ <b>Average start time:</b> {esc(average_time)}\\n" if average_time else ""
+        code_line = f"🆔 <b>Service code:</b> <code>{esc(service_code)}</code>\\n" if verified_provider_code else ""
+        return (
+            f"━━━━━━━━━━━━━━\\n{plat_emoji(s['platform'])} <b>{esc(shown_name)}</b>\\n━━━━━━━━━━━━━━\\n\\n"
+            f"{code_line}📱 <b>Platform:</b> {esc(shown_platform)}\\n"
+            f"📂 <b>Category:</b> {esc(shown_sub)}\\n"
+            f"💰 <b>Price per 1,000:</b> {esc(shown_price)}\\n"
+            f"📊 <b>Limits:</b> {esc(s.get('min', 1))} – {esc(s.get('max', 100000))}\\n"
+            f"{average_time_line}\\n{queue_note}\\n\\n"
+            f"📝 <b>Description:</b>\\n{esc(desc or 'Service available through TopReach.')}\\n\\n"
+            "⚠ Please make sure the link is correct before ordering.\\n\\n"
+            "📌 <b>Important notes:</b>\\n"
+            "• Do not place another order for the same link until the current order is completed.\\n"
+            "• Contact our support team if you experience any issues.\\n"
+            "• Private accounts or links cannot be processed and may not be eligible for refunds.\\n\\n"
+            f"For help, contact {support_link()}."
+        )
     return f"━━━━━━━━━━━━━━\n{plat_emoji(s['platform'])} <b>{esc(s['name'])}</b>\n━━━━━━━━━━━━━━\n\n{code_line}📱 <b>المنصة:</b> {esc(ar_platform(s['platform']))}\n📂 <b>القسم:</b> {esc(s.get('sub', ''))}\n💰 <b>السعر لكل 1000:</b> {esc(shown_price)}\n📊 <b>الحد:</b> من {esc(s.get('min', 1))} لـ {esc(s.get('max', 100000))}\n{average_time_line}\n\n{queue_note}\n\n📝 <b>الوصف:</b>\n{esc(desc or "خدمة تزويد متاحة عبر TopReach.")}\n\n⚠ تأكد من صحة الرابط قبل الطلب.\n\n📌 <b>ملاحظات هامة:</b>\n• لا تقم بتقديم طلب آخر على نفس الرابط حتى يتم إكمال الطلب الحالي بالكامل.\n• إذا واجهت أي مشاكل، يرجى الاتصال بفريق الدعم لدينا للحصول على المساعدة.\n• لا تطلب محتوىً لحسابات خاصة أو روابط خاصة. لن تتم معالجة طلبات المحتوى الخاص، وقد لا تكون مؤهلة للاسترداد.\n\nلأي استفسار، يُرجى التواصل مع {support_link()}."
 @log_slow("platform_menu_build")
 def plats_kb(prefix="plat:"):
