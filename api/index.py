@@ -5557,9 +5557,14 @@ def handle_cb(uid, cid, mid, data):
             edit(cid, mid, "✅ اتصال Binance API ناجح. عدد السجلات: <code>" + str(len(rows)) + "</code>. لم يتم فحص طلب أو إضافة رصيد.",
                  [[{"text":"⬅ إعدادات Binance API","callback_data":"admin_binance_credentials"}]])
         except Exception as exc:
-            print("[BINANCE_ADMIN_TEST] " + type(exc).__name__, flush=True)
-            edit(cid, mid, "❌ فشل الاتصال. راجع المفتاحين وصلاحية القراءة في Binance.",
-                 [[{"text":"⬅ إعدادات Binance API","callback_data":"admin_binance_credentials"}]])
+            # Surface only Binance's sanitized error code/message; never log credentials or signatures.
+            detail = str(exc).replace("\\n", " ").replace("\\r", " ")[:220]
+            print("[BINANCE_ADMIN_TEST] " + type(exc).__name__ + ": " + detail, flush=True)
+            edit(cid, mid, "❌ فشل الاتصال بـ Binance API.\\n\\n"
+                 + "تفاصيل الخطأ: <code>" + esc(detail) + "</code>\\n\\n"
+                 + "لم يتم فحص أي طلب ولم تتم إضافة أي رصيد.",
+                 [[{"text":"🔁 إعادة الاختبار","callback_data":"binance_cred_test"}],
+                  [{"text":"⬅ إعدادات Binance API","callback_data":"admin_binance_credentials"}]])
         return
     if data == "admin_payments":
         if not is_admin(uid):
