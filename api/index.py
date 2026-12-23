@@ -135,7 +135,7 @@ def db_export_all():
                         value = json.loads(value)
                     except (TypeError, ValueError):
                         pass
-                if key == "topreach:restore_draft":
+                if key == "topreach:restore_draft" or key.startswith("topreach:secret:"):
                     continue
                 exported[key] = value
                 if len(exported) > 20000:
@@ -155,7 +155,7 @@ def _restore_scan_keys():
         cursor, keys = _db_backend_scan(cursor=cursor, count=100)
         for key in keys or []:
             key = key.decode("utf-8") if isinstance(key, bytes) else str(key)
-            if key != "topreach:restore_draft":
+            if key != "topreach:restore_draft" and not key.startswith("topreach:secret:"):
                 found.append(key)
                 if len(found) > 20000:
                     raise ValueError("Current database contains too many keys.")
@@ -1940,12 +1940,20 @@ def save_payment_cfg(cfg):
         raise ValueError("Invalid payment configuration")
     db_set("topreach:payments:config", cfg)
 
+def binance_api_credentials():
+    api_key = str(db_get("topreach:secret:binance_api_key", "") or "").strip() or os.environ.get("BINANCE_API_KEY", "").strip()
+    api_secret = str(db_get("topreach:secret:binance_api_secret", "") or "").strip() or os.environ.get("BINANCE_API_SECRET", "").strip()
+    return api_key, api_secret
+
+def binance_api_credentials_status():
+    api_key, api_secret = binance_api_credentials()
+    return bool(api_key), bool(api_secret)
+
 def binance_pay_signed_history():
-    api_key = os.environ.get("BINANCE_API_KEY", "").strip()
-    api_secret = os.environ.get("BINANCE_API_SECRET", "").strip()
-    missing = [name for name, value in (("BINANCE_API_KEY", api_key), ("BINANCE_API_SECRET", api_secret)) if not value]
+    api_key, api_secret = binance_api_credentials()
+    missing = [name for name, value in (("API Key", api_key), ("Secret Key", api_secret)) if not value]
     if missing:
-        raise RuntimeError("Missing Binance environment variable(s): " + ", ".join(missing) + ".")
+        raise RuntimeError("Missing Binance credential(s): " + ", ".join(missing) + ".")
     params = {"timestamp": int(time.time() * 1000), "recvWindow": 60000, "limit": 100}
     query = requests.compat.urlencode(params)
     signature = hmac.new(api_secret.encode("utf-8"), query.encode("utf-8"), hashlib.sha256).hexdigest()
@@ -5303,17 +5311,14 @@ def handle(upd):
                 send(cid, "❌ الأمر ده متاح للأدمن الرئيسي فقط.")
             else:
                 # Safe runtime diagnostics: never print or return credential values.
-                api_key = os.environ.get("BINANCE_API_KEY", "").strip()
-                api_secret = os.environ.get("BINANCE_API_SECRET", "").strip()
-                binance_names = sorted(name for name in os.environ if "BINANCE" in name.upper())
+                key_present, secret_present = binance_api_credentials_status()
                 diag = (
                     "🔎 <b>Binance Runtime Diagnostics</b>\\n"
                     + "VERCEL_ENV: <code>" + esc(os.environ.get("VERCEL_ENV") or "unset") + "</code>\\n"
                     + "VERCEL_URL: <code>" + esc(os.environ.get("VERCEL_URL") or "unset") + "</code>\\n"
                     + "GIT_COMMIT: <code>" + esc((os.environ.get("VERCEL_GIT_COMMIT_SHA") or "unset")[:12]) + "</code>\\n"
-                    + "BINANCE_API_KEY present: <code>" + ("YES" if api_key else "NO") + "</code> (length " + str(len(api_key)) + ")\\n"
-                    + "BINANCE_API_SECRET present: <code>" + ("YES" if api_secret else "NO") + "</code> (length " + str(len(api_secret)) + ")\\n"
-                    + "BINANCE env names: <code>" + esc(", ".join(binance_names) or "none") + "</code>\\n\\n"
+                    + "Binance API Key present: <code>" + ("YES" if key_present else "NO") + "</code>\\n"
+                    + "Binance Secret Key present: <code>" + ("YES" if secret_present else "NO") + "</code>\\n\\n"
                 )
                 try:
                     history = binance_pay_signed_history()
@@ -5396,6 +5401,7 @@ def admin_panel(cid):
     if is_admin(uid):
         kb.append([{"text": "🔌 إدارة المورد و API", "callback_data": "admin_api"}])
         kb.append([{"text": "💳 إعدادات الدفع", "callback_data": "admin_payments"}])
+        kb.append([{"text": "🟡 إعدادات Binance API", "callback_data": "admin_binance_credentials"}])
         kb.append([{"text": "🔑 مستخدمو API", "callback_data": "admin_api_users"}])
         kb.append([{"text": "📊 الأرباح والتقارير", "callback_data": "admin_profit"}])
     if is_admin(uid):
@@ -5523,6 +5529,38 @@ def handle_cb(uid, cid, mid, data):
             else:
                 edit(cid, mid, "❌ تم إلغاء الرسالة الجماعية قبل إرسالها.")
             return
+    if data == "admin_binance_credentials":
+        if not is_admin(uid):
+            edit(cid, mid, "❌ إعدادات Binance API متاحة للأدمن الرئيسي فقط."); return
+        key_ok, secret_ok = binance_api_credentials_status()
+        edit(cid, mid, "🟡 <b>إعدادات Binance API</b>\\n\\n"
+             + "API Key: " + ("✅ محفوظ" if key_ok else "❌ غير محفوظ") + "\\n"
+             + "Secret Key: " + ("✅ محفوظ" if secret_ok else "❌ غير محفوظ") + "\\n\\n"
+             + "🔒 المفاتيح لا تظهر بعد حفظها، ولا تدخل في النسخ الاحتياطية. استخدم صلاحية القراءة فقط ولا تفعّل السحب.",
+             [[{"text":"✏️ إدخال / تغيير API Key","callback_data":"binance_cred_key"}],
+              [{"text":"✏️ إدخال / تغيير Secret Key","callback_data":"binance_cred_secret"}],
+              [{"text":"🧪 اختبار الاتصال","callback_data":"binance_cred_test"}],
+              [{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}]])
+        return
+    if data in ("binance_cred_key", "binance_cred_secret"):
+        if not is_admin(uid):
+            edit(cid, mid, "❌ الإعداد متاح للأدمن الرئيسي فقط."); return
+        field = "key" if data == "binance_cred_key" else "secret"
+        save_state(uid, {"step":"binance_credential_input", "field":field})
+        edit(cid, mid, "ابعت " + ("API Key" if field == "key" else "Secret Key") + " في رسالة خاصة هنا.\\nلن أعرض المفتاح بعد الحفظ.")
+        return
+    if data == "binance_cred_test":
+        if not is_admin(uid):
+            edit(cid, mid, "❌ الاختبار متاح للأدمن الرئيسي فقط."); return
+        try:
+            rows = binance_pay_signed_history()
+            edit(cid, mid, "✅ اتصال Binance API ناجح. عدد السجلات: <code>" + str(len(rows)) + "</code>. لم يتم فحص طلب أو إضافة رصيد.",
+                 [[{"text":"⬅ إعدادات Binance API","callback_data":"admin_binance_credentials"}]])
+        except Exception as exc:
+            print("[BINANCE_ADMIN_TEST] " + type(exc).__name__, flush=True)
+            edit(cid, mid, "❌ فشل الاتصال. راجع المفتاحين وصلاحية القراءة في Binance.",
+                 [[{"text":"⬅ إعدادات Binance API","callback_data":"admin_binance_credentials"}]])
+        return
     if data == "admin_payments":
         if not is_admin(uid):
             edit(cid, mid, "❌ إعدادات الدفع متاحة للأدمن الرئيسي فقط."); return
@@ -5563,14 +5601,14 @@ def handle_cb(uid, cid, mid, data):
         # Refresh the persistent reply keyboard in the selected language.
         send(cid, "🌐 اللغة / Language", bottom=True)
         return
-    adm = ("admin_", "ao_filter:", "cat_view:", "cat_toggle:", "cat_del:", "cat_rename:", "cat_emoji:", "cat_add_new", "ao_ok:", "ao_no:", "mplat:", "mserv:", "mdel:", "medit_", "at_ok:", "at_no:", "del:", "sub_toggle:", "svc_toggle:", "svc_input:", "mod_", "admin_mods", "ao_view:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_profit", "admin_api", "api_", "admin_api_users", "admin_payments", "payment_set_binance_uid", "api_user_toggle:", "db_backup", "db_restore_start", "db_restore_confirm", "db_restore_cancel")
+    adm = ("admin_", "ao_filter:", "cat_view:", "cat_toggle:", "cat_del:", "cat_rename:", "cat_emoji:", "cat_add_new", "ao_ok:", "ao_no:", "mplat:", "mserv:", "mdel:", "medit_", "at_ok:", "at_no:", "del:", "sub_toggle:", "svc_toggle:", "svc_input:", "mod_", "admin_mods", "ao_view:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_profit", "admin_api", "api_", "admin_api_users", "admin_payments", "admin_binance_credentials", "binance_cred_key", "binance_cred_secret", "binance_cred_test", "payment_set_binance_uid", "api_user_toggle:", "db_backup", "db_restore_start", "db_restore_confirm", "db_restore_cancel")
     if data.startswith(adm) and data not in ("api_status", "api_generate"):
         # Supplier API credentials, FX settings, imports, and provider mode are owner-only.
         # Keep customer-facing API key callbacks available to the account owner.
         customer_api_callbacks = ("api_show", "api_hide", "api_rotate_confirm", "api_rotate_yes", "api_rotate_no")
         if data.startswith("api_") and data not in customer_api_callbacks and not is_admin(uid):
             edit(cid, mid, "❌ إعدادات المورد متاحة لمالك البوت فقط."); return
-        if data.startswith(("mod_", "admin_mods", "admin_wipe", "admin_cleanup", "admin_profit", "admin_api", "admin_payments", "payment_set_binance_uid", "api_user_toggle:", "db_backup", "db_restore_start", "db_restore_confirm", "db_restore_cancel")) and not is_admin(uid):
+        if data.startswith(("mod_", "admin_mods", "admin_wipe", "admin_cleanup", "admin_profit", "admin_api", "admin_payments", "admin_binance_credentials", "binance_cred_key", "binance_cred_secret", "binance_cred_test", "payment_set_binance_uid", "api_user_toggle:", "db_backup", "db_restore_start", "db_restore_confirm", "db_restore_cancel")) and not is_admin(uid):
             edit(cid, mid, "❌ انت مش أدمن."); return
         if data.startswith(("ao_ok:", "ao_no:", "ao_view:", "ao_filter:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_orders")) and not has_perm(uid, "orders"):
             edit(cid, mid, "❌ ماعندكش صلاحية الطلبات."); return
@@ -6925,6 +6963,33 @@ def handle_text(uid, cid, text):
             else:
                 send(cid, "❌ انت مش أدمن.")
             return
+    if get_state(uid).get("step") == "binance_credential_input":
+        if not is_admin(uid):
+            clear_state(uid); send(cid, "❌ الإعداد متاح للأدمن الرئيسي فقط."); return
+        st = get_state(uid)
+        value = text.strip()
+        field = st.get("field")
+        if not value or len(value) > 512 or any(ord(ch) < 32 for ch in value):
+            send(cid, "❌ القيمة غير صالحة. ابعت المفتاح مرة تانية."); return
+        db_key = "topreach:secret:binance_api_key" if field == "key" else "topreach:secret:binance_api_secret" if field == "secret" else None
+        if not db_key:
+            clear_state(uid); send(cid, "❌ انتهت جلسة الإعداد. ابدأ من لوحة الأدمن."); return
+        try:
+            db_set_strict(db_key, value)
+            stored = str(db_get(db_key, "") or "")
+            if not hmac.compare_digest(stored, value):
+                raise RuntimeError("Credential persistence verification failed.")
+            clear_state(uid)
+            key_ok, secret_ok = binance_api_credentials_status()
+            send(cid, "✅ تم حفظ المفتاح والتحقق من تخزينه.\\n"
+                 + "API Key: " + ("محفوظ" if key_ok else "غير محفوظ") + "\\n"
+                 + "Secret Key: " + ("محفوظ" if secret_ok else "غير محفوظ")
+                 + "\\nبعد إدخال المفتاحين اضغط «اختبار الاتصال».",
+                 [[{"text":"🟡 إعدادات Binance API","callback_data":"admin_binance_credentials"}]])
+        except Exception as exc:
+            print("[BINANCE_CREDENTIAL_SAVE] " + type(exc).__name__, flush=True)
+            send(cid, "❌ تعذر حفظ المفتاح في قاعدة البيانات. تأكد من اتصال Redis وحاول مرة أخرى.")
+        return
     if get_state(uid).get("step") == "payment_binance_uid":
         if not is_admin(uid):
             clear_state(uid); send(cid, "❌ الإعداد متاح للأدمن الرئيسي فقط."); return
