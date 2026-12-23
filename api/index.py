@@ -5138,7 +5138,7 @@ def telegram_status():
                 # Use the stable production alias, not a one-off deployment hostname.
                 # Only the production deployment built from main may change Telegram's webhook.
                 registered_webhook = str(info.get("url", "")).strip().lower()
-                target_host = "topreach-lysakyswj-hmanany2021-1993.vercel.app"
+                target_host = (os.environ.get("VERCEL_URL") or "topreach-bot.vercel.app").strip().lower()
                 is_production_main = (
                     os.environ.get("VERCEL_ENV", "").strip().lower() == "production"
                     and os.environ.get("VERCEL_GIT_COMMIT_REF", "").strip() == "main"
