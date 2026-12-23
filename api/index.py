@@ -5306,6 +5306,45 @@ def handle(upd):
             else:
                 send(cid,"وصلت الصورة. لرفع إثبات Binance، ابدأ طلب الشحن أولًا من زر شحن الرصيد.")
             return
+        if text.strip() == "/netcheck":
+            if not is_admin(uid):
+                send(cid, "❌ الأمر ده متاح للأدمن الرئيسي فقط.")
+            else:
+                # Network-only diagnostics: no Binance request and no credential access.
+                region = os.environ.get("VERCEL_REGION") or "not exposed"
+                deployment = os.environ.get("VERCEL_URL") or "unset"
+                try:
+                    ip_response = requests.get("https://api.ipify.org?format=json", timeout=(4, 8))
+                    ip_response.raise_for_status()
+                    egress_ip = str(ip_response.json().get("ip") or "")
+                    if not re.fullmatch(r"[0-9a-fA-F:.]{3,45}", egress_ip):
+                        raise RuntimeError("Unexpected public-IP response")
+                    geo_response = requests.get("https://ipapi.co/" + egress_ip + "/json/", timeout=(4, 8))
+                    geo_response.raise_for_status()
+                    geo = geo_response.json()
+                    country = str(geo.get("country_name") or "unknown")
+                    country_code = str(geo.get("country_code") or "unknown")
+                    city = str(geo.get("city") or "unknown")
+                    org = str(geo.get("org") or "unknown")
+                    send(cid,
+                        "🌐 <b>TopReach Server Network Diagnostics</b>\\n"
+                        + "VERCEL_ENV: <code>" + esc(os.environ.get("VERCEL_ENV") or "unset") + "</code>\\n"
+                        + "VERCEL_REGION: <code>" + esc(region) + "</code>\\n"
+                        + "VERCEL_URL: <code>" + esc(deployment) + "</code>\\n"
+                        + "Outbound public IP: <code>" + esc(egress_ip) + "</code>\\n"
+                        + "Detected country: <code>" + esc(country) + " (" + esc(country_code) + ")</code>\\n"
+                        + "Detected city: <code>" + esc(city) + "</code>\\n"
+                        + "Network/ISP: <code>" + esc(org)[:120] + "</code>\\n\\n"
+                        + "ده فحص شبكة فقط؛ لم يتم الاتصال بـ Binance ولم يتم الوصول للمفاتيح أو تعديلها."
+                    )
+                except Exception as exc:
+                    send(cid,
+                        "❌ تعذر استخراج بيانات شبكة السيرفر.\\n"
+                        + "VERCEL_REGION: <code>" + esc(region) + "</code>\\n"
+                        + "VERCEL_URL: <code>" + esc(deployment) + "</code>\\n"
+                        + "Error: <code>" + esc(type(exc).__name__ + ": " + str(exc)[:160]) + "</code>"
+                    )
+            return
         if text.strip() == "/binancecheck":
             if not is_admin(uid):
                 send(cid, "❌ الأمر ده متاح للأدمن الرئيسي فقط.")
