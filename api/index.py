@@ -1943,8 +1943,9 @@ def save_payment_cfg(cfg):
 def binance_pay_signed_history():
     api_key = os.environ.get("BINANCE_API_KEY", "").strip()
     api_secret = os.environ.get("BINANCE_API_SECRET", "").strip()
-    if not api_key or not api_secret:
-        raise RuntimeError("Missing Binance API credentials (BINANCE_API_KEY / BINANCE_API_SECRET).")
+    missing = [name for name, value in (("BINANCE_API_KEY", api_key), ("BINANCE_API_SECRET", api_secret)) if not value]
+    if missing:
+        raise RuntimeError("Missing Binance environment variable(s): " + ", ".join(missing) + ".")
     params = {"timestamp": int(time.time() * 1000), "recvWindow": 60000, "limit": 100}
     query = requests.compat.urlencode(params)
     signature = hmac.new(api_secret.encode("utf-8"), query.encode("utf-8"), hashlib.sha256).hexdigest()
