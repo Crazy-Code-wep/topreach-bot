@@ -2022,19 +2022,26 @@ def sha7nawy_webhook():
         or str(row.get("phone") or "")!=number):
         return jsonify({"ok":False,"error":"transaction_mismatch"}),409
     if event=="transaction.completed" and status=="completed":
+        # Gateway retries must be idempotent after a successful credit.
+        if str(row.get("status") or "").lower() in ("done", "completed"):
+            return jsonify({"ok":True,"status":"already_processed"}),200
         try: result=process_topup_admin(row.get("no"),"done")
         except Exception:
             print("[SHA7NAWY_WEBHOOK] credit processing failed",flush=True)
             return jsonify({"ok":False,"error":"credit_processing_failed"}),503
         if result.get("ok"):
             lang=user_lang(str(row["uid"]))
-            msg=(f"✅ تم شحن محفظتك بمبلغ {amount:.0f} جنيه عبر شحناوي بنجاح."
-                 if lang!="en" else f"✅ Your wallet has been credited with EGP {amount:.0f} via Sha7nawy.")
+            msg=(f"✅ تم شحن محفظتك بمبلغ {amount:.0f} جنيه بنجاح."
+                 if lang!="en" else f"✅ Your wallet has been credited with EGP {amount:.0f}.")
             send(str(row["uid"]),msg)
             return jsonify({"ok":True,"status":"credited"}),200
         if result.get("code")=="already_processed": return jsonify({"ok":True,"status":"already_processed"}),200
         return jsonify({"ok":False,"error":str(result.get("code") or "credit_failed")}),503
     if event=="transaction.rejected" and status=="rejected":
+        # The first rejection removes the item from the pending queue.
+        # A repeated webhook for the same rejected top-up is still successful.
+        if str(row.get("status") or "").lower() in ("rejected", "declined", "cancelled"):
+            return jsonify({"ok":True,"status":"already_processed"}),200
         try: result=process_topup_admin(row.get("no"),"rejected")
         except Exception: return jsonify({"ok":False,"error":"rejection_processing_failed"}),503
         if result.get("ok"):
