@@ -708,12 +708,13 @@ def egypt_topup_unavailable_text():
     return "وسائل Vodafone Cash وEtisalat Cash متاحة للحسابات المصرية بعد التحقق من الدولة. افتح إعداد الدولة أولًا؛ لن نعرض وسائل دفع محلية لحساب غير موثّق."
 def currency_fx_rate():
     cfg = supplier_cfg()
-    # Customer currency conversion uses the unmarked market rate.
-    # Supplier USD costs continue using usd_egp (market rate + EGP 2).
+    # Customer-facing EGP/USD conversions use the live market source rate
+    # plus a fixed EGP 1 buffer, as requested. Keep the stored source rate
+    # untouched so supplier cost calculations and source auditing stay separate.
     key = "usd_egp_market_rate" if cfg.get("usd_egp_auto") else "usd_egp"
-    try: rate = float(cfg.get(key, 0) or 0)
-    except (TypeError, ValueError): rate = 0.0
-    return rate if rate > 0 else 0.0
+    try: market_rate = float(cfg.get(key, 0) or 0)
+    except (TypeError, ValueError): market_rate = 0.0
+    return round(market_rate + 1.0, 6) if market_rate > 0 else 0.0
 def amount_from_egp(amount, currency):
     amount = float(amount or 0)
     if currency == "USD":
