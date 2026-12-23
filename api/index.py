@@ -1940,26 +1940,9 @@ def save_payment_cfg(cfg):
         raise ValueError("Invalid payment configuration")
     db_set("topreach:payments:config", cfg)
 
-def binance_api_credentials():
-    """Read admin-managed credentials from dedicated Redis keys, falling back to Vercel env vars."""
-    api_key = ""
-    api_secret = ""
-    try:
-        if redis:
-            api_key = str(redis.get("topreach_secret:binance_api_key") or "").strip()
-            api_secret = str(redis.get("topreach_secret:binance_api_secret") or "").strip()
-    except Exception as exc:
-        print("[BINANCE_CREDENTIAL_STORE_ERROR] " + type(exc).__name__, flush=True)
-    api_key = api_key or os.environ.get("BINANCE_API_KEY", "").strip()
-    api_secret = api_secret or os.environ.get("BINANCE_API_SECRET", "").strip()
-    return api_key, api_secret
-
-def binance_api_credentials_status():
-    key, secret = binance_api_credentials()
-    return bool(key), bool(secret)
-
 def binance_pay_signed_history():
-    api_key, api_secret = binance_api_credentials()
+    api_key = os.environ.get("BINANCE_API_KEY", "").strip()
+    api_secret = os.environ.get("BINANCE_API_SECRET", "").strip()
     missing = [name for name, value in (("BINANCE_API_KEY", api_key), ("BINANCE_API_SECRET", api_secret)) if not value]
     if missing:
         raise RuntimeError("Missing Binance environment variable(s): " + ", ".join(missing) + ".")
@@ -5320,7 +5303,8 @@ def handle(upd):
                 send(cid, "❌ الأمر ده متاح للأدمن الرئيسي فقط.")
             else:
                 # Safe runtime diagnostics: never print or return credential values.
-                api_key, api_secret = binance_api_credentials()
+                api_key = os.environ.get("BINANCE_API_KEY", "").strip()
+                api_secret = os.environ.get("BINANCE_API_SECRET", "").strip()
                 binance_names = sorted(name for name in os.environ if "BINANCE" in name.upper())
                 diag = (
                     "🔎 <b>Binance Runtime Diagnostics</b>\\n"
@@ -5394,7 +5378,7 @@ def handle(upd):
             udata["wallet_country_pending_action"] = {"type":"text","cid":int(cid),"text":str(text)[:180]}
             save_user(udata)
             tg("sendMessage", {"chat_id":cid,"text":"🌍 <b>تأكيد الدولة مطلوب مرة واحدة</b>\\nاضغط الزر لفتح نافذة التأكيد. بعد النجاح هنكمل طلبك تلقائيًا.","parse_mode":"HTML","reply_markup":{"inline_keyboard":[[{"text":"🌍 تأكيد الدولة والمتابعة","web_app":{"url":WALLET_COUNTRY_APP_URL}}]]}})
-        else: handle_text(uid, cid, text, msg.get("message_id"))
+        else: handle_text(uid, cid, text)
 def admin_panel(cid):
     clear_state(cid)
     po = get_list("topreach:pending_orders"); pt = get_list("topreach:pending_topup")
@@ -5411,7 +5395,6 @@ def admin_panel(cid):
     if has_perm(uid, "orders"): kb.append([{"text": f"📦 إدارة الطلبات ({len(po)})", "callback_data": "admin_orders"}])
     if is_admin(uid):
         kb.append([{"text": "🔌 إدارة المورد و API", "callback_data": "admin_api"}])
-        kb.append([{"text": "🟡 إعدادات Binance API", "callback_data": "binance_api_settings"}])
         kb.append([{"text": "💳 إعدادات الدفع", "callback_data": "admin_payments"}])
         kb.append([{"text": "🔑 مستخدمو API", "callback_data": "admin_api_users"}])
         kb.append([{"text": "📊 الأرباح والتقارير", "callback_data": "admin_profit"}])
@@ -5540,27 +5523,6 @@ def handle_cb(uid, cid, mid, data):
             else:
                 edit(cid, mid, "❌ تم إلغاء الرسالة الجماعية قبل إرسالها.")
             return
-    if data == "binance_api_settings":
-        if not is_admin(uid):
-            edit(cid, mid, "❌ إعدادات Binance API متاحة للأدمن الرئيسي فقط."); return
-        has_key, has_secret = binance_api_credentials_status()
-        edit(cid, mid,
-             "🟡 <b>إعدادات Binance API</b>\\n\\n"
-             f"API Key: {'✅ محفوظ' if has_key else '❌ غير محفوظ'}\\n"
-             f"API Secret: {'✅ محفوظ' if has_secret else '❌ غير محفوظ'}\\n\\n"
-             "المفاتيح محفوظة في مساحة إعدادات منفصلة ولا تظهر في الرسائل أو النسخ الاحتياطية. يمكنك استبدال أي مفتاح في أي وقت.",
-             [[{"text":"🔑 إضافة / تغيير API Key","callback_data":"binance_api_set_key"}],
-              [{"text":"🔐 إضافة / تغيير API Secret","callback_data":"binance_api_set_secret"}],
-              [{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}]])
-        return
-    if data in ("binance_api_set_key", "binance_api_set_secret"):
-        if not is_admin(uid):
-            edit(cid, mid, "❌ الإعداد متاح للأدمن الرئيسي فقط."); return
-        step = "binance_api_key" if data.endswith("_key") else "binance_api_secret"
-        save_state(uid, {"step": step})
-        prompt = "ابعت Binance API Key الجديد في رسالة واحدة. لن أعرضه بعد الحفظ." if step.endswith("_key") else "ابعت Binance API Secret الجديد في رسالة واحدة. لن أعرضه بعد الحفظ."
-        edit(cid, mid, "🔒 " + prompt)
-        return
     if data == "admin_payments":
         if not is_admin(uid):
             edit(cid, mid, "❌ إعدادات الدفع متاحة للأدمن الرئيسي فقط."); return
@@ -6934,7 +6896,7 @@ def ai_support_reply(uid, cid, user_text):
         send(cid, "⚠️ حصلت مشكلة أثناء تجهيز الرد. تقدر تتواصل مع " + support_link())
 
 
-def handle_text(uid, cid, text, message_id=None):
+def handle_text(uid, cid, text):
     restricted_wallet_menus = (
         "🔎 بحث عن خدمة", "بحث عن خدمة", "🔎 Search Services", "Search Services",
         "🏠 القائمة", "القائمة", "🏠 Menu", "Menu",
@@ -6963,37 +6925,6 @@ def handle_text(uid, cid, text, message_id=None):
             else:
                 send(cid, "❌ انت مش أدمن.")
             return
-    if get_state(uid).get("step") in ("binance_api_key", "binance_api_secret"):
-        if not is_admin(uid):
-            clear_state(uid); send(cid, "❌ الإعداد متاح للأدمن الرئيسي فقط."); return
-        step = get_state(uid).get("step")
-        value = text.strip()
-        if len(value) < 8 or len(value) > 500 or any(ch.isspace() for ch in value):
-            send(cid, "❌ القيمة غير صالحة. ابعت المفتاح كما نسخته من Binance بدون مسافات."); return
-        if not redis or REDIS_DOWN:
-            send(cid, "⚠️ قاعدة الإعدادات غير متاحة حاليًا. لم يتم حفظ المفتاح؛ حاول لاحقًا."); return
-        redis_key = "topreach_secret:binance_api_key" if step == "binance_api_key" else "topreach_secret:binance_api_secret"
-        try:
-            redis.set(redis_key, value)
-            saved = str(redis.get(redis_key) or "")
-            if not hmac.compare_digest(saved, value):
-                raise RuntimeError("Credential persistence verification failed")
-            if message_id:
-                try:
-                    tg("deleteMessage", {"chat_id": cid, "message_id": message_id})
-                except Exception:
-                    pass
-        except Exception as exc:
-            print("[BINANCE_CREDENTIAL_SAVE_ERROR] " + type(exc).__name__, flush=True)
-            send(cid, "⚠️ تعذر حفظ المفتاح. لم يتم تأكيد الحفظ؛ حاول مرة أخرى.")
-            return
-        clear_state(uid)
-        has_key, has_secret = binance_api_credentials_status()
-        send(cid, "✅ تم حفظ القيمة بنجاح.\\n\\n"
-             f"API Key: {'✅ محفوظ' if has_key else '❌ غير محفوظ'}\\n"
-             f"API Secret: {'✅ محفوظ' if has_secret else '❌ غير محفوظ'}",
-             [[{"text":"🟡 إعدادات Binance API","callback_data":"binance_api_settings"}]])
-        return
     if get_state(uid).get("step") == "payment_binance_uid":
         if not is_admin(uid):
             clear_state(uid); send(cid, "❌ الإعداد متاح للأدمن الرئيسي فقط."); return
@@ -7144,7 +7075,6 @@ def handle_text(uid, cid, text, message_id=None):
         "api_key": "owner", "api_fx": "owner", "api_import_price": "owner",
         "order_supplier_id": "orders", "order_actual_cost": "orders",
         "broadcast_text": "owner",
-        "binance_api_key": "owner", "binance_api_secret": "owner",
         "add_name": "products", "add_platform": "products", "add_sub": "products",
         "add_price": "products", "add_min": "products", "add_max": "products",
         "add_desc": "products", "add_cost": "products",
