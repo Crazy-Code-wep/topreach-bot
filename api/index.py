@@ -2002,7 +2002,11 @@ def sha7nawy_webhook():
         return jsonify({"ok":False,"error":"invalid_transaction"}),400
     if str(txn.get("currency") or "").upper()!="EGP":
         return jsonify({"ok":False,"error":"invalid_currency"}),400
-    rows=get_list("topreach:all_topups")
+    rows_raw=_db_backend_get("topreach:all_topups")
+    if isinstance(rows_raw,bytes): rows_raw=rows_raw.decode("utf-8")
+    try: rows=json.loads(rows_raw) if rows_raw else []
+    except Exception: return jsonify({"ok":False,"error":"topup_database_unavailable"}),503
+    if not isinstance(rows,list): return jsonify({"ok":False,"error":"topup_database_unavailable"}),503
     row=next((x for x in rows if isinstance(x,dict) and str(x.get("order_id") or "")==order_id
               and str(x.get("reference") or "")==reference),None)
     if not row: return jsonify({"ok":False,"error":"topup_not_found"}),404
