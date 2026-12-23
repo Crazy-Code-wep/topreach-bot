@@ -5320,8 +5320,7 @@ def handle(upd):
                 send(cid, "❌ الأمر ده متاح للأدمن الرئيسي فقط.")
             else:
                 # Safe runtime diagnostics: never print or return credential values.
-                api_key = os.environ.get("BINANCE_API_KEY", "").strip()
-                api_secret = os.environ.get("BINANCE_API_SECRET", "").strip()
+                api_key, api_secret = binance_api_credentials()
                 binance_names = sorted(name for name in os.environ if "BINANCE" in name.upper())
                 diag = (
                     "🔎 <b>Binance Runtime Diagnostics</b>\\n"
