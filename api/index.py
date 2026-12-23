@@ -5297,7 +5297,27 @@ def handle(upd):
             else:
                 send(cid,"وصلت الصورة. لرفع إثبات Binance، ابدأ طلب الشحن أولًا من زر شحن الرصيد.")
             return
-        if text.startswith("/langdebug"):
+        if text.strip() == "/binancecheck":
+            if not is_admin(uid):
+                send(cid, "❌ الأمر ده متاح للأدمن الرئيسي فقط.")
+            else:
+                try:
+                    history = binance_pay_signed_history()
+                    send(cid,
+                        "✅ <b>Binance API connection: OK</b>\\n"
+                        + "تم الاتصال بسجل Binance Pay بنجاح.\\n"
+                        + "عدد السجلات المسترجعة: <code>" + str(len(history)) + "</code>\\n"
+                        + "لم يتم فحص Order ID ولم يتم إضافة أي رصيد."
+                    )
+                except Exception as exc:
+                    detail = "{}: {}".format(type(exc).__name__, str(exc)[:240])
+                    print("[BINANCE_PAY_DIAGNOSTIC] " + detail, flush=True)
+                    send(cid,
+                        "❌ <b>Binance API connection: FAILED</b>\\n"
+                        + "<code>" + esc(detail) + "</code>\\n"
+                        + "لم يتم إجراء أي تحويل أو إضافة أي رصيد."
+                    )
+        elif text.startswith("/langdebug"):
             if not can_admin(uid):
                 send(cid, "❌ الأمر ده متاح للأدمن والمشرفين فقط.")
             else:
