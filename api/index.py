@@ -1,4 +1,4 @@
-import os, json, requests, html, time, hmac, re, unicodedata, functools, traceback, io, base64, ipaddress
+import os, json, requests, html, time, hmac, hashlib, re, unicodedata, functools, traceback, io, base64, ipaddress
 from urllib.parse import parse_qsl
 from flask import Flask, request, jsonify
 app = Flask(__name__)
