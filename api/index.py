@@ -7595,8 +7595,8 @@ def handle_text(uid, cid, text):
     if step == "sha7nawy_phone":
         if not is_verified_egyptian(uid):
             clear_state(uid); send(cid,"❌ الخدمة متاحة للحسابات المصرية فقط."); return
-        phone=re.sub(r"\\D","",text.strip())
-        if not re.fullmatch(r"01[0125]\\d{8}",phone):
+        phone=re.sub(r"\D","",text.strip())
+        if not re.fullmatch(r"01[0125]\d{8}",phone):
             send(cid,"❌ رقم المحفظة غير صحيح. ابعت رقمًا يبدأ بـ 010 أو 011 أو 012 أو 015."); return
         method=str(st.get("method") or ""); amount=int(st.get("amount") or 0)
         if method not in ("vf_cash","et_cash") or amount<5 or amount>10000:
