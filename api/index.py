@@ -1944,17 +1944,25 @@ def binance_pay_signed_history():
     api_key = os.environ.get("BINANCE_API_KEY", "").strip()
     api_secret = os.environ.get("BINANCE_API_SECRET", "").strip()
     if not api_key or not api_secret:
-        raise RuntimeError("Binance API credentials are not configured.")
-    params = {"timestamp": int(time.time() * 1000), "recvWindow": 10000, "limit": 100}
+        raise RuntimeError("Missing Binance API credentials (BINANCE_API_KEY / BINANCE_API_SECRET).")
+    params = {"timestamp": int(time.time() * 1000), "recvWindow": 60000, "limit": 100}
     query = requests.compat.urlencode(params)
-    signature = hmac.new(api_secret.encode(), query.encode(), hashlib.sha256).hexdigest()
-    response = requests.get("https://api.binance.com/sapi/v1/pay/transactions",
-        params=query + "&signature=" + signature,
-        headers={"X-MBX-APIKEY": api_key}, timeout=(5, 15))
-    response.raise_for_status()
-    payload = response.json()
-    if not isinstance(payload, dict) or payload.get("success") is not True or str(payload.get("code")) != "000000" or not isinstance(payload.get("data"), list):
-        raise RuntimeError("Binance Pay history response was unsuccessful or malformed.")
+    signature = hmac.new(api_secret.encode("utf-8"), query.encode("utf-8"), hashlib.sha256).hexdigest()
+    # Sign and send the exact same query string; do not let requests re-encode it.
+    url = "https://api.binance.com/sapi/v1/pay/transactions?" + query + "&signature=" + signature
+    response = requests.get(url, headers={"X-MBX-APIKEY": api_key}, timeout=(8, 20))
+    try:
+        payload = response.json()
+    except Exception:
+        payload = None
+    if not response.ok:
+        code = payload.get("code") if isinstance(payload, dict) else response.status_code
+        message = payload.get("msg") or payload.get("message") if isinstance(payload, dict) else (response.text or "")[:180]
+        raise RuntimeError("Binance HTTP {} code {}: {}".format(response.status_code, code, str(message)[:180]))
+    if not isinstance(payload, dict):
+        raise RuntimeError("Binance returned a non-JSON response (HTTP {}).".format(response.status_code))
+    if payload.get("success") is not True or str(payload.get("code")) != "000000" or not isinstance(payload.get("data"), list):
+        raise RuntimeError("Binance API code {}: {}".format(payload.get("code"), str(payload.get("message") or payload.get("msg") or "invalid response")[:180]))
     return payload["data"]
 
 def verify_binance_pay_order(order_id, expected_usdt, receiver_uid):
@@ -1964,8 +1972,9 @@ def verify_binance_pay_order(order_id, expected_usdt, receiver_uid):
     try:
         rows = binance_pay_signed_history()
     except Exception as exc:
-        print("[BINANCE_PAY_VERIFY_ERROR] " + type(exc).__name__, flush=True)
-        return {"ok": False, "code": "binance_unavailable"}
+        detail = "{}: {}".format(type(exc).__name__, str(exc)[:240])
+        print("[BINANCE_PAY_VERIFY_ERROR] " + detail, flush=True)
+        return {"ok": False, "code": "binance_unavailable", "detail": detail}
     matches = [x for x in rows if isinstance(x, dict) and str(x.get("orderId") or "") == order_id]
     if len(matches) != 1:
         return {"ok": False, "code": "order_not_found" if not matches else "ambiguous_order"}
@@ -1986,6 +1995,7 @@ def verify_binance_pay_order(order_id, expected_usdt, receiver_uid):
     if not row.get("transactionId"):
         return {"ok": False, "code": "missing_transaction_id"}
     return {"ok": True, "order": row, "transaction_id": str(row["transactionId"]), "amount_usdt": amount}
+
 def supplier_cfg():
     v = db_get("topreach:supplier:smmxserver", None)
     if isinstance(v, dict):
@@ -6930,6 +6940,10 @@ def handle_text(uid, cid, text):
         verified=verify_binance_pay_order(order_id,st.get("expected_usdt"),payment_cfg().get("binance_uid"))
         if not verified.get("ok"):
             messages={"binance_unavailable":"⚠️ تعذر الاتصال بـ Binance حاليًا. لم يتم إضافة أي رصيد. حاول لاحقًا.","order_not_found":"❌ لم نعثر على Order ID في سجل Binance Pay. تأكد من الرقم وأن التحويل مكتمل.","wrong_receiver":"❌ التحويل ليس واردًا إلى حساب TopReach.","not_incoming_usdt":"❌ العملية ليست تحويل USDT واردًا.","amount_mismatch":"❌ مبلغ التحويل لا يطابق المبلغ المطلوب.","unsupported_order_type":"❌ نوع العملية غير مدعوم للشحن التلقائي.","missing_transaction_id":"⚠️ بيانات العملية غير مكتملة؛ لم تتم إضافة الرصيد."}
+            if verified.get("code") == "binance_unavailable":
+                diagnostic = str(verified.get("detail") or "No diagnostic detail")[:300]
+                try: send(ADMIN_ID, "⚠️ <b>Binance API connection diagnostic</b>\\n<code>" + esc(diagnostic) + "</code>\\nلم يتم إضافة أي رصيد.")
+                except Exception: pass
             send(cid,messages.get(verified.get("code"),"❌ تعذر التحقق من العملية. لم يتم إضافة أي رصيد.")); return
         txid=verified["transaction_id"]
         tobj={"uid":uid,"amount":round(float(st["amount"]),2),"currency":st["currency"],"method":"Binance","proof":order_id,"order_id":order_id,"transaction_id":txid,"binance_amount_usdt":verified["amount_usdt"],"fx_rate":st.get("fx_rate"),"status":"pending","created_at":int(time.time())}
