@@ -5319,13 +5319,54 @@ def handle(upd):
                     egress_ip = str(ip_response.json().get("ip") or "")
                     if not re.fullmatch(r"[0-9a-fA-F:.]{3,45}", egress_ip):
                         raise RuntimeError("Unexpected public-IP response")
-                    geo_response = requests.get("https://ipapi.co/" + egress_ip + "/json/", timeout=(4, 8))
-                    geo_response.raise_for_status()
-                    geo = geo_response.json()
-                    country = str(geo.get("country_name") or "unknown")
-                    country_code = str(geo.get("country_code") or "unknown")
-                    city = str(geo.get("city") or "unknown")
-                    org = str(geo.get("org") or "unknown")
+                    geo = None
+                    geo_source = "unavailable"
+                    geo_errors = []
+                    geo_providers = [
+                        ("ipwho.is", "https://ipwho.is/" + egress_ip),
+                        ("ip-api.com", "http://ip-api.com/json/" + egress_ip + "?fields=status,country,countryCode,city,isp,org,as"),
+                        ("ipapi.co", "https://ipapi.co/" + egress_ip + "/json/"),
+                    ]
+                    for provider_name, provider_url in geo_providers:
+                        try:
+                            geo_response = requests.get(provider_url, timeout=(3, 6))
+                            geo_response.raise_for_status()
+                            candidate = geo_response.json()
+                            if provider_name == "ipwho.is":
+                                if candidate.get("success") is False:
+                                    raise RuntimeError(str(candidate.get("message") or "lookup failed"))
+                                geo = {
+                                    "country_name": candidate.get("country"),
+                                    "country_code": candidate.get("country_code"),
+                                    "city": candidate.get("city"),
+                                    "org": (candidate.get("connection") or {}).get("isp") or (candidate.get("connection") or {}).get("org"),
+                                }
+                            elif provider_name == "ip-api.com":
+                                if candidate.get("status") != "success":
+                                    raise RuntimeError(str(candidate.get("message") or "lookup failed"))
+                                geo = {
+                                    "country_name": candidate.get("country"),
+                                    "country_code": candidate.get("countryCode"),
+                                    "city": candidate.get("city"),
+                                    "org": candidate.get("isp") or candidate.get("org") or candidate.get("as"),
+                                }
+                            else:
+                                if candidate.get("error"):
+                                    raise RuntimeError(str(candidate.get("reason") or "lookup failed"))
+                                geo = {
+                                    "country_name": candidate.get("country_name"),
+                                    "country_code": candidate.get("country_code"),
+                                    "city": candidate.get("city"),
+                                    "org": candidate.get("org"),
+                                }
+                            geo_source = provider_name
+                            break
+                        except Exception as geo_exc:
+                            geo_errors.append(provider_name + ": " + type(geo_exc).__name__)
+                    country = str((geo or {}).get("country_name") or "unknown")
+                    country_code = str((geo or {}).get("country_code") or "unknown")
+                    city = str((geo or {}).get("city") or "unknown")
+                    org = str((geo or {}).get("org") or "unknown")
                     send(cid,
                         "🌐 <b>TopReach Server Network Diagnostics</b>\\n"
                         + "VERCEL_ENV: <code>" + esc(os.environ.get("VERCEL_ENV") or "unset") + "</code>\\n"
@@ -5334,7 +5375,9 @@ def handle(upd):
                         + "Outbound public IP: <code>" + esc(egress_ip) + "</code>\\n"
                         + "Detected country: <code>" + esc(country) + " (" + esc(country_code) + ")</code>\\n"
                         + "Detected city: <code>" + esc(city) + "</code>\\n"
-                        + "Network/ISP: <code>" + esc(org)[:120] + "</code>\\n\\n"
+                        + "Network/ISP: <code>" + esc(org)[:120] + "</code>\\n"
+                        + "Geo lookup source: <code>" + esc(geo_source) + "</code>\\n"
+                        + ("Geo lookup note: <code>" + esc(", ".join(geo_errors)) + "</code>\\n" if geo_errors else "")
                         + "ده فحص شبكة فقط؛ لم يتم الاتصال بـ Binance ولم يتم الوصول للمفاتيح أو تعديلها."
                     )
                 except Exception as exc:
