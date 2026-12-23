@@ -5639,11 +5639,9 @@ def handle_cb(uid, cid, mid, data):
         user=get_user(uid)
         if not user.get("wallet_country_verified") or user.get("wallet_currency") not in ("EGP","USD"):
             edit(cid,mid,"🟡 <b>شحن عبر Binance</b>\nBinance متاح للمصريين وغير المصريين، لكن لازم نتحقق من دولة حسابك أولًا لتحديد عملة المحفظة الصحيحة وحماية رصيدك. أكمل التحقق من الدولة ثم ارجع للشحن.",[[{"text":"🌍 تحقق من الدولة","callback_data":"wallet_country_verify"}],[{"text":"⬅ رجوع","callback_data":"menu_topup"}]]); return
-        cfg=payment_cfg(); cur=user_currency(uid); save_state(uid,{"step":"binance_amount","currency":cur})
-        edit(cid,mid,f"🟡 <b>شحن عبر Binance</b>\nعملة محفظتك: <b>{cur}</b>\n\n📷 أرسلت لك صورة QR الخاصة بالدفع بالأسفل. امسحها من تطبيق Binance وتأكد من ظهور الحساب HAMED_ANANY قبل التحويل.\n\nابعت مبلغ الإيداع بعملة {cur} بعد مراجعة تفاصيل الدفع داخل التطبيق.",[[{"text":"⬅ إلغاء","callback_data":"menu_topup"}]])
-        if not send_binance_qr(cid,cfg,cur,user_lang(cid)):
-            clear_state(uid)
-            send(cid,"⚠️ تعذر إرسال صورة QR المطابقة لإعدادات Binance. تم إيقاف طلب الشحن؛ لم يتم تسجيل أي عملية. راجع إعدادات UID وصورة QR.")
+        cur=user_currency(uid); save_state(uid,{"step":"binance_amount","currency":cur})
+        prompt = (f"🟡 <b>Binance Pay</b>\nWallet currency: <b>{cur}</b>\n\nEnter the amount you want to add to your wallet in {cur}." if user_lang(uid) == "en" else f"🟡 <b>شحن عبر Binance</b>\nعملة محفظتك: <b>{cur}</b>\n\nاكتب المبلغ اللي عايز تشحنه في محفظتك بعملة {cur}.")
+        edit(cid,mid,prompt,[[{"text":"⬅ Cancel" if user_lang(uid) == "en" else "⬅ إلغاء","callback_data":"menu_topup"}]])
         return
     if data == "menu_orders":
         account = get_user(uid)
@@ -6913,10 +6911,14 @@ def handle_text(uid, cid, text):
         if expected_usdt <= 0:
             send(cid,"❌ المبلغ صغير جدًا بعد تحويل العملة."); return
         st.update({"amount":wallet_amount,"expected_usdt":expected_usdt,"fx_rate":fx_rate,"step":"binance_order_id"}); save_state(uid,st)
+        if not send_binance_qr(cid,payment_cfg(),st["currency"],user_lang(uid)):
+            clear_state(uid)
+            send(cid,"⚠️ تعذر إرسال صورة QR المطابقة لإعدادات Binance. تم إيقاف طلب الشحن؛ لم يتم تسجيل أي عملية. راجع إعدادات UID وصورة QR.")
+            return
         if user_lang(uid) == "en":
-            send(cid,f"Transfer exactly <b>{expected_usdt:.8f} USDT</b> to the Binance account shown above.\n\nAfter the transfer is completed, send the <b>Order ID</b> shown in Binance payment details. The bot will verify it automatically.")
+            send(cid,f"Transfer exactly <b>{expected_usdt:.8f} USDT</b> to the Binance account shown in the QR/details above.\n\nAfter the transfer is completed, send the <b>Order ID</b> shown in Binance payment details. The bot will verify it automatically.")
         else:
-            send(cid,f"حوّل مبلغ <b>{expected_usdt:.8f} USDT</b> بالضبط إلى حساب Binance الموضح بالأعلى.\n\nبعد اكتمال التحويل، ابعت <b>Order ID</b> الظاهر في تفاصيل العملية داخل Binance، والبوت هيتحقق منه تلقائيًا.")
+            send(cid,f"حوّل مبلغ <b>{expected_usdt:.8f} USDT</b> بالضبط إلى حساب Binance الظاهر في صورة QR وتفاصيل الدفع بالأعلى.\n\nبعد اكتمال التحويل، ابعت <b>Order ID</b> الظاهر في تفاصيل العملية داخل Binance، والبوت هيتحقق منه تلقائيًا.")
         return
     if get_state(uid).get("step") == "binance_order_id":
         order_id=text.strip()
