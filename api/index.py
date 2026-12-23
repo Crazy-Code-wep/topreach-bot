@@ -1940,7 +1940,101 @@ def save_payment_cfg(cfg):
         raise ValueError("Invalid payment configuration")
     db_set("topreach:payments:config", cfg)
 
-def binance_api_credentials():
+
+# --- Sha7nawy Gate v2 wallet top-ups ---
+SHA7NAWY_API_BASE = "https://gate.sha7nawy.com/api/v2"
+
+def sha7nawy_credentials():
+    return (str(db_get("topreach:secret:sha7nawy_public_key", "") or "").strip(),
+            str(db_get("topreach:secret:sha7nawy_secret_key", "") or "").strip())
+
+def sha7nawy_create_payment(order_id, number, amount, method, uid):
+    public_key, _ = sha7nawy_credentials()
+    if not public_key:
+        raise RuntimeError("بوابة شحناوي غير مهيأة؛ أضف Public Key من لوحة الأدمن.")
+    payload = {"order_id":str(order_id),"number":str(number),"amount":int(amount),
+               "method":str(method),"description":"TopReach wallet top-up",
+               "webhook_url":request.url_root.rstrip("/")+"/api/webhooks/sha7nawy",
+               "metadata":{"user_id":str(uid),"platform":"TopReach"}}
+    response = requests.post(SHA7NAWY_API_BASE+"/payment/create",
+        headers={"Authorization":public_key,"Accept":"application/json",
+                 "Content-Type":"application/json; charset=utf-8","X-App-Name":"TopReach"},
+        json=payload,timeout=(5,20))
+    try: body=response.json()
+    except Exception: raise RuntimeError("استجابة غير مفهومة من بوابة شحناوي.")
+    if not response.ok or not body.get("success") or not isinstance(body.get("data"),dict):
+        raise RuntimeError(str(body.get("code") or response.status_code)+": "+str(body.get("message") or "تعذر إنشاء عملية الدفع")[:220])
+    return body["data"]
+
+@app.route("/api/webhooks/sha7nawy", methods=["POST"])
+def sha7nawy_webhook():
+    _, secret_key = sha7nawy_credentials()
+    if not secret_key: return jsonify({"ok":False,"error":"webhook_not_configured"}),503
+    payload=request.get_json(silent=True)
+    if not isinstance(payload,dict) or not isinstance(payload.get("data"),dict):
+        return jsonify({"ok":False,"error":"invalid_payload"}),400
+    txn=payload["data"]
+    event=str(request.headers.get("X-Sha7nawy-Event") or payload.get("event") or "")
+    status=str(txn.get("status") or "")
+    reference=str(txn.get("reference") or "")
+    number=str(txn.get("number") or "")
+    method=str(txn.get("method") or "")
+    order_id=str(txn.get("order_id") or "")
+    try:
+        amount=float(txn.get("amount"))
+        if not amount.is_integer(): return jsonify({"ok":False,"error":"invalid_amount"}),400
+        amount_text=format(amount,"g")
+    except (TypeError,ValueError,OverflowError):
+        return jsonify({"ok":False,"error":"invalid_amount"}),400
+    timestamp=str(request.headers.get("X-Sha7nawy-Timestamp") or "")
+    try:
+        import datetime as _datetime
+        sent_at=_datetime.datetime.fromisoformat(timestamp.replace("Z","+00:00")).timestamp()
+        if abs(time.time()-sent_at)>900: return jsonify({"ok":False,"error":"stale_webhook"}),401
+    except Exception: return jsonify({"ok":False,"error":"invalid_timestamp"}),401
+    signed="|".join((reference,number,amount_text,method,status))
+    expected=hmac.new(secret_key.encode("utf-8"),signed.encode("utf-8"),hashlib.sha256).hexdigest()
+    received=str(request.headers.get("X-Sha7nawy-Signature-256") or "").strip().lower()
+    if not received or not hmac.compare_digest(expected,received):
+        return jsonify({"ok":False,"error":"invalid_signature"}),401
+    delivery=str(request.headers.get("X-Sha7nawy-Delivery") or "").strip()
+    if not delivery or not reference or not order_id or method not in ("vf_cash","et_cash"):
+        return jsonify({"ok":False,"error":"invalid_transaction"}),400
+    if str(txn.get("currency") or "").upper()!="EGP":
+        return jsonify({"ok":False,"error":"invalid_currency"}),400
+    rows=get_list("topreach:all_topups")
+    row=next((x for x in rows if isinstance(x,dict) and str(x.get("order_id") or "")==order_id
+              and str(x.get("reference") or "")==reference),None)
+    if not row: return jsonify({"ok":False,"error":"topup_not_found"}),404
+    expected_method="فودافون كاش" if method=="vf_cash" else "اتصالات كاش"
+    if (str(row.get("network") or "")!=method or str(row.get("method") or "")!=expected_method
+        or abs(float(row.get("amount") or 0)-amount)>0.000001
+        or str(row.get("phone") or "")!=number):
+        return jsonify({"ok":False,"error":"transaction_mismatch"}),409
+    if event=="transaction.completed" and status=="completed":
+        try: result=process_topup_admin(row.get("no"),"done")
+        except Exception:
+            print("[SHA7NAWY_WEBHOOK] credit processing failed",flush=True)
+            return jsonify({"ok":False,"error":"credit_processing_failed"}),503
+        if result.get("ok"):
+            lang=user_lang(str(row["uid"]))
+            msg=(f"✅ تم شحن محفظتك بمبلغ {amount:.0f} جنيه عبر شحناوي بنجاح."
+                 if lang!="en" else f"✅ Your wallet has been credited with EGP {amount:.0f} via Sha7nawy.")
+            send(str(row["uid"]),msg)
+            return jsonify({"ok":True,"status":"credited"}),200
+        if result.get("code")=="already_processed": return jsonify({"ok":True,"status":"already_processed"}),200
+        return jsonify({"ok":False,"error":str(result.get("code") or "credit_failed")}),503
+    if event=="transaction.rejected" and status=="rejected":
+        try: result=process_topup_admin(row.get("no"),"rejected")
+        except Exception: return jsonify({"ok":False,"error":"rejection_processing_failed"}),503
+        if result.get("ok"):
+            send(str(row["uid"]),"❌ تم رفض عملية الشحن من شبكة المحفظة. يمكنك بدء طلب جديد.")
+            return jsonify({"ok":True,"status":"rejected"}),200
+        if result.get("code")=="already_processed": return jsonify({"ok":True,"status":"already_processed"}),200
+        return jsonify({"ok":False,"error":str(result.get("code") or "rejection_failed")}),503
+    return jsonify({"ok":False,"error":"unsupported_event_status"}),400
+
+def binance_api_credentials()
     api_key = str(db_get("topreach:secret:binance_api_key", "") or "").strip() or os.environ.get("BINANCE_API_KEY", "").strip()
     api_secret = str(db_get("topreach:secret:binance_api_secret", "") or "").strip() or os.environ.get("BINANCE_API_SECRET", "").strip()
     return api_key, api_secret
@@ -5483,6 +5577,7 @@ def admin_panel(cid):
     if is_admin(uid):
         kb.append([{"text": "🔌 إدارة المورد و API", "callback_data": "admin_api"}])
         kb.append([{"text": "💳 إعدادات الدفع", "callback_data": "admin_payments"}])
+        kb.append([{"text": "⚡ إعدادات شحناوي", "callback_data": "admin_sha7nawy"}])
         kb.append([{"text": "🟡 إعدادات Binance API", "callback_data": "admin_binance_credentials"}])
         kb.append([{"text": "🔑 مستخدمو API", "callback_data": "admin_api_users"}])
         kb.append([{"text": "📊 الأرباح والتقارير", "callback_data": "admin_profit"}])
@@ -5647,6 +5742,25 @@ def handle_cb(uid, cid, mid, data):
                  + "لم يتم فحص أي طلب ولم تتم إضافة أي رصيد.",
                  [[{"text":"🔁 إعادة الاختبار","callback_data":"binance_cred_test"}],
                   [{"text":"⬅ إعدادات Binance API","callback_data":"admin_binance_credentials"}]])
+        return
+    if data == "admin_sha7nawy":
+        if not is_admin(uid):
+            edit(cid,mid,"❌ الإعداد متاح للأدمن الرئيسي فقط."); return
+        public_key,secret_key=sha7nawy_credentials()
+        edit(cid,mid,"⚡ <b>إعدادات بوابة شحناوي</b>\\n\\n"
+             +"Public Key: "+("✅ محفوظ" if public_key else "❌ غير محفوظ")+"\\n"
+             +"Secret Key: "+("✅ محفوظ" if secret_key else "❌ غير محفوظ")
+             +"\\n\\nالمفتاحان محفوظان سرًا ولا يتم عرض قيمتهما.",
+             [[{"text":"✏️ إدخال / تغيير Public Key","callback_data":"sha7nawy_cred_public"}],
+              [{"text":"✏️ إدخال / تغيير Secret Key","callback_data":"sha7nawy_cred_secret"}],
+              [{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}]])
+        return
+    if data in ("sha7nawy_cred_public","sha7nawy_cred_secret"):
+        if not is_admin(uid):
+            edit(cid,mid,"❌ الإعداد متاح للأدمن الرئيسي فقط."); return
+        field="public" if data.endswith("public") else "secret"
+        save_state(uid,{"step":"sha7nawy_credential_input","field":field})
+        edit(cid,mid,"ابعت "+("Public Key" if field=="public" else "Secret Key")+" في رسالة خاصة. سيتم إخفاؤه بعد الحفظ.")
         return
     if data == "admin_payments":
         if not is_admin(uid):
@@ -6789,7 +6903,7 @@ def handle_cb(uid, cid, mid, data):
         tg("deleteMessage", {"chat_id": cid, "message_id": mid})
         send(cid, f"🛒 <b>{esc(provider_display_name(s, user_lang(uid)))}</b>\n\n{service_input_prompt(s, uid)}")
     elif data == "menu_topup":
-        rows=[[{"text":"🟡 Binance","callback_data":"binance_deposit"}]]
+        rows=[[{"text":"⚡ شحن تلقائي - شحناوي","callback_data":"sha7nawy_start"}],[{"text":"🟡 Binance","callback_data":"binance_deposit"}]]
         if is_verified_egyptian(uid): rows.append([{"text":"🟣 فودافون كاش","callback_data":"topup_vod"},{"text":"🟢 اتصالات كاش","callback_data":"topup_ets"}])
         else:
             rows.append([{"text":"🌍 تحقق من دولة الحساب","callback_data":"wallet_country_verify"}])
@@ -6806,6 +6920,18 @@ def handle_cb(uid, cid, mid, data):
         edit(cid,mid,f"🟡 <b>شحن عبر Binance</b>\nعملة محفظتك: <b>{cur}</b>\n\n📷 أرسلت لك صورة QR الخاصة بالدفع بالأسفل. امسحها من تطبيق Binance وتأكد من ظهور الحساب HAMED_ANANY قبل التحويل.\n\nابعت مبلغ الإيداع بعملة {cur} بعد مراجعة تفاصيل الدفع داخل التطبيق.",[[{"text":"⬅ إلغاء","callback_data":"menu_topup"}]])
         if not send_binance_qr(cid,cfg,cur,user_lang(uid)): send(cid,"⚠️ QR delivery failed. No transfer was started; please try again later." if user_lang(uid) == "en" else "⚠️ تعذر إرسال صورة QR الآن. لم يتم بدء التحويل؛ حاول مرة أخرى لاحقًا.")
         return
+    elif data == "sha7nawy_start":
+        if not is_verified_egyptian(uid):
+            edit(cid,mid,"❌ بوابة المحافظ المصرية متاحة للحسابات المصرية بعد تأكيد الدولة.",[[{"text":"🌍 تحقق من الدولة","callback_data":"wallet_country_verify"}],[{"text":"⬅ رجوع","callback_data":"menu_topup"}]]); return
+        edit(cid,mid,"⚡ <b>شحن تلقائي عبر شحناوي</b>\\nاختار المحفظة:",[[{"text":"🟣 فودافون كاش","callback_data":"sha7nawy_method:vf_cash"}],[{"text":"🟢 اتصالات كاش","callback_data":"sha7nawy_method:et_cash"}],[{"text":"⬅ رجوع","callback_data":"menu_topup"}]])
+    elif data.startswith("sha7nawy_method:"):
+        if not is_verified_egyptian(uid):
+            edit(cid,mid,"❌ الخدمة متاحة للحسابات المصرية فقط."); return
+        method=data.split(":",1)[1]
+        if method not in ("vf_cash","et_cash"): return
+        label="فودافون كاش" if method=="vf_cash" else "اتصالات كاش"
+        save_state(uid,{"step":"sha7nawy_amount","method":method,"method_label":label})
+        edit(cid,mid,f"اكتب مبلغ الشحن بالجنيه المصري (من 5 إلى 10,000 جنيه) عبر {label}.\\nالمبلغ لازم يكون رقمًا صحيحًا بدون كسور.",[[{"text":"⬅ إلغاء","callback_data":"menu_topup"}]])
     elif data in ("topup_vod", "topup_ets"):
         if not is_verified_egyptian(uid):
             edit(cid, mid, "❌ " + egypt_topup_unavailable_text(), [[{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
@@ -7166,7 +7292,7 @@ def handle_text(uid, cid, text):
         if not kb: send(cid, "🛒 <b>المتجر فاضي</b>"); return
         send(cid, "🚀 <b>خدمات التزويد - اختر المنصة:</b>", kb); return
     if text in ("💰 شحن رصيد", "شحن رصيد", "💰 Add Funds", "Add Funds"):
-        rows=[[{"text":"🟡 Binance","callback_data":"binance_deposit"}]]
+        rows=[[{"text":"⚡ شحن تلقائي - شحناوي","callback_data":"sha7nawy_start"}],[{"text":"🟡 Binance","callback_data":"binance_deposit"}]]
         if is_verified_egyptian(uid): rows.append([{"text":"🟣 Vodafone Cash","callback_data":"topup_vod"},{"text":"🟢 Etisalat Cash","callback_data":"topup_ets"}])
         else:
             rows.append([{"text":"🌍 تحقق من دولة الحساب","callback_data":"wallet_country_verify"}])
@@ -7435,6 +7561,68 @@ def handle_text(uid, cid, text):
         settled_order = settled["order"]
         clear_state(uid); send(str(x["uid"]),f"✅ اكتمل طلبك #{no} بنجاح! شكرًا لثقتك في TopReach.")
         send(cid,f"✅ اكتمل الطلب #{no}\nالمبيعات: {x['total']}\nتكلفة المورد: {actual:.2f}\nالربح: {float(settled_order.get('profit',0)):.2f}")
+        return
+    if step == "sha7nawy_credential_input":
+        if not is_admin(uid):
+            clear_state(uid); send(cid,"❌ غير مصرح."); return
+        value=text.strip()
+        if len(value)<8 or len(value)>500:
+            send(cid,"❌ المفتاح غير صالح. ابعت القيمة الصحيحة."); return
+        field=st.get("field")
+        key="topreach:secret:sha7nawy_public_key" if field=="public" else "topreach:secret:sha7nawy_secret_key" if field=="secret" else ""
+        if not key:
+            clear_state(uid); send(cid,"❌ إعداد غير صالح."); return
+        try:
+            db_set_strict(key,value)
+            tg("deleteMessage",{"chat_id":cid,"message_id":m.get("message_id")})
+            clear_state(uid)
+            send(cid,"✅ تم حفظ المفتاح بأمان. لن يتم عرضه مرة أخرى.",[[{"text":"⚡ إعدادات شحناوي","callback_data":"admin_sha7nawy"}]])
+        except Exception:
+            send(cid,"❌ تعذر حفظ المفتاح في قاعدة البيانات. لم يتم تأكيد الحفظ.")
+        return
+    if step == "sha7nawy_amount":
+        if not is_verified_egyptian(uid):
+            clear_state(uid); send(cid,"❌ الخدمة متاحة للحسابات المصرية فقط."); return
+        raw_amount=text.strip().replace(",","")
+        if not raw_amount.isdigit():
+            send(cid,"❌ اكتب مبلغًا صحيحًا بدون كسور."); return
+        amount=int(raw_amount)
+        if amount<5 or amount>10000:
+            send(cid,"❌ الحد الأدنى 5 جنيه والحد الأقصى 10,000 جنيه."); return
+        st["amount"]=amount; st["step"]="sha7nawy_phone"; save_state(uid,st)
+        send(cid,"ابعت رقم المحفظة المكون من 11 رقمًا ويبدأ بـ 010 أو 011 أو 012 أو 015.")
+        return
+    if step == "sha7nawy_phone":
+        if not is_verified_egyptian(uid):
+            clear_state(uid); send(cid,"❌ الخدمة متاحة للحسابات المصرية فقط."); return
+        phone=re.sub(r"\\D","",text.strip())
+        if not re.fullmatch(r"01[0125]\\d{8}",phone):
+            send(cid,"❌ رقم المحفظة غير صحيح. ابعت رقمًا يبدأ بـ 010 أو 011 أو 012 أو 015."); return
+        method=str(st.get("method") or ""); amount=int(st.get("amount") or 0)
+        if method not in ("vf_cash","et_cash") or amount<5 or amount>10000:
+            clear_state(uid); send(cid,"❌ انتهت جلسة الدفع. ابدأ طلب شحن جديد."); return
+        order_id=str(st.get("order_id") or ("TR"+str(uid)+str(time.time_ns())))
+        st.update({"order_id":order_id,"phone":phone}); save_state(uid,st)
+        try:
+            data=sha7nawy_create_payment(order_id,phone,amount,method,uid)
+            reference=str(data.get("reference") or "")
+            if not reference or str(data.get("order_id") or order_id)!=order_id:
+                raise RuntimeError("استجابة بوابة الدفع لا تحتوي على Reference صالح.")
+            label="فودافون كاش" if method=="vf_cash" else "اتصالات كاش"
+            topup={"uid":uid,"amount":amount,"currency":"EGP","method":label,"network":method,
+                   "phone":phone,"proof":reference,"reference":reference,"order_id":order_id,
+                   "status":"pending","payment_gateway":"sha7nawy"}
+            created=create_topup_atomic(topup,"sha7nawy:"+order_id,unique_reference="sha7nawy:"+reference)
+            if not created.get("ok"):
+                raise RuntimeError("تعذر تسجيل عملية الدفع بأمان في قاعدة البيانات.")
+            clear_state(uid)
+            instruction=("اطلب *9*1# على هاتفك وأكمل تأكيد السحب من محفظة فودافون كاش."
+                         if method=="vf_cash" else "اطلب *777*11# أو وافق من تطبيق e& Money لإتمام السحب.")
+            send(cid,f"⏳ <b>تم إنشاء طلب الدفع بنجاح</b>\\n\\nرقم العملية: <code>{esc(reference)}</code>\\nالمبلغ: <b>{amount} جنيه</b>\\nالمحفظة: {label}\\n\\n{instruction}\\n\\nسيتم إضافة الرصيد تلقائيًا بعد تأكيد الدفع من البوابة. لا ترسل الرقم السري أو كود التحقق لأي شخص.")
+        except Exception as exc:
+            detail=str(exc)[:220]
+            print("[SHA7NAWY_CREATE] "+type(exc).__name__+": "+detail,flush=True)
+            send(cid,"❌ تعذر إنشاء عملية الدفع: "+esc(detail)+"\\nلم يتم إضافة أي رصيد. يمكنك المحاولة مرة أخرى بعد التأكد من بيانات المحفظة.")
         return
     if step == "topup_amount":
         if not is_verified_egyptian(uid):
