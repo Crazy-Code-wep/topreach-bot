@@ -2034,7 +2034,7 @@ def sha7nawy_webhook():
         return jsonify({"ok":False,"error":str(result.get("code") or "rejection_failed")}),503
     return jsonify({"ok":False,"error":"unsupported_event_status"}),400
 
-def binance_api_credentials()
+def binance_api_credentials():
     api_key = str(db_get("topreach:secret:binance_api_key", "") or "").strip() or os.environ.get("BINANCE_API_KEY", "").strip()
     api_secret = str(db_get("topreach:secret:binance_api_secret", "") or "").strip() or os.environ.get("BINANCE_API_SECRET", "").strip()
     return api_key, api_secret
@@ -5747,10 +5747,10 @@ def handle_cb(uid, cid, mid, data):
         if not is_admin(uid):
             edit(cid,mid,"❌ الإعداد متاح للأدمن الرئيسي فقط."); return
         public_key,secret_key=sha7nawy_credentials()
-        edit(cid,mid,"⚡ <b>إعدادات بوابة شحناوي</b>\\n\\n"
-             +"Public Key: "+("✅ محفوظ" if public_key else "❌ غير محفوظ")+"\\n"
+        edit(cid,mid,"⚡ <b>إعدادات بوابة شحناوي</b>\n\n"
+             +"Public Key: "+("✅ محفوظ" if public_key else "❌ غير محفوظ")+"\n"
              +"Secret Key: "+("✅ محفوظ" if secret_key else "❌ غير محفوظ")
-             +"\\n\\nالمفتاحان محفوظان سرًا ولا يتم عرض قيمتهما.",
+             +"\n\nالمفتاحان محفوظان سرًا ولا يتم عرض قيمتهما.",
              [[{"text":"✏️ إدخال / تغيير Public Key","callback_data":"sha7nawy_cred_public"}],
               [{"text":"✏️ إدخال / تغيير Secret Key","callback_data":"sha7nawy_cred_secret"}],
               [{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}]])
@@ -6923,7 +6923,7 @@ def handle_cb(uid, cid, mid, data):
     elif data == "sha7nawy_start":
         if not is_verified_egyptian(uid):
             edit(cid,mid,"❌ بوابة المحافظ المصرية متاحة للحسابات المصرية بعد تأكيد الدولة.",[[{"text":"🌍 تحقق من الدولة","callback_data":"wallet_country_verify"}],[{"text":"⬅ رجوع","callback_data":"menu_topup"}]]); return
-        edit(cid,mid,"⚡ <b>شحن تلقائي عبر شحناوي</b>\\nاختار المحفظة:",[[{"text":"🟣 فودافون كاش","callback_data":"sha7nawy_method:vf_cash"}],[{"text":"🟢 اتصالات كاش","callback_data":"sha7nawy_method:et_cash"}],[{"text":"⬅ رجوع","callback_data":"menu_topup"}]])
+        edit(cid,mid,"⚡ <b>شحن تلقائي عبر شحناوي</b>\nاختار المحفظة:",[[{"text":"🟣 فودافون كاش","callback_data":"sha7nawy_method:vf_cash"}],[{"text":"🟢 اتصالات كاش","callback_data":"sha7nawy_method:et_cash"}],[{"text":"⬅ رجوع","callback_data":"menu_topup"}]])
     elif data.startswith("sha7nawy_method:"):
         if not is_verified_egyptian(uid):
             edit(cid,mid,"❌ الخدمة متاحة للحسابات المصرية فقط."); return
@@ -6931,7 +6931,7 @@ def handle_cb(uid, cid, mid, data):
         if method not in ("vf_cash","et_cash"): return
         label="فودافون كاش" if method=="vf_cash" else "اتصالات كاش"
         save_state(uid,{"step":"sha7nawy_amount","method":method,"method_label":label})
-        edit(cid,mid,f"اكتب مبلغ الشحن بالجنيه المصري (من 5 إلى 10,000 جنيه) عبر {label}.\\nالمبلغ لازم يكون رقمًا صحيحًا بدون كسور.",[[{"text":"⬅ إلغاء","callback_data":"menu_topup"}]])
+        edit(cid,mid,f"اكتب مبلغ الشحن بالجنيه المصري (من 5 إلى 10,000 جنيه) عبر {label}.\nالمبلغ لازم يكون رقمًا صحيحًا بدون كسور.",[[{"text":"⬅ إلغاء","callback_data":"menu_topup"}]])
     elif data in ("topup_vod", "topup_ets"):
         if not is_verified_egyptian(uid):
             edit(cid, mid, "❌ " + egypt_topup_unavailable_text(), [[{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
@@ -7618,11 +7618,11 @@ def handle_text(uid, cid, text):
             clear_state(uid)
             instruction=("اطلب *9*1# على هاتفك وأكمل تأكيد السحب من محفظة فودافون كاش."
                          if method=="vf_cash" else "اطلب *777*11# أو وافق من تطبيق e& Money لإتمام السحب.")
-            send(cid,f"⏳ <b>تم إنشاء طلب الدفع بنجاح</b>\\n\\nرقم العملية: <code>{esc(reference)}</code>\\nالمبلغ: <b>{amount} جنيه</b>\\nالمحفظة: {label}\\n\\n{instruction}\\n\\nسيتم إضافة الرصيد تلقائيًا بعد تأكيد الدفع من البوابة. لا ترسل الرقم السري أو كود التحقق لأي شخص.")
+            send(cid,f"⏳ <b>تم إنشاء طلب الدفع بنجاح</b>\n\nرقم العملية: <code>{esc(reference)}</code>\nالمبلغ: <b>{amount} جنيه</b>\nالمحفظة: {label}\n\n{instruction}\n\nسيتم إضافة الرصيد تلقائيًا بعد تأكيد الدفع من البوابة. لا ترسل الرقم السري أو كود التحقق لأي شخص.")
         except Exception as exc:
             detail=str(exc)[:220]
             print("[SHA7NAWY_CREATE] "+type(exc).__name__+": "+detail,flush=True)
-            send(cid,"❌ تعذر إنشاء عملية الدفع: "+esc(detail)+"\\nلم يتم إضافة أي رصيد. يمكنك المحاولة مرة أخرى بعد التأكد من بيانات المحفظة.")
+            send(cid,"❌ تعذر إنشاء عملية الدفع: "+esc(detail)+"\nلم يتم إضافة أي رصيد. يمكنك المحاولة مرة أخرى بعد التأكد من بيانات المحفظة.")
         return
     if step == "topup_amount":
         if not is_verified_egyptian(uid):
