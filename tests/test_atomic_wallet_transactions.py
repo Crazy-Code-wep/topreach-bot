@@ -804,7 +804,8 @@ class AtomicWalletTransactionTests(unittest.TestCase):
         self.assertEqual(self._user()["wallets"]["USD"]["available"], 16.75)
         self.assertEqual(self._list("topreach:pending_topup"), [])
 
-    def test_telegram_text_proof_creates_binance_topup_for_manual_review(self):
+    def test_legacy_binance_text_proof_does_not_create_manual_topup(self):
+        # New Binance deposits must use a verified Order ID, not a free-text receipt.
         bot.save_state(self.uid, {
             "step": "binance_proof",
             "amount": 4.50,
@@ -813,18 +814,9 @@ class AtomicWalletTransactionTests(unittest.TestCase):
         with patch.object(bot, "send") as send:
             bot.handle_text(self.uid, self.uid, "Binance transfer completed, receipt reference ABC123")
 
-        pending = self._list("topreach:pending_topup")
-        self.assertEqual(len(pending), 1)
-        topup = pending[0]
-        self.assertEqual(topup["method"], "Binance")
-        self.assertEqual(topup["proof"], "Binance transfer completed, receipt reference ABC123")
-        self.assertNotIn("network", topup)
-        self.assertNotIn("transaction_id", topup)
+        self.assertEqual(self._list("topreach:pending_topup"), [])
         self.assertEqual(self._user()["wallets"]["USD"]["available"], 10.0)
-        self.assertTrue(any(str(call.args[0]) == str(bot.ADMIN_ID) for call in send.call_args_list))
-        approved = bot.process_topup_admin(topup["no"], "done")
-        self.assertTrue(approved["ok"])
-        self.assertEqual(self._user()["wallets"]["USD"]["available"], 14.50)
+        self.assertFalse(any(str(call.args[0]) == str(bot.ADMIN_ID) for call in send.call_args_list))
 
     def test_legacy_wallet_migration_reloads_after_compare_and_set_conflict(self):
         legacy = {
