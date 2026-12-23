@@ -1753,9 +1753,13 @@ if ARGV[2] == 'done' then
   if method == 'Binance' then
     local proof_text = tostring(target.proof or '')
     local proof_photo = tostring(target.proof_file_id or '')
-    local has_proof = (#proof_text >= 5 and #proof_text <= 300) or #proof_photo >= 10
-    -- Binance uses manual proof review only; network and transaction IDs are never required.
-    if not has_proof then
+    local auto_verified = tostring(target.order_id or '') ~= ''
+      and tostring(target.transaction_id or '') ~= ''
+      and (tonumber(target.binance_amount_usdt) or 0) > 0
+    local legacy_manual_proof = (#proof_text >= 5 and #proof_text <= 300) or #proof_photo >= 10
+    -- New Binance deposits require signed Binance history verification; legacy proofs
+    -- remain reviewable by the admin.
+    if not auto_verified and not legacy_manual_proof then
       return cjson.encode({ok=false,code='invalid_binance_proof'})
     end
   elseif method == 'فودافون كاش' or method == 'اتصالات كاش' then
