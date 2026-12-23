@@ -5394,7 +5394,7 @@ def handle(upd):
             udata["wallet_country_pending_action"] = {"type":"text","cid":int(cid),"text":str(text)[:180]}
             save_user(udata)
             tg("sendMessage", {"chat_id":cid,"text":"🌍 <b>تأكيد الدولة مطلوب مرة واحدة</b>\\nاضغط الزر لفتح نافذة التأكيد. بعد النجاح هنكمل طلبك تلقائيًا.","parse_mode":"HTML","reply_markup":{"inline_keyboard":[[{"text":"🌍 تأكيد الدولة والمتابعة","web_app":{"url":WALLET_COUNTRY_APP_URL}}]]}})
-        else: handle_text(uid, cid, text)
+        else: handle_text(uid, cid, text, msg.get("message_id"))
 def admin_panel(cid):
     clear_state(cid)
     po = get_list("topreach:pending_orders"); pt = get_list("topreach:pending_topup")
@@ -6934,7 +6934,7 @@ def ai_support_reply(uid, cid, user_text):
         send(cid, "⚠️ حصلت مشكلة أثناء تجهيز الرد. تقدر تتواصل مع " + support_link())
 
 
-def handle_text(uid, cid, text):
+def handle_text(uid, cid, text, message_id=None):
     restricted_wallet_menus = (
         "🔎 بحث عن خدمة", "بحث عن خدمة", "🔎 Search Services", "Search Services",
         "🏠 القائمة", "القائمة", "🏠 Menu", "Menu",
@@ -6978,6 +6978,11 @@ def handle_text(uid, cid, text):
             saved = str(redis.get(redis_key) or "")
             if not hmac.compare_digest(saved, value):
                 raise RuntimeError("Credential persistence verification failed")
+            if message_id:
+                try:
+                    tg("deleteMessage", {"chat_id": cid, "message_id": message_id})
+                except Exception:
+                    pass
         except Exception as exc:
             print("[BINANCE_CREDENTIAL_SAVE_ERROR] " + type(exc).__name__, flush=True)
             send(cid, "⚠️ تعذر حفظ المفتاح. لم يتم تأكيد الحفظ؛ حاول مرة أخرى.")
