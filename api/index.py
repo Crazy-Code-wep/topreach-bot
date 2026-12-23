@@ -1974,7 +1974,10 @@ def sha7nawy_webhook():
     if not isinstance(payload,dict) or not isinstance(payload.get("data"),dict):
         return jsonify({"ok":False,"error":"invalid_payload"}),400
     txn=payload["data"]
-    event=str(request.headers.get("X-Sha7nawy-Event") or payload.get("event") or "")
+    event=str(payload.get("event") or "")
+    header_event=str(request.headers.get("X-Sha7nawy-Event") or "")
+    if not event or header_event != event:
+        return jsonify({"ok":False,"error":"event_mismatch"}),400
     status=str(txn.get("status") or "")
     reference=str(txn.get("reference") or "")
     number=str(txn.get("number") or "")
@@ -2011,7 +2014,10 @@ def sha7nawy_webhook():
               and str(x.get("reference") or "")==reference),None)
     if not row: return jsonify({"ok":False,"error":"topup_not_found"}),404
     expected_method="فودافون كاش" if method=="vf_cash" else "اتصالات كاش"
-    if (str(row.get("network") or "")!=method or str(row.get("method") or "")!=expected_method
+    metadata=txn.get("metadata") if isinstance(txn.get("metadata"),dict) else {}
+    if (str(row.get("payment_gateway") or "")!="sha7nawy"
+        or (metadata.get("user_id") is not None and str(metadata.get("user_id"))!=str(row.get("uid") or ""))
+        or str(row.get("network") or "")!=method or str(row.get("method") or "")!=expected_method
         or abs(float(row.get("amount") or 0)-amount)>0.000001
         or str(row.get("phone") or "")!=number):
         return jsonify({"ok":False,"error":"transaction_mismatch"}),409
