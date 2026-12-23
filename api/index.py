@@ -5302,10 +5302,23 @@ def handle(upd):
             if not is_admin(uid):
                 send(cid, "❌ الأمر ده متاح للأدمن الرئيسي فقط.")
             else:
+                # Safe runtime diagnostics: never print or return credential values.
+                api_key = os.environ.get("BINANCE_API_KEY", "").strip()
+                api_secret = os.environ.get("BINANCE_API_SECRET", "").strip()
+                binance_names = sorted(name for name in os.environ if "BINANCE" in name.upper())
+                diag = (
+                    "🔎 <b>Binance Runtime Diagnostics</b>\\n"
+                    + "VERCEL_ENV: <code>" + esc(os.environ.get("VERCEL_ENV") or "unset") + "</code>\\n"
+                    + "VERCEL_URL: <code>" + esc(os.environ.get("VERCEL_URL") or "unset") + "</code>\\n"
+                    + "GIT_COMMIT: <code>" + esc((os.environ.get("VERCEL_GIT_COMMIT_SHA") or "unset")[:12]) + "</code>\\n"
+                    + "BINANCE_API_KEY present: <code>" + ("YES" if api_key else "NO") + "</code> (length " + str(len(api_key)) + ")\\n"
+                    + "BINANCE_API_SECRET present: <code>" + ("YES" if api_secret else "NO") + "</code> (length " + str(len(api_secret)) + ")\\n"
+                    + "BINANCE env names: <code>" + esc(", ".join(binance_names) or "none") + "</code>\\n\\n"
+                )
                 try:
                     history = binance_pay_signed_history()
-                    send(cid,
-                        "✅ <b>Binance API connection: OK</b>\\n"
+                    send(cid, diag
+                        + "✅ <b>Binance API connection: OK</b>\\n"
                         + "تم الاتصال بسجل Binance Pay بنجاح.\\n"
                         + "عدد السجلات المسترجعة: <code>" + str(len(history)) + "</code>\\n"
                         + "لم يتم فحص Order ID ولم يتم إضافة أي رصيد."
@@ -5313,8 +5326,8 @@ def handle(upd):
                 except Exception as exc:
                     detail = "{}: {}".format(type(exc).__name__, str(exc)[:240])
                     print("[BINANCE_PAY_DIAGNOSTIC] " + detail, flush=True)
-                    send(cid,
-                        "❌ <b>Binance API connection: FAILED</b>\\n"
+                    send(cid, diag
+                        + "❌ <b>Binance API connection: FAILED</b>\\n"
                         + "<code>" + esc(detail) + "</code>\\n"
                         + "لم يتم إجراء أي تحويل أو إضافة أي رصيد."
                     )
