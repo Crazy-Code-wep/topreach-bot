@@ -1935,6 +1935,53 @@ def save_payment_cfg(cfg):
     if not isinstance(cfg, dict):
         raise ValueError("Invalid payment configuration")
     db_set("topreach:payments:config", cfg)
+
+def binance_pay_signed_history():
+    api_key = os.environ.get("BINANCE_API_KEY", "").strip()
+    api_secret = os.environ.get("BINANCE_API_SECRET", "").strip()
+    if not api_key or not api_secret:
+        raise RuntimeError("Binance API credentials are not configured.")
+    params = {"timestamp": int(time.time() * 1000), "recvWindow": 10000, "limit": 100}
+    query = requests.compat.urlencode(params)
+    signature = hmac.new(api_secret.encode(), query.encode(), hashlib.sha256).hexdigest()
+    response = requests.get("https://api.binance.com/sapi/v1/pay/transactions",
+        params=query + "&signature=" + signature,
+        headers={"X-MBX-APIKEY": api_key}, timeout=(5, 15))
+    response.raise_for_status()
+    payload = response.json()
+    if not isinstance(payload, dict) or payload.get("success") is not True or str(payload.get("code")) != "000000" or not isinstance(payload.get("data"), list):
+        raise RuntimeError("Binance Pay history response was unsuccessful or malformed.")
+    return payload["data"]
+
+def verify_binance_pay_order(order_id, expected_usdt, receiver_uid):
+    order_id = str(order_id or "").strip()
+    if not re.fullmatch(r"[0-9]{8,30}", order_id):
+        return {"ok": False, "code": "invalid_order_id"}
+    try:
+        rows = binance_pay_signed_history()
+    except Exception as exc:
+        print("[BINANCE_PAY_VERIFY_ERROR] " + type(exc).__name__, flush=True)
+        return {"ok": False, "code": "binance_unavailable"}
+    matches = [x for x in rows if isinstance(x, dict) and str(x.get("orderId") or "") == order_id]
+    if len(matches) != 1:
+        return {"ok": False, "code": "order_not_found" if not matches else "ambiguous_order"}
+    row = matches[0]
+    try:
+        amount, expected = float(row.get("amount")), float(expected_usdt)
+    except (TypeError, ValueError):
+        return {"ok": False, "code": "invalid_amount"}
+    receiver = row.get("receiverInfo") if isinstance(row.get("receiverInfo"), dict) else {}
+    if str(row.get("orderType") or "").upper() not in ("C2C", "PAY"):
+        return {"ok": False, "code": "unsupported_order_type"}
+    if amount <= 0 or str(row.get("currency") or "").upper() != "USDT":
+        return {"ok": False, "code": "not_incoming_usdt"}
+    if str(receiver.get("binanceId") or "") != str(receiver_uid):
+        return {"ok": False, "code": "wrong_receiver"}
+    if abs(amount - expected) > 0.00000001:
+        return {"ok": False, "code": "amount_mismatch"}
+    if not row.get("transactionId"):
+        return {"ok": False, "code": "missing_transaction_id"}
+    return {"ok": True, "order": row, "transaction_id": str(row["transactionId"]), "amount_usdt": amount}
 def supplier_cfg():
     v = db_get("topreach:supplier:smmxserver", None)
     if isinstance(v, dict):
@@ -6847,32 +6894,55 @@ def handle_text(uid, cid, text):
         return
     if get_state(uid).get("step") == "binance_amount":
         amt=valid_amount(text)
-        if amt is None: send(cid,"❌ اكتب مبلغًا صحيحًا أكبر من صفر."); return
+        if amt is None or amt > 1000000: send(cid,"❌ اكتب مبلغًا صحيحًا أكبر من صفر وبحد أقصى 1,000,000."); return
         st=get_state(uid)
         if not has_verified_wallet_country(uid) or st.get("currency") != user_currency(uid):
             clear_state(uid); send(cid,"❌ تحقق الدولة غير صالح أو انتهت صلاحيته. أعد التحقق قبل الشحن."); return
-        st.update({"amount":round(float(amt),2),"step":"binance_proof"}); save_state(uid,st)
-        send(cid,f"المبلغ: {amt:.2f} {st['currency']}\nبعد التحويل ابعت صورة إيصال Binance أو اكتب إثبات العملية هنا. الإدارة هتراجع الإثبات وتوافق أو ترفض يدويًا.")
+        wallet_amount=round(float(amt),2)
+        if st["currency"] == "USD":
+            expected_usdt, fx_rate = wallet_amount, 1.0
+        else:
+            fx_rate=currency_fx_rate()
+            if fx_rate <= 0:
+                send(cid,"⚠️ سعر الصرف غير متاح حاليًا. لم يتم إنشاء طلب شحن؛ حاول لاحقًا."); return
+            expected_usdt=round(wallet_amount/fx_rate,8)
+        if expected_usdt <= 0:
+            send(cid,"❌ المبلغ صغير جدًا بعد تحويل العملة."); return
+        st.update({"amount":wallet_amount,"expected_usdt":expected_usdt,"fx_rate":fx_rate,"step":"binance_order_id"}); save_state(uid,st)
+        if user_lang(uid) == "en":
+            send(cid,f"Transfer exactly <b>{expected_usdt:.8f} USDT</b> to the Binance account shown above.\n\nAfter the transfer is completed, send the <b>Order ID</b> shown in Binance payment details. The bot will verify it automatically.")
+        else:
+            send(cid,f"حوّل مبلغ <b>{expected_usdt:.8f} USDT</b> بالضبط إلى حساب Binance الموضح بالأعلى.\n\nبعد اكتمال التحويل، ابعت <b>Order ID</b> الظاهر في تفاصيل العملية داخل Binance، والبوت هيتحقق منه تلقائيًا.")
         return
-    if get_state(uid).get("step") == "binance_proof":
-        proof=text.strip()
-        if len(proof)<5 or len(proof)>300:
-            send(cid,"❌ الإثبات قصير أو طويل جدًا. ابعت صورة التحويل أو إثباتًا مكتوبًا من 5 إلى 300 حرف.")
-            return
+    if get_state(uid).get("step") == "binance_order_id":
+        order_id=text.strip()
         st=get_state(uid)
         if not has_verified_wallet_country(uid) or st.get("currency") != user_currency(uid):
             clear_state(uid); send(cid,"❌ تحقق الدولة غير صالح. أعد التحقق قبل الشحن."); return
-        proof_key=__import__("hashlib").sha256(proof.lower().encode("utf-8")).hexdigest()
-        tobj={"uid":uid,"amount":round(float(st["amount"]),2),"currency":st["currency"],"method":"Binance","proof":proof,"status":"pending","created_at":int(time.time())}
-        created=create_topup_atomic(tobj,"binance:"+uid+":"+proof_key,unique_reference="binance:"+proof_key)
+        if not re.fullmatch(r"[0-9]{8,30}", order_id):
+            send(cid,"❌ رقم Order ID غير صالح. ابعت الرقم كما يظهر في تفاصيل Binance."); return
+        verified=verify_binance_pay_order(order_id,st.get("expected_usdt"),payment_cfg().get("binance_uid"))
+        if not verified.get("ok"):
+            messages={"binance_unavailable":"⚠️ تعذر الاتصال بـ Binance حاليًا. لم يتم إضافة أي رصيد. حاول لاحقًا.","order_not_found":"❌ لم نعثر على Order ID في سجل Binance Pay. تأكد من الرقم وأن التحويل مكتمل.","wrong_receiver":"❌ التحويل ليس واردًا إلى حساب TopReach.","not_incoming_usdt":"❌ العملية ليست تحويل USDT واردًا.","amount_mismatch":"❌ مبلغ التحويل لا يطابق المبلغ المطلوب.","unsupported_order_type":"❌ نوع العملية غير مدعوم للشحن التلقائي.","missing_transaction_id":"⚠️ بيانات العملية غير مكتملة؛ لم تتم إضافة الرصيد."}
+            send(cid,messages.get(verified.get("code"),"❌ تعذر التحقق من العملية. لم يتم إضافة أي رصيد.")); return
+        txid=verified["transaction_id"]
+        tobj={"uid":uid,"amount":round(float(st["amount"]),2),"currency":st["currency"],"method":"Binance","proof":order_id,"order_id":order_id,"transaction_id":txid,"binance_amount_usdt":verified["amount_usdt"],"fx_rate":st.get("fx_rate"),"status":"pending","created_at":int(time.time())}
+        created=create_topup_atomic(tobj,"binance:"+uid+":"+order_id,unique_reference="binance_tx:"+txid)
         if not created.get("ok"):
-            send(cid,"❌ الإثبات مسجل بالفعل أو تعذر تسجيل الطلب. لم يتم إنشاء طلب مكرر."); return
+            send(cid,"❌ رقم العملية مسجل بالفعل أو تعذر تسجيله. لم تتم إضافة أي رصيد."); return
         tobj=created["topup"]
         if created.get("duplicate"):
-            send(cid,f"✅ طلب الشحن #{tobj['no']} مسجل بالفعل."); return
+            send(cid,"✅ رقم العملية مسجل بالفعل. لم تتم إضافة رصيد مرة أخرى."); clear_state(uid); return
+        try:
+            processed=process_topup_admin(tobj["no"],"done")
+        except Exception as exc:
+            print("[BINANCE_AUTO_CREDIT_ERROR] "+type(exc).__name__,flush=True); processed={"ok":False}
         clear_state(uid)
-        send(cid,f"⏳ تم استلام طلب Binance رقم #{tobj['no']} بقيمة {tobj['amount']:.2f} {tobj['currency']}. تم إرسال الإثبات للمراجعة اليدوية، ولن يضاف الرصيد قبل موافقة الإدارة.")
-        send(ADMIN_ID,"🟡 <b>طلب Binance جديد</b>\n"+fmt_full_topup(tobj),[[{"text":"فتح طلبات الشحن","callback_data":"admin_topup"}]])
+        if processed.get("ok"):
+            send(cid,f"✅ تم التحقق من تحويل Binance وإضافة {tobj['amount']:.2f} {tobj['currency']} إلى محفظتك.\nرقم الشحن: #{tobj['no']}")
+        else:
+            send(cid,"⏳ تم التحقق من التحويل وتسجيله، لكن تعذر تحديث المحفظة تلقائيًا. لم نكرر العملية؛ تم إرسالها للمراجعة الإدارية.")
+            send(ADMIN_ID,"⚠️ <b>Binance verified; credit needs review</b>\n"+fmt_full_topup(tobj),[[{"text":"فتح طلبات الشحن","callback_data":"admin_topup"}]])
         return
     if get_state(uid).get("step") == "ai_support":
         ai_support_reply(uid, cid, text)
