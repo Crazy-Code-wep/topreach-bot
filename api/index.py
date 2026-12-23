@@ -6913,7 +6913,7 @@ def handle_cb(uid, cid, mid, data):
         tg("deleteMessage", {"chat_id": cid, "message_id": mid})
         send(cid, f"🛒 <b>{esc(provider_display_name(s, user_lang(uid)))}</b>\n\n{service_input_prompt(s, uid)}")
     elif data == "menu_topup":
-        rows=[[{"text":"⚡ شحن تلقائي - شحناوي","callback_data":"sha7nawy_start"}],[{"text":"🟡 Binance","callback_data":"binance_deposit"}]]
+        rows=[[{"text":"🟡 Binance","callback_data":"binance_deposit"}]]
         if is_verified_egyptian(uid): rows.append([{"text":"🟣 فودافون كاش","callback_data":"topup_vod"},{"text":"🟢 اتصالات كاش","callback_data":"topup_ets"}])
         else:
             rows.append([{"text":"🌍 تحقق من دولة الحساب","callback_data":"wallet_country_verify"}])
@@ -6933,7 +6933,7 @@ def handle_cb(uid, cid, mid, data):
     elif data == "sha7nawy_start":
         if not is_verified_egyptian(uid):
             edit(cid,mid,"❌ بوابة المحافظ المصرية متاحة للحسابات المصرية بعد تأكيد الدولة.",[[{"text":"🌍 تحقق من الدولة","callback_data":"wallet_country_verify"}],[{"text":"⬅ رجوع","callback_data":"menu_topup"}]]); return
-        edit(cid,mid,"⚡ <b>شحن تلقائي عبر شحناوي</b>\nاختار المحفظة:",[[{"text":"🟣 فودافون كاش","callback_data":"sha7nawy_method:vf_cash"}],[{"text":"🟢 اتصالات كاش","callback_data":"sha7nawy_method:et_cash"}],[{"text":"⬅ رجوع","callback_data":"menu_topup"}]])
+        edit(cid,mid,"اختار وسيلة الدفع:",[[{"text":"🟣 فودافون كاش","callback_data":"sha7nawy_method:vf_cash"}],[{"text":"🟢 اتصالات كاش","callback_data":"sha7nawy_method:et_cash"}],[{"text":"⬅ رجوع","callback_data":"menu_topup"}]])
     elif data.startswith("sha7nawy_method:"):
         if not is_verified_egyptian(uid):
             edit(cid,mid,"❌ الخدمة متاحة للحسابات المصرية فقط."); return
@@ -6945,7 +6945,10 @@ def handle_cb(uid, cid, mid, data):
     elif data in ("topup_vod", "topup_ets"):
         if not is_verified_egyptian(uid):
             edit(cid, mid, "❌ " + egypt_topup_unavailable_text(), [[{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
-        method = "فودافون كاش" if data == "topup_vod" else "اتصالات كاش"; save_state(uid, {"step": "topup_amount", "method": method}); edit(cid, mid, f"حول على الرقم ده:\n{VOD if data == 'topup_vod' else ETS}\n\nاكتب مبلغ التحويل بالجنيه المصري (EGP) بـ {method}:")
+        method = "vf_cash" if data == "topup_vod" else "et_cash"
+        label = "فودافون كاش" if method == "vf_cash" else "اتصالات كاش"
+        save_state(uid, {"step": "sha7nawy_amount", "method": method, "method_label": label})
+        edit(cid, mid, f"اكتب مبلغ الشحن بالجنيه المصري (من 5 إلى 10,000 جنيه) عبر {label}.\nالمبلغ لازم يكون رقمًا صحيحًا بدون كسور.", [[{"text": "⬅ إلغاء", "callback_data": "menu_topup"}]])
     elif data == "confirm_order":
         st = get_state(uid)
         if st.get("step") != "order_confirm": edit(cid, mid, "الطلب انتهى."); return
@@ -7302,7 +7305,7 @@ def handle_text(uid, cid, text, message_id=None):
         if not kb: send(cid, "🛒 <b>المتجر فاضي</b>"); return
         send(cid, "🚀 <b>خدمات التزويد - اختر المنصة:</b>", kb); return
     if text in ("💰 شحن رصيد", "شحن رصيد", "💰 Add Funds", "Add Funds"):
-        rows=[[{"text":"⚡ شحن تلقائي - شحناوي","callback_data":"sha7nawy_start"}],[{"text":"🟡 Binance","callback_data":"binance_deposit"}]]
+        rows=[[{"text":"🟡 Binance","callback_data":"binance_deposit"}]]
         if is_verified_egyptian(uid): rows.append([{"text":"🟣 Vodafone Cash","callback_data":"topup_vod"},{"text":"🟢 Etisalat Cash","callback_data":"topup_ets"}])
         else:
             rows.append([{"text":"🌍 تحقق من دولة الحساب","callback_data":"wallet_country_verify"}])
@@ -7632,30 +7635,12 @@ def handle_text(uid, cid, text, message_id=None):
         except Exception as exc:
             detail=str(exc)[:220]
             print("[SHA7NAWY_CREATE] "+type(exc).__name__+": "+detail,flush=True)
-            send(cid,"❌ تعذر إنشاء عملية الدفع: "+esc(detail)+"\nلم يتم إضافة أي رصيد. يمكنك المحاولة مرة أخرى بعد التأكد من بيانات المحفظة.")
+            send(cid,"❌ تعذر بدء الدفع حاليًا. لم يتم إضافة أي رصيد. راجع رقم المحفظة والمبلغ وحاول مرة أخرى.")
         return
-    if step == "topup_amount":
-        if not is_verified_egyptian(uid):
-            clear_state(uid); send(cid, "❌ " + egypt_topup_unavailable_text()); return
-        amt = valid_amount(text)
-        if amt is None: send(cid, "اكتب مبلغ أكبر من صفر"); return
-        st["amount"] = amt; st["step"] = "topup_proof"; save_state(uid, st); num = VOD if st["method"] == "فودافون كاش" else ETS; send(cid, f"حول {esc(amt)} جنيه مصري (EGP) على الرقم ده:\n{num}\n\nبعد ما تحول، هتجيلك رسالة فيها رقم العملية، انسخه وابعته هنا:")
-    elif step == "topup_proof":
-        if not is_verified_egyptian(uid):
-            clear_state(uid); send(cid, "❌ " + egypt_topup_unavailable_text()); return
-        proof = text.strip()
-        if len(proof) < 5 or len(proof) > 100:
-            send(cid, "❌ ابعت رقم العملية بشكل صحيح (من 5 إلى 100 حرف)."); return
-        tobj = {"uid": uid, "amount": st["amount"], "currency":"EGP", "method": st["method"], "proof": proof, "status": "pending"}
-        proof_key=__import__("hashlib").sha256((str(st["method"]).lower()+"|"+proof.lower()).encode("utf-8")).hexdigest()
-        created=create_topup_atomic(tobj, "local:"+uid+":"+proof_key, unique_reference="local:"+proof_key)
-        if not created.get("ok"):
-            send(cid,"❌ رقم العملية مسجل بالفعل أو تعذر تسجيل طلب الشحن. لم يتم إنشاء طلب مكرر."); return
-        tobj=created["topup"]
-        no=tobj["no"]
-        if created.get("duplicate"):
-            send(cid,f"✅ طلب الشحن #{no} مسجل بالفعل ولم يتم إنشاء طلب جديد."); return
-        clear_state(uid); send(cid, f"⏳ تم استلام بيانات عملية الدفع بنجاح!\n\nجاري مراجعة التحويل والتأكد من استلام المبلغ.\n\nسيتم تنفيذ طلبك بعد تأكيد الدفع من فريق TopReach.\n\nشكراً لثقتك بنا 💜\nلأي استفسار، تواصل مع {support_link()}."); send(ADMIN_ID, f"💰 <b>طلب شحن جديد #{no}</b>\nمن: <code>{esc(uid)}</code>\nالمبلغ: {esc(st['amount'])} EGP\nالطريقة: {esc(st['method'])}\nكود العملية: <code>{esc(proof)}</code>", [[{"text":"فتح طلبات الشحن للمراجعة","callback_data":"admin_topup"}]])
+    if step in ("topup_amount", "topup_proof"):
+        clear_state(uid)
+        send(cid, "طريقة الشحن اليدوية لم تعد متاحة. اختار فودافون كاش أو اتصالات كاش من قائمة شحن الرصيد.")
+        return
     elif step == "order_link":
         s = next((x for x in get_services() if x["id"] == st.get("sid")), None)
         if not s or s.get("hidden"): send(cid, "الخدمة مش موجودة."); clear_state(uid); return
