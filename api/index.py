@@ -5771,10 +5771,12 @@ def handle_cb(uid, cid, mid, data):
         today = 0
         try:
             from zoneinfo import ZoneInfo
-            egypt_today = time.strftime("%Y-%m-%d", time.localtime(time.time()))
-            egypt_today = __import__("datetime").datetime.now(ZoneInfo("Africa/Cairo")).date()
+            from datetime import datetime, timezone, timedelta
+            cairo_tz = ZoneInfo("Africa/Cairo")
         except Exception:
-            egypt_today = __import__("datetime").datetime.now(__import__("datetime").timezone(__import__("datetime").timedelta(hours=2))).date()
+            from datetime import datetime, timezone, timedelta
+            cairo_tz = timezone(timedelta(hours=2))
+        egypt_today = datetime.now(cairo_tz).date()
         for target_uid in user_ids:
             record = db_get("topreach:user:" + target_uid, {})
             if not isinstance(record, dict):
@@ -5790,8 +5792,7 @@ def handle_cb(uid, cid, mid, data):
             try:
                 created = int(record.get("created_at") or 0)
                 if created > 0:
-                    from datetime import datetime
-                    if datetime.fromtimestamp(created, ZoneInfo("Africa/Cairo")).date() == egypt_today:
+                    if datetime.fromtimestamp(created, cairo_tz).date() == egypt_today:
                         today += 1
             except Exception:
                 pass
