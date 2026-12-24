@@ -5240,6 +5240,34 @@ def wallet_country_mini_app():
     user["wallet_country_verified_at"] = int(time.time())
     user["wallet_country_source"] = "vercel_ip_geoip"
     save_user(user)
+    # Notify the primary admin once, only after a first successful country verification.
+    try:
+        if not user.get("wallet_country_admin_notified") and ADMIN_ID:
+            username = str(verified.get("username") or "").strip()
+            username_line = ("\n👤 Username: @" + esc(username)) if username else ""
+            verified_at = int(user.get("wallet_country_verified_at") or time.time())
+            verified_time = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(verified_at))
+            notice = (
+                "🆕 <b>مستخدم جديد أكد الدولة في TopReach</b>\n\n"
+                + "🆔 Telegram ID: <code>" + esc(uid) + "</code>"
+                + username_line + "\n"
+                + "🌍 الدولة: <b>" + esc(country) + "</b>\n"
+                + "💱 عملة المحفظة: <b>" + esc(currency) + "</b>\n"
+                + "🕒 وقت التأكيد: <code>" + esc(verified_time) + "</code>\n"
+                + '<a href="tg://user?id=' + esc(uid) + '">فتح حساب المستخدم</a>'
+            )
+            notify_response = tg("sendMessage", {
+                "chat_id": str(ADMIN_ID), "text": notice, "parse_mode": "HTML",
+                "disable_web_page_preview": True
+            })
+            notify_payload = notify_response.json() if notify_response is not None else {}
+            if notify_response is not None and notify_response.status_code == 200 and notify_payload.get("ok"):
+                user["wallet_country_admin_notified"] = True
+                save_user(user)
+            else:
+                print("[COUNTRY_ADMIN_NOTIFY] Telegram delivery failed", flush=True)
+    except Exception as notify_exc:
+        print("[COUNTRY_ADMIN_NOTIFY] " + type(notify_exc).__name__, flush=True)
     resume_wallet_country_pending_action(uid, user)
     return jsonify({"ok":True,"country":country,"currency":currency})
 
