@@ -2049,9 +2049,9 @@ def sha7nawy_webhook():
             if not reason: reason="لم يكتمل تأكيد السحب خلال المهلة المحددة من مزود المحفظة."
             reason=reason[:220]; lang=user_lang(str(row["uid"]))
             if lang=="en":
-                rejection=f"❌ The wallet provider rejected the payment. No balance was added.\\n\\n📌 Reason: {reason}\\n\\nReference: <code>{esc(reference)}</code>\\nContact support if you are sure you completed the payment."
+                rejection=f"❌ The wallet provider rejected the payment. No balance was added.\n\n📌 Reason: {reason}\n\nReference: <code>{esc(reference)}</code>\nContact support if you are sure you completed the payment."
             else:
-                rejection=f"❌ مزود المحفظة رفض العملية. لم يتم إضافة أي رصيد.\\n\\n📌 سبب الرفض: {esc(reason)}\\n\\nتواصل مع الدعم لو أنت متأكد إنك دفعت.\\nالمرجع: <code>{esc(reference)}</code>"
+                rejection=f"❌ مزود المحفظة رفض العملية. لم يتم إضافة أي رصيد.\n\n📌 سبب الرفض: {esc(reason)}\n\nتواصل مع الدعم لو أنت متأكد إنك دفعت.\nالمرجع: <code>{esc(reference)}</code>"
             send(str(row["uid"]),rejection)
             return jsonify({"ok":True,"status":"rejected"}),200
         if result.get("code")=="already_processed": return jsonify({"ok":True,"status":"already_processed"}),200
@@ -3071,10 +3071,10 @@ def wallet_topup_screen(uid):
     bot_balance=wallet_balance(user,cur,"available"); api_balance=wallet_balance(user,cur,"available")
     points=int(user.get("api_points",0) or 0)
     if en:
-        body=f"💰 <b>Your Wallet</b>\\n\\n💳 Bot Balance: <b>{esc(wallet_money(bot_balance,cur))}</b>\\n🔌 API Balance: <b>{esc(wallet_money(api_balance,cur))}</b>\\n⭐ API Points: <b>{points}</b>"
+        body=f"💰 <b>Your Wallet</b>\n\n💳 Bot Balance: <b>{esc(wallet_money(bot_balance,cur))}</b>\n🔌 API Balance: <b>{esc(wallet_money(api_balance,cur))}</b>\n⭐ API Points: <b>{points}</b>"
         kb=[[{"text":"➕ Add Funds","callback_data":"wallet_add_funds","style":"success"}],[{"text":"🧾 Top-up History","callback_data":"wallet_topup_history","style":"primary"}],[{"text":"⬅ Main Menu","callback_data":"menu_home","style":"primary"}]]
     else:
-        body=f"💰 <b>رصيدك الحالي</b>\\n\\n💳 رصيد البوت: <b>{esc(wallet_money(bot_balance,cur))}</b>\\n🔌 رصيد API: <b>{esc(wallet_money(api_balance,cur))}</b>\\n⭐ نقاط API: <b>{points}</b>"
+        body=f"💰 <b>رصيدك الحالي</b>\n\n💳 رصيد البوت: <b>{esc(wallet_money(bot_balance,cur))}</b>\n🔌 رصيد API: <b>{esc(wallet_money(api_balance,cur))}</b>\n⭐ نقاط API: <b>{points}</b>"
         kb=[[{"text":"➕ طلب شحن رصيد","callback_data":"wallet_add_funds","style":"success"}],[{"text":"🧾 سجل الشحن","callback_data":"wallet_topup_history","style":"primary"}],[{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home","style":"primary"}]]
     return body,kb
 def wallet_topup_methods(uid):
@@ -5960,7 +5960,7 @@ def handle_cb(uid, cid, mid, data):
         rows=[x for x in get_list("topreach:all_topups") if str(x.get("uid"))==str(uid)]
         rows=sorted(rows,key=lambda x:int(x.get("created_at",0) or 0),reverse=True)[:10]
         if not rows: history_text="🧾 لا توجد عمليات شحن سابقة." if user_lang(uid)!="en" else "🧾 No top-up history yet."
-        else: history_text="🧾 <b>سجل الشحن</b>\\n\\n"+"\\n".join(f"• {esc(x.get('reference') or x.get('proof') or ('#'+str(x.get('no'))))} — {esc(x.get('amount'))} {esc(x.get('currency','EGP'))} — {esc(x.get('status'))}" for x in rows)
+        else: history_text="🧾 <b>سجل الشحن</b>\n\n"+"\n".join(f"• {esc(x.get('reference') or x.get('proof') or ('#'+str(x.get('no'))))} — {esc(x.get('amount'))} {esc(x.get('currency','EGP'))} — {esc(x.get('status'))}" for x in rows)
         edit(cid,mid,history_text,[[{"text":"⬅ رجوع" if user_lang(uid)!="en" else "⬅ Back","callback_data":"menu_topup","style":"primary"}]]); return
     elif data == "topup_local_info":
         edit(cid, mid, egypt_topup_unavailable_text(), [[{"text":"⬅ رجوع","callback_data":"menu_topup"}]]); return
@@ -6956,7 +6956,7 @@ def handle_cb(uid, cid, mid, data):
         rows=[x for x in get_list("topreach:all_topups") if str(x.get("uid"))==str(uid)]
         rows=sorted(rows,key=lambda x:int(x.get("created_at",0) or 0),reverse=True)[:10]
         if not rows: history_text="🧾 لا توجد عمليات شحن سابقة." if user_lang(uid)!="en" else "🧾 No top-up history yet."
-        else: history_text="🧾 <b>سجل الشحن</b>\\n\\n"+"\\n".join(f"• {esc(x.get('reference') or x.get('proof') or ('#'+str(x.get('no'))))} — {esc(x.get('amount'))} {esc(x.get('currency','EGP'))} — {esc(x.get('status'))}" for x in rows)
+        else: history_text="🧾 <b>سجل الشحن</b>\n\n"+"\n".join(f"• {esc(x.get('reference') or x.get('proof') or ('#'+str(x.get('no'))))} — {esc(x.get('amount'))} {esc(x.get('currency','EGP'))} — {esc(x.get('status'))}" for x in rows)
         edit(cid,mid,history_text,[[{"text":"⬅ رجوع" if user_lang(uid)!="en" else "⬅ Back","callback_data":"menu_topup","style":"primary"}]]); return
     elif data == "topup_local_info":
         edit(cid,mid,egypt_topup_unavailable_text(),[[{"text":"⬅ رجوع","callback_data":"menu_topup"}]])
@@ -6979,7 +6979,7 @@ def handle_cb(uid, cid, mid, data):
         if method not in ("vf_cash","et_cash"): return
         label="فودافون كاش" if method=="vf_cash" else "اتصالات كاش"
         save_state(uid,{"step":"sha7nawy_amount","method":method,"method_label":label})
-        prompt=(f"Enter the amount to add in EGP via {label} (5–10,000)." if user_lang(uid)=="en" else f"اكتب قيمة الرصيد اللي عاوز تضيفه بالجنيه، مثال: 500\\n\\nاكتب cancel للإلغاء.")
+        prompt=(f"Enter the amount to add in EGP via {label} (5–10,000)." if user_lang(uid)=="en" else f"اكتب قيمة الرصيد اللي عاوز تضيفه بالجنيه، مثال: 500\n\nاكتب cancel للإلغاء.")
         edit(cid,mid,prompt,[[{"text":"❌ Cancel" if user_lang(uid)=="en" else "❌ إلغاء","callback_data":"wallet_add_funds","style":"danger"}]])
     elif data in ("topup_vod", "topup_ets"):
         if not is_verified_egyptian(uid):
@@ -7644,9 +7644,9 @@ def handle_text(uid, cid, text, message_id=None):
         save_state(uid,st)
         label="Vodafone Cash" if st.get("method")=="vf_cash" else "Etisalat Cash"
         if user_lang(uid)=="en":
-            review=(f"💳 <b>Review Electronic Wallet Top-up</b>\\n\\n💰 Top-up amount: <b>{amount} EGP</b>\\n💵 Top-up value: {amount} EGP\\n➕ Top-up fee (1%): {fee:.2f} EGP\\n🧾 Total before rounding: {total_before_rounding:.2f} EGP\\n\\n➡️ <b>Final transfer amount: {gateway_amount} EGP</b>\\n📱 Wallet: <b>{label}</b>\\n\\nApprove the wallet withdrawal notification within 60 seconds.\\nTransfer the exact amount shown above.\\n\\nEnter the mobile wallet number you will pay from.")
+            review=(f"💳 <b>Review Electronic Wallet Top-up</b>\n\n💰 Top-up amount: <b>{amount} EGP</b>\n💵 Top-up value: {amount} EGP\n➕ Top-up fee (1%): {fee:.2f} EGP\n🧾 Total before rounding: {total_before_rounding:.2f} EGP\n\n➡️ <b>Final transfer amount: {gateway_amount} EGP</b>\n📱 Wallet: <b>{label}</b>\n\nApprove the wallet withdrawal notification within 60 seconds.\nTransfer the exact amount shown above.\n\nEnter the mobile wallet number you will pay from.")
         else:
-            review=(f"💳 <b>مراجعة شحن المحفظة الإلكترونية</b>\\n\\n💰 قيمة الشحن: <b>{amount} ج.م</b>\\n🧮 قيمة الشحن بالجنيه: {amount} EGP\\n➕ رسوم الشحن: {fee:.2f} EGP (1.00%)\\n🧾 الإجمالي قبل التقريب: {total_before_rounding:.2f} EGP\\n\\n➡️ <b>المبلغ النهائي للتحويل: {gateway_amount} EGP</b>\\n📱 المحفظة: <b>{label}</b>\\n\\n⏱️ افتح إشعار المحفظة ووافق فورًا خلال دقيقة واحدة من وصول الإشعار. بعد انتهاء المهلة ممكن الطلب يترفض.\\n\\n⚠️ حوّل المبلغ الظاهر فوق بالضبط. أي مبلغ مختلف ممكن يتطلب مراجعة يدوية.\\n\\n📱 اكتب رقم المحفظة اللي هتحوّل منها:")
+            review=(f"💳 <b>مراجعة شحن المحفظة الإلكترونية</b>\n\n💰 قيمة الشحن: <b>{amount} ج.م</b>\n🧮 قيمة الشحن بالجنيه: {amount} EGP\n➕ رسوم الشحن: {fee:.2f} EGP (1.00%)\n🧾 الإجمالي قبل التقريب: {total_before_rounding:.2f} EGP\n\n➡️ <b>المبلغ النهائي للتحويل: {gateway_amount} EGP</b>\n📱 المحفظة: <b>{label}</b>\n\n⏱️ افتح إشعار المحفظة ووافق فورًا خلال دقيقة واحدة من وصول الإشعار. بعد انتهاء المهلة ممكن الطلب يترفض.\n\n⚠️ حوّل المبلغ الظاهر فوق بالضبط. أي مبلغ مختلف ممكن يتطلب مراجعة يدوية.\n\n📱 اكتب رقم المحفظة اللي هتحوّل منها:")
         send(cid,review)
         return
     if step == "sha7nawy_phone":
@@ -7676,7 +7676,7 @@ def handle_text(uid, cid, text, message_id=None):
             clear_state(uid)
             instruction=("اطلب *9*1# على هاتفك وأكمل تأكيد السحب من محفظة فودافون كاش."
                          if method=="vf_cash" else "اطلب *777*11# أو وافق من تطبيق e& Money لإتمام السحب.")
-            send(cid,f"✅ <b>تم إنشاء طلب شحن محفظة إلكترونية</b>\\n\\nالمرجع: <code>{esc(reference)}</code>\\nالمحفظة: <b>{label}</b>\\nالمبلغ المطلوب بالضبط: <b>{gateway_amount} EGP</b>\\n\\nحوّل المبلغ من رقم المحفظة اللي كتبته. البوت بيتابع العملية تلقائيًا وهيضيف الرصيد بعد التأكيد. متحوّلش مرة تانية بنفس الطلب.")
+            send(cid,f"✅ <b>تم إنشاء طلب شحن محفظة إلكترونية</b>\n\nالمرجع: <code>{esc(reference)}</code>\nالمحفظة: <b>{label}</b>\nالمبلغ المطلوب بالضبط: <b>{gateway_amount} EGP</b>\n\nحوّل المبلغ من رقم المحفظة اللي كتبته. البوت بيتابع العملية تلقائيًا وهيضيف الرصيد بعد التأكيد. متحوّلش مرة تانية بنفس الطلب.")
         except Exception as exc:
             detail=str(exc)[:220]
             print("[SHA7NAWY_CREATE] "+type(exc).__name__+": "+detail,flush=True)
