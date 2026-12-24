@@ -2018,7 +2018,7 @@ def sha7nawy_webhook():
     if (str(row.get("payment_gateway") or "")!="sha7nawy"
         or (metadata.get("user_id") is not None and str(metadata.get("user_id"))!=str(row.get("uid") or ""))
         or str(row.get("network") or "")!=method or str(row.get("method") or "")!=expected_method
-        or abs(float(row.get("amount") or 0)-amount)>0.000001
+        or abs(float(row.get("gateway_amount",row.get("amount",0)) or 0)-amount)>0.000001
         or str(row.get("phone") or "")!=number):
         return jsonify({"ok":False,"error":"transaction_mismatch"}),409
     if event=="transaction.completed" and status=="completed":
@@ -2045,7 +2045,14 @@ def sha7nawy_webhook():
         try: result=process_topup_admin(row.get("no"),"rejected")
         except Exception: return jsonify({"ok":False,"error":"rejection_processing_failed"}),503
         if result.get("ok"):
-            send(str(row["uid"]),"❌ تم رفض عملية الشحن من شبكة المحفظة. يمكنك بدء طلب جديد.")
+            reason=str(txn.get("reason") or txn.get("failure_reason") or txn.get("rejection_reason") or txn.get("message") or "").strip()
+            if not reason: reason="لم يكتمل تأكيد السحب خلال المهلة المحددة من مزود المحفظة."
+            reason=reason[:220]; lang=user_lang(str(row["uid"]))
+            if lang=="en":
+                rejection=f"❌ The wallet provider rejected the payment. No balance was added.\\n\\n📌 Reason: {reason}\\n\\nReference: <code>{esc(reference)}</code>\\nContact support if you are sure you completed the payment."
+            else:
+                rejection=f"❌ مزود المحفظة رفض العملية. لم يتم إضافة أي رصيد.\\n\\n📌 سبب الرفض: {esc(reason)}\\n\\nتواصل مع الدعم لو أنت متأكد إنك دفعت.\\nالمرجع: <code>{esc(reference)}</code>"
+            send(str(row["uid"]),rejection)
             return jsonify({"ok":True,"status":"rejected"}),200
         if result.get("code")=="already_processed": return jsonify({"ok":True,"status":"already_processed"}),200
         return jsonify({"ok":False,"error":str(result.get("code") or "rejection_failed")}),503
@@ -3052,13 +3059,34 @@ def main_menu_kb(uid=None):
     en = user_lang(str(uid)) == "en" if uid is not None else False
     return [
         [{"text": "🚀 Services" if en else "🚀 خدمات التزويد", "callback_data": "menu_services"}],
-        [{"text": "💰 Add Funds" if en else "💰 شحن رصيد", "callback_data": "menu_topup"}, {"text": "👤 My Account" if en else "👤 حسابي", "callback_data": "account_back"}],
+        [{"text": "💰 Wallet" if en else "💰 الرصيد", "callback_data": "menu_topup"}, {"text": "👤 My Account" if en else "👤 حسابي", "callback_data": "account_back"}],
         [{"text": "📋 My Orders" if en else "📋 طلباتي", "callback_data": "menu_orders"}, {"text": "🔌 API" if en else "🔌 قسم API", "callback_data": "menu_api"}],
         [{"text": "✈️ Official Telegram Channel" if en else "✈️ قناة Telegram الرسمية", "url": "https://t.me/TopReachPanel"}, {"text": "📘 Official Facebook Page" if en else "📘 صفحة Facebook الرسمية", "url": "https://www.facebook.com/TopReachPanel"}],
         [{"text": "🆘 Support" if en else "🆘 الدعم", "url": SUPPORT_URL}],
     ]
-BOTTOM_KB = {"keyboard": [[{"text": "🏠 القائمة"}, {"text": "💰 شحن رصيد"}, {"text": "📋 طلباتي"}], [{"text": "👤 حسابي"}, {"text": "🌐 تابعنا"}], [{"text": "🔌 قسم API"}, {"text": "🆘 الدعم"}]], "resize_keyboard": True, "is_persistent": True}
-BOTTOM_TEXTS = {"🏠 القائمة", "القائمة", "🚀 خدمات التزويد", "خدمات التزويد", "🔎 بحث عن خدمة", "بحث عن خدمة", "🔎 Search Services", "Search Services", "📋 طلباتي", "طلباتي", "💰 شحن رصيد", "شحن رصيد", "👤 حسابي", "حسابي", "🌐 تابعنا", "تابعنا", "🌐 اللغة", "اللغة", "🔌 قسم API", "قسم API", "API", "🆘 الدعم", "الدعم", "🏠 Menu", "Menu", "💰 Add Funds", "Add Funds", "📋 My Orders", "My Orders", "👤 My Account", "My Account", "🌐 Follow us", "Follow us", "🔌 API", "🆘 Support", "Support", "🌐 Language", "🌐 اللغة / Language", "💱 Currency", "💱 العملة"}
+BOTTOM_KB = {"keyboard": [[{"text": "🏠 القائمة"}, {"text": "💰 الرصيد"}, {"text": "📋 طلباتي"}], [{"text": "👤 حسابي"}, {"text": "🌐 تابعنا"}], [{"text": "🔌 قسم API"}, {"text": "🆘 الدعم"}]], "resize_keyboard": True, "is_persistent": True}
+BOTTOM_TEXTS = {"🏠 القائمة", "القائمة", "🚀 خدمات التزويد", "خدمات التزويد", "🔎 بحث عن خدمة", "بحث عن خدمة", "🔎 Search Services", "Search Services", "📋 طلباتي", "طلباتي", "💰 شحن رصيد", "شحن رصيد", "💰 الرصيد", "الرصيد", "👤 حسابي", "حسابي", "🌐 تابعنا", "تابعنا", "🌐 اللغة", "اللغة", "🔌 قسم API", "قسم API", "API", "🆘 الدعم", "الدعم", "🏠 Menu", "Menu", "💰 Add Funds", "Add Funds", "📋 My Orders", "My Orders", "👤 My Account", "My Account", "🌐 Follow us", "Follow us", "🔌 API", "🆘 Support", "Support", "🌐 Language", "🌐 اللغة / Language", "💱 Currency", "💱 العملة"}
+def wallet_topup_screen(uid):
+    user=get_user(uid); cur=user_currency(uid); en=user_lang(uid)=="en"
+    bot_balance=wallet_balance(user,cur,"available"); api_balance=wallet_balance(user,cur,"available")
+    points=int(user.get("api_points",0) or 0)
+    if en:
+        body=f"💰 <b>Your Wallet</b>\\n\\n💳 Bot Balance: <b>{esc(wallet_money(bot_balance,cur))}</b>\\n🔌 API Balance: <b>{esc(wallet_money(api_balance,cur))}</b>\\n⭐ API Points: <b>{points}</b>"
+        kb=[[{"text":"➕ Add Funds","callback_data":"wallet_add_funds","style":"success"}],[{"text":"🧾 Top-up History","callback_data":"wallet_topup_history","style":"primary"}],[{"text":"⬅ Main Menu","callback_data":"menu_home","style":"primary"}]]
+    else:
+        body=f"💰 <b>رصيدك الحالي</b>\\n\\n💳 رصيد البوت: <b>{esc(wallet_money(bot_balance,cur))}</b>\\n🔌 رصيد API: <b>{esc(wallet_money(api_balance,cur))}</b>\\n⭐ نقاط API: <b>{points}</b>"
+        kb=[[{"text":"➕ طلب شحن رصيد","callback_data":"wallet_add_funds","style":"success"}],[{"text":"🧾 سجل الشحن","callback_data":"wallet_topup_history","style":"primary"}],[{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home","style":"primary"}]]
+    return body,kb
+def wallet_topup_methods(uid):
+    en=user_lang(uid)=="en"
+    rows=[[{"text":"🟡 Binance","callback_data":"binance_deposit","style":"primary"}]]
+    if is_verified_egyptian(uid):
+        rows.append([{"text":"💳 Electronic Wallet" if en else "💳 محفظة إلكترونية","callback_data":"sha7nawy_start","style":"primary"}])
+    else:
+        rows.append([{"text":"🌍 Verify country" if en else "🌍 تحقق من دولة الحساب","callback_data":"wallet_country_verify","style":"primary"}])
+    rows.append([{"text":"❌ Cancel" if en else "❌ إلغاء","callback_data":"menu_topup","style":"danger"}])
+    return rows
+
 def _full_width_inline_keyboard(kb):
     # Telegram inline buttons size themselves from their labels. Apply the
     # same balanced spacing centrally to every inline menu in the bot.
@@ -5925,15 +5953,16 @@ def handle_cb(uid, cid, mid, data):
         if not kb: edit(cid, mid, "🛒 <b>المتجر فاضي</b>"); return
         edit(cid, mid, "🏠 <b>القائمة - اختر المنصة:</b>", kb); return
     if data == "menu_topup":
-        rows = [[{"text":"🟡 Binance","callback_data":"binance_deposit"}]]
-        if is_verified_egyptian(uid): rows.append([{"text":"🟣 فودافون كاش","callback_data":"topup_vod"},{"text":"🟢 اتصالات كاش","callback_data":"topup_ets"}])
-        else:
-            rows.append([{"text":"🌍 تحقق من دولة الحساب","callback_data":"wallet_country_verify"}])
-            local_payment_notice = "ℹ️ Local payment methods are available to Egyptian users only" if user_lang(uid) == "en" else "ℹ️ وسائل الدفع المحلية للمصريين فقط"
-            rows.append([{"text":local_payment_notice,"callback_data":"topup_local_info"}])
-        rows.append([{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}])
-        edit(cid, mid, "💰 <b>شحن رصيد</b>\nاختار وسيلة الشحن:", rows); return
-    if data == "topup_local_info":
+        body,kb=wallet_topup_screen(uid); edit(cid,mid,body,kb); return
+    elif data == "wallet_add_funds":
+        edit(cid,mid,"💳 <b>اختر طريقة شحن الرصيد</b>" if user_lang(uid)!="en" else "💳 <b>Choose a top-up method</b>",wallet_topup_methods(uid)); return
+    elif data == "wallet_topup_history":
+        rows=[x for x in get_list("topreach:all_topups") if str(x.get("uid"))==str(uid)]
+        rows=sorted(rows,key=lambda x:int(x.get("created_at",0) or 0),reverse=True)[:10]
+        if not rows: history_text="🧾 لا توجد عمليات شحن سابقة." if user_lang(uid)!="en" else "🧾 No top-up history yet."
+        else: history_text="🧾 <b>سجل الشحن</b>\\n\\n"+"\\n".join(f"• {esc(x.get('reference') or x.get('proof') or ('#'+str(x.get('no'))))} — {esc(x.get('amount'))} {esc(x.get('currency','EGP'))} — {esc(x.get('status'))}" for x in rows)
+        edit(cid,mid,history_text,[[{"text":"⬅ رجوع" if user_lang(uid)!="en" else "⬅ Back","callback_data":"menu_topup","style":"primary"}]]); return
+    elif data == "topup_local_info":
         edit(cid, mid, egypt_topup_unavailable_text(), [[{"text":"⬅ رجوع","callback_data":"menu_topup"}]]); return
     if data == "binance_deposit":
         user=get_user(uid)
@@ -6919,14 +6948,16 @@ def handle_cb(uid, cid, mid, data):
         save_state(uid, {"step": "order_link", "sid": sid})
         tg("deleteMessage", {"chat_id": cid, "message_id": mid})
         send(cid, f"🛒 <b>{esc(provider_display_name(s, user_lang(uid)))}</b>\n\n{service_input_prompt(s, uid)}")
-    elif data == "menu_topup":
-        rows=[[{"text":"🟡 Binance","callback_data":"binance_deposit"}]]
-        if is_verified_egyptian(uid): rows.append([{"text":"🟣 فودافون كاش","callback_data":"topup_vod"},{"text":"🟢 اتصالات كاش","callback_data":"topup_ets"}])
-        else:
-            rows.append([{"text":"🌍 تحقق من دولة الحساب","callback_data":"wallet_country_verify"}])
-            local_payment_notice = "ℹ️ Local payment methods are available to Egyptian users only" if user_lang(uid) == "en" else "ℹ️ وسائل الدفع المحلية للمصريين فقط"
-            rows.append([{"text":local_payment_notice,"callback_data":"topup_local_info"}])
-        edit(cid,mid,"💰 <b>شحن رصيد</b>\nاختار وسيلة الشحن:",rows)
+    if data == "menu_topup":
+        body,kb=wallet_topup_screen(uid); edit(cid,mid,body,kb); return
+    elif data == "wallet_add_funds":
+        edit(cid,mid,"💳 <b>اختر طريقة شحن الرصيد</b>" if user_lang(uid)!="en" else "💳 <b>Choose a top-up method</b>",wallet_topup_methods(uid)); return
+    elif data == "wallet_topup_history":
+        rows=[x for x in get_list("topreach:all_topups") if str(x.get("uid"))==str(uid)]
+        rows=sorted(rows,key=lambda x:int(x.get("created_at",0) or 0),reverse=True)[:10]
+        if not rows: history_text="🧾 لا توجد عمليات شحن سابقة." if user_lang(uid)!="en" else "🧾 No top-up history yet."
+        else: history_text="🧾 <b>سجل الشحن</b>\\n\\n"+"\\n".join(f"• {esc(x.get('reference') or x.get('proof') or ('#'+str(x.get('no'))))} — {esc(x.get('amount'))} {esc(x.get('currency','EGP'))} — {esc(x.get('status'))}" for x in rows)
+        edit(cid,mid,history_text,[[{"text":"⬅ رجوع" if user_lang(uid)!="en" else "⬅ Back","callback_data":"menu_topup","style":"primary"}]]); return
     elif data == "topup_local_info":
         edit(cid,mid,egypt_topup_unavailable_text(),[[{"text":"⬅ رجوع","callback_data":"menu_topup"}]])
     elif data == "binance_deposit":
@@ -6939,8 +6970,8 @@ def handle_cb(uid, cid, mid, data):
         return
     elif data == "sha7nawy_start":
         if not is_verified_egyptian(uid):
-            edit(cid,mid,"❌ بوابة المحافظ المصرية متاحة للحسابات المصرية بعد تأكيد الدولة.",[[{"text":"🌍 تحقق من الدولة","callback_data":"wallet_country_verify"}],[{"text":"⬅ رجوع","callback_data":"menu_topup"}]]); return
-        edit(cid,mid,"اختار وسيلة الدفع:",[[{"text":"🟣 فودافون كاش","callback_data":"sha7nawy_method:vf_cash"}],[{"text":"🟢 اتصالات كاش","callback_data":"sha7nawy_method:et_cash"}],[{"text":"⬅ رجوع","callback_data":"menu_topup"}]])
+            edit(cid,mid,"❌ بوابة المحافظ المصرية متاحة للحسابات المصرية بعد تأكيد الدولة.",[[{"text":"🌍 تحقق من الدولة","callback_data":"wallet_country_verify","style":"primary"}],[{"text":"❌ إلغاء","callback_data":"menu_topup","style":"danger"}]]); return
+        edit(cid,mid,"اختار المحفظة الإلكترونية:",[[{"text":"📱 Vodafone Cash","callback_data":"sha7nawy_method:vf_cash","style":"danger"}],[{"text":"📱 Etisalat Cash","callback_data":"sha7nawy_method:et_cash","style":"success"}],[{"text":"❌ إلغاء","callback_data":"wallet_add_funds","style":"danger"}]])
     elif data.startswith("sha7nawy_method:"):
         if not is_verified_egyptian(uid):
             edit(cid,mid,"❌ الخدمة متاحة للحسابات المصرية فقط."); return
@@ -6948,7 +6979,8 @@ def handle_cb(uid, cid, mid, data):
         if method not in ("vf_cash","et_cash"): return
         label="فودافون كاش" if method=="vf_cash" else "اتصالات كاش"
         save_state(uid,{"step":"sha7nawy_amount","method":method,"method_label":label})
-        edit(cid,mid,f"اكتب مبلغ الشحن بالجنيه المصري (من 5 إلى 10,000 جنيه) عبر {label}.\nالمبلغ لازم يكون رقمًا صحيحًا بدون كسور.",[[{"text":"⬅ إلغاء","callback_data":"menu_topup"}]])
+        prompt=(f"Enter the amount to add in EGP via {label} (5–10,000)." if user_lang(uid)=="en" else f"اكتب قيمة الرصيد اللي عاوز تضيفه بالجنيه، مثال: 500\\n\\nاكتب cancel للإلغاء.")
+        edit(cid,mid,prompt,[[{"text":"❌ Cancel" if user_lang(uid)=="en" else "❌ إلغاء","callback_data":"wallet_add_funds","style":"danger"}]])
     elif data in ("topup_vod", "topup_ets"):
         if not is_verified_egyptian(uid):
             edit(cid, mid, "❌ " + egypt_topup_unavailable_text(), [[{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
@@ -7236,6 +7268,8 @@ def handle_text(uid, cid, text, message_id=None):
         clear_state(uid)
         send(cid, "✅ تم حفظ Binance UID في إعدادات الدفع. يظهر الآن في شاشة شحن الرصيد؛ لا تعتمد أي طلب قبل التحقق من وصول التحويل فعليًا.", [[{"text":"💳 إعدادات الدفع","callback_data":"admin_payments"}]])
         return
+    if get_state(uid).get("step") in ("sha7nawy_amount","sha7nawy_phone") and text.strip().lower()=="cancel":
+        clear_state(uid); send(cid,"❌ تم إلغاء طلب الشحن." if user_lang(uid)!="en" else "❌ Top-up cancelled."); return
     if get_state(uid).get("step") == "binance_amount":
         amt=valid_amount(text)
         if amt is None or amt > 1000000: send(cid,"❌ اكتب مبلغًا صحيحًا أكبر من صفر وبحد أقصى 1,000,000."); return
@@ -7311,14 +7345,10 @@ def handle_text(uid, cid, text, message_id=None):
         kb = customer_plats_page(0, uid)
         if not kb: send(cid, "🛒 <b>المتجر فاضي</b>"); return
         send(cid, "🚀 <b>خدمات التزويد - اختر المنصة:</b>", kb); return
-    if text in ("💰 شحن رصيد", "شحن رصيد", "💰 Add Funds", "Add Funds"):
-        rows=[[{"text":"🟡 Binance","callback_data":"binance_deposit"}]]
-        if is_verified_egyptian(uid): rows.append([{"text":"🟣 Vodafone Cash","callback_data":"topup_vod"},{"text":"🟢 Etisalat Cash","callback_data":"topup_ets"}])
-        else:
-            rows.append([{"text":"🌍 تحقق من دولة الحساب","callback_data":"wallet_country_verify"}])
-            local_payment_notice = "ℹ️ Local payment methods are available to Egyptian users only" if user_lang(uid) == "en" else "ℹ️ وسائل الدفع المحلية للمصريين فقط"
-            rows.append([{"text":local_payment_notice,"callback_data":"topup_local_info"}])
-        send(cid,"💰 <b>شحن رصيد</b>\nاختار وسيلة الشحن:",rows); return
+    if text in ("💰 شحن رصيد","شحن رصيد","💰 الرصيد","الرصيد","💰 Add Funds","Add Funds"):
+        body,kb=wallet_topup_screen(uid); send(cid,body,kb); return
+    if text in ("💳 طلب شحن رصيد","طلب شحن رصيد","➕ طلب شحن رصيد"):
+        send(cid,"💳 <b>اختر طريقة شحن الرصيد</b>",wallet_topup_methods(uid)); return
     if text in ("👤 حسابي", "حسابي", "👤 My Account", "My Account"):
         u = get_user(uid); cur = user_currency(uid); send(cid, f"👤 <b>حسابك</b>\n🆔 <code>{esc(uid)}</code>\n💱 العملة: {cur}\n💰 <b>رصيدك:</b> {esc(wallet_money(wallet_balance(u, cur, 'available'), cur))}\n\nتقدر تشتري بيه أي خدمة من خدمات التزويد", [[{"text":"🔌 قسم API","callback_data":"menu_api"}], [{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]]); return
     if text in ("📋 طلباتي", "طلباتي", "📋 My Orders", "My Orders"):
@@ -7609,8 +7639,15 @@ def handle_text(uid, cid, text, message_id=None):
         amount=int(raw_amount)
         if amount<5 or amount>10000:
             send(cid,"❌ الحد الأدنى 5 جنيه والحد الأقصى 10,000 جنيه."); return
-        st["amount"]=amount; st["step"]="sha7nawy_phone"; save_state(uid,st)
-        send(cid,"ابعت رقم المحفظة المكون من 11 رقمًا ويبدأ بـ 010 أو 011 أو 012 أو 015.")
+        fee=round(amount*0.01,2); total_before_rounding=round(amount*1.02,2); gateway_amount=(amount*102+99)//100
+        st.update({"amount":amount,"fee":fee,"total_before_rounding":total_before_rounding,"gateway_amount":gateway_amount,"step":"sha7nawy_phone"})
+        save_state(uid,st)
+        label="Vodafone Cash" if st.get("method")=="vf_cash" else "Etisalat Cash"
+        if user_lang(uid)=="en":
+            review=(f"💳 <b>Review Electronic Wallet Top-up</b>\\n\\n💰 Top-up amount: <b>{amount} EGP</b>\\n💵 Top-up value: {amount} EGP\\n➕ Top-up fee (1%): {fee:.2f} EGP\\n🧾 Total before rounding: {total_before_rounding:.2f} EGP\\n\\n➡️ <b>Final transfer amount: {gateway_amount} EGP</b>\\n📱 Wallet: <b>{label}</b>\\n\\nApprove the wallet withdrawal notification within 60 seconds.\\nTransfer the exact amount shown above.\\n\\nEnter the mobile wallet number you will pay from.")
+        else:
+            review=(f"💳 <b>مراجعة شحن المحفظة الإلكترونية</b>\\n\\n💰 قيمة الشحن: <b>{amount} ج.م</b>\\n🧮 قيمة الشحن بالجنيه: {amount} EGP\\n➕ رسوم الشحن: {fee:.2f} EGP (1.00%)\\n🧾 الإجمالي قبل التقريب: {total_before_rounding:.2f} EGP\\n\\n➡️ <b>المبلغ النهائي للتحويل: {gateway_amount} EGP</b>\\n📱 المحفظة: <b>{label}</b>\\n\\n⏱️ افتح إشعار المحفظة ووافق فورًا خلال دقيقة واحدة من وصول الإشعار. بعد انتهاء المهلة ممكن الطلب يترفض.\\n\\n⚠️ حوّل المبلغ الظاهر فوق بالضبط. أي مبلغ مختلف ممكن يتطلب مراجعة يدوية.\\n\\n📱 اكتب رقم المحفظة اللي هتحوّل منها:")
+        send(cid,review)
         return
     if step == "sha7nawy_phone":
         if not is_verified_egyptian(uid):
@@ -7624,12 +7661,13 @@ def handle_text(uid, cid, text, message_id=None):
         order_id=str(st.get("order_id") or ("TR"+str(uid)+str(time.time_ns())))
         st.update({"order_id":order_id,"phone":phone}); save_state(uid,st)
         try:
-            data=sha7nawy_create_payment(order_id,phone,amount,method,uid)
+            gateway_amount=int(st.get("gateway_amount") or amount)
+            data=sha7nawy_create_payment(order_id,phone,gateway_amount,method,uid)
             reference=str(data.get("reference") or "")
             if not reference or str(data.get("order_id") or order_id)!=order_id:
                 raise RuntimeError("استجابة بوابة الدفع لا تحتوي على Reference صالح.")
             label="فودافون كاش" if method=="vf_cash" else "اتصالات كاش"
-            topup={"uid":uid,"amount":amount,"currency":"EGP","method":label,"network":method,
+            topup={"uid":uid,"amount":amount,"gateway_amount":gateway_amount,"fee":float(st.get("fee") or 0),"currency":"EGP","method":label,"network":method,
                    "phone":phone,"proof":reference,"reference":reference,"order_id":order_id,
                    "status":"pending","payment_gateway":"sha7nawy"}
             created=create_topup_atomic(topup,"sha7nawy:"+order_id,unique_reference="sha7nawy:"+reference)
@@ -7638,7 +7676,7 @@ def handle_text(uid, cid, text, message_id=None):
             clear_state(uid)
             instruction=("اطلب *9*1# على هاتفك وأكمل تأكيد السحب من محفظة فودافون كاش."
                          if method=="vf_cash" else "اطلب *777*11# أو وافق من تطبيق e& Money لإتمام السحب.")
-            send(cid,f"⏳ <b>تم إنشاء طلب الدفع بنجاح</b>\n\nرقم العملية: <code>{esc(reference)}</code>\nالمبلغ: <b>{amount} جنيه</b>\nالمحفظة: {label}\n\n{instruction}\n\nسيتم إضافة الرصيد تلقائيًا بعد تأكيد الدفع من البوابة. لا ترسل الرقم السري أو كود التحقق لأي شخص.")
+            send(cid,f"✅ <b>تم إنشاء طلب شحن محفظة إلكترونية</b>\\n\\nالمرجع: <code>{esc(reference)}</code>\\nالمحفظة: <b>{label}</b>\\nالمبلغ المطلوب بالضبط: <b>{gateway_amount} EGP</b>\\n\\nحوّل المبلغ من رقم المحفظة اللي كتبته. البوت بيتابع العملية تلقائيًا وهيضيف الرصيد بعد التأكيد. متحوّلش مرة تانية بنفس الطلب.")
         except Exception as exc:
             detail=str(exc)[:220]
             print("[SHA7NAWY_CREATE] "+type(exc).__name__+": "+detail,flush=True)
