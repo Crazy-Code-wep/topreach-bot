@@ -841,10 +841,13 @@ def get_user(uid):
         u = db_get(key, None)
         changed = False
         if not isinstance(u, dict):
-            u = {"id": str(uid), "topup": 0, "held": 0, "orders": [], "created_at": int(time.time())}
-            changed = True
             us = db_get("topreach:users", [])
-            if str(uid) not in us:
+            is_new_registration = str(uid) not in us
+            u = {"id": str(uid), "topup": 0, "held": 0, "orders": []}
+            if is_new_registration:
+                u["created_at"] = int(time.time())
+            changed = True
+            if is_new_registration:
                 us.append(str(uid))
                 db_set("topreach:users", us)
         if "held" not in u:
