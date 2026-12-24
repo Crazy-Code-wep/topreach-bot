@@ -7647,14 +7647,14 @@ def handle_text(uid, cid, text, message_id=None):
         amount=int(raw_amount)
         if amount<5 or amount>10000:
             send(cid,"❌ الحد الأدنى 5 جنيه والحد الأقصى 10,000 جنيه."); return
-        fee=round(amount*0.01,2); total_before_rounding=round(amount*1.01,2); gateway_amount=(amount*101+99)//100
+        fee=round(amount*0.01,2); total_before_rounding=round(amount*1.01,2); gateway_amount=(amount*102+99)//100
         st.update({"amount":amount,"fee":fee,"total_before_rounding":total_before_rounding,"gateway_amount":gateway_amount,"step":"sha7nawy_phone"})
         save_state(uid,st)
         label="Vodafone Cash" if st.get("method")=="vf_cash" else "Etisalat Cash"
         if user_lang(uid)=="en":
-            review=(f"💳 <b>Review Electronic Wallet Top-up</b>\n\n💰 Top-up amount: <b>{amount} EGP</b>\n💵 Top-up value: {amount} EGP\n➕ Top-up fee (1%): {fee:.2f} EGP\n🧾 Total after rounding: {gateway_amount} EGP\n\n➡️ <b>Final transfer amount: {gateway_amount} EGP</b>\n📱 Wallet: <b>{label}</b>\n\nApprove the wallet withdrawal notification within 60 seconds.\nTransfer the exact amount shown above.\n\nEnter the mobile wallet number you will pay from.")
+            review=(f"💳 <b>Review Electronic Wallet Top-up</b>\n\n💰 Top-up amount: <b>{amount} EGP</b>\n💵 Top-up value: {amount} EGP\n➕ Top-up fee (1%): {fee:.2f} EGP\n🧾 Total before rounding: {total_before_rounding:.2f} EGP\n\n➡️ <b>Final transfer amount: {gateway_amount} EGP</b>\n📱 Wallet: <b>{label}</b>\n\nApprove the wallet withdrawal notification within 60 seconds.\nTransfer the exact amount shown above.\n\nEnter the mobile wallet number you will pay from.")
         else:
-            review=(f"💳 <b>مراجعة شحن المحفظة الإلكترونية</b>\n\n💰 قيمة الشحن: <b>{amount} ج.م</b>\n🧮 قيمة الشحن بالجنيه: {amount} EGP\n➕ رسوم الشحن: {fee:.2f} EGP (1.00%)\n🧾 الإجمالي بعد التقريب: {gateway_amount} EGP\n\n➡️ <b>المبلغ النهائي للتحويل: {gateway_amount} EGP</b>\n📱 المحفظة: <b>{label}</b>\n\n⏱️ افتح إشعار المحفظة ووافق فورًا خلال دقيقة واحدة من وصول الإشعار. بعد انتهاء المهلة ممكن الطلب يترفض.\n\n⚠️ حوّل المبلغ الظاهر فوق بالضبط. أي مبلغ مختلف ممكن يتطلب مراجعة يدوية.\n\n📱 اكتب رقم المحفظة اللي هتحوّل منها:")
+            review=(f"💳 <b>مراجعة شحن المحفظة الإلكترونية</b>\n\n💰 قيمة الشحن: <b>{amount} ج.م</b>\n🧮 قيمة الشحن بالجنيه: {amount} EGP\n➕ رسوم الشحن: {fee:.2f} EGP (1.00%)\n🧾 الإجمالي قبل التقريب: {total_before_rounding:.2f} EGP\n\n➡️ <b>المبلغ النهائي للتحويل: {gateway_amount} EGP</b>\n📱 المحفظة: <b>{label}</b>\n\n⏱️ افتح إشعار المحفظة ووافق فورًا خلال دقيقة واحدة من وصول الإشعار. بعد انتهاء المهلة ممكن الطلب يترفض.\n\n⚠️ حوّل المبلغ الظاهر فوق بالضبط. أي مبلغ مختلف ممكن يتطلب مراجعة يدوية.\n\n📱 اكتب رقم المحفظة اللي هتحوّل منها:")
         send(cid,review,[[{"text":"❌ Cancel" if user_lang(uid)=="en" else "❌ إلغاء","callback_data":"wallet_cancel_flow","style":"danger"}]])
         return
     if step == "sha7nawy_phone":
