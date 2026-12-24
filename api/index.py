@@ -841,7 +841,7 @@ def get_user(uid):
         u = db_get(key, None)
         changed = False
         if not isinstance(u, dict):
-            u = {"id": str(uid), "topup": 0, "held": 0, "orders": []}
+            u = {"id": str(uid), "topup": 0, "held": 0, "orders": [], "created_at": int(time.time())}
             changed = True
             us = db_get("topreach:users", [])
             if str(uid) not in us:
@@ -5626,6 +5626,7 @@ def admin_panel(cid):
     if has_perm(uid, "cats"): kb.append([{"text": "📂 إدارة المنصات", "callback_data": "admin_cats"}])
     if has_perm(uid, "orders"): kb.append([{"text": f"📦 إدارة الطلبات ({len(po)})", "callback_data": "admin_orders"}])
     if is_admin(uid):
+        kb.append([{"text": "👥 إحصائيات المستخدمين", "callback_data": "admin_user_stats"}])
         kb.append([{"text": "🔌 إدارة المورد و API", "callback_data": "admin_api"}])
         kb.append([{"text": "💳 إعدادات الدفع", "callback_data": "admin_payments"}])
         kb.append([{"text": "⚡ إعدادات شحناوي", "callback_data": "admin_sha7nawy"}])
@@ -5757,6 +5758,54 @@ def handle_cb(uid, cid, mid, data):
             else:
                 edit(cid, mid, "❌ تم إلغاء الرسالة الجماعية قبل إرسالها.")
             return
+    if data == "admin_user_stats":
+        if not is_admin(uid):
+            edit(cid, mid, "❌ إحصائيات المستخدمين متاحة للأدمن الرئيسي فقط.")
+            return
+        raw_users = db_get("topreach:users", [])
+        user_ids = list(dict.fromkeys(str(x).strip() for x in (raw_users or []) if str(x).strip().isdigit()))
+        total = len(user_ids)
+        egyptian = 0
+        foreign = 0
+        unknown = 0
+        today = 0
+        try:
+            from zoneinfo import ZoneInfo
+            egypt_today = time.strftime("%Y-%m-%d", time.localtime(time.time()))
+            egypt_today = __import__("datetime").datetime.now(ZoneInfo("Africa/Cairo")).date()
+        except Exception:
+            egypt_today = __import__("datetime").datetime.now(__import__("datetime").timezone(__import__("datetime").timedelta(hours=2))).date()
+        for target_uid in user_ids:
+            record = db_get("topreach:user:" + target_uid, {})
+            if not isinstance(record, dict):
+                record = {}
+            country = str(record.get("wallet_country") or "").strip().upper()
+            verified = bool(record.get("wallet_country_verified"))
+            if verified and country == "EG":
+                egyptian += 1
+            elif verified and country and country not in ("UNKNOWN", "UN"):
+                foreign += 1
+            else:
+                unknown += 1
+            try:
+                created = int(record.get("created_at") or 0)
+                if created > 0:
+                    from datetime import datetime
+                    if datetime.fromtimestamp(created, ZoneInfo("Africa/Cairo")).date() == egypt_today:
+                        today += 1
+            except Exception:
+                pass
+        report = (
+            "👥 <b>إحصائيات مستخدمي TopReach</b>\\n\\n"
+            + f"📊 إجمالي المستخدمين المسجلين: <b>{total}</b>\\n"
+            + f"🇪🇬 المستخدمون المصريون: <b>{egyptian}</b>\\n"
+            + f"🌍 المستخدمون الأجانب: <b>{foreign}</b>\\n"
+            + f"🆕 المستخدمون الجدد اليوم: <b>{today}</b>\\n\\n"
+            + f"❔ لم يتم التحقق من دولتهم: <b>{unknown}</b>\\n"
+            + "ملاحظة: لا يمكن تحديد تاريخ انضمام الحسابات القديمة التي لا تحتوي على تاريخ تسجيل؛ إحصائية اليوم تعتمد على تاريخ التسجيل المحفوظ للحساب."
+        )
+        edit(cid, mid, report, [[{"text":"🔄 تحديث الإحصائيات","callback_data":"admin_user_stats"}], [{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}]])
+        return
     if data == "admin_binance_credentials":
         if not is_admin(uid):
             edit(cid, mid, "❌ إعدادات Binance API متاحة للأدمن الرئيسي فقط."); return
