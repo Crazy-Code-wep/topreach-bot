@@ -3084,7 +3084,7 @@ def wallet_topup_methods(uid):
         rows.append([{"text":"💳 Electronic Wallet" if en else "💳 محفظة إلكترونية","callback_data":"sha7nawy_start","style":"primary"}])
     else:
         rows.append([{"text":"🌍 Verify country" if en else "🌍 تحقق من دولة الحساب","callback_data":"wallet_country_verify","style":"primary"}])
-    rows.append([{"text":"❌ Cancel" if en else "❌ إلغاء","callback_data":"menu_topup","style":"danger"}])
+    rows.append([{"text":"❌ Cancel" if en else "❌ إلغاء","callback_data":"wallet_cancel_flow","style":"danger"}])
     return rows
 
 def _full_width_inline_keyboard(kb):
@@ -5956,6 +5956,10 @@ def handle_cb(uid, cid, mid, data):
         body,kb=wallet_topup_screen(uid); edit(cid,mid,body,kb); return
     elif data == "wallet_add_funds":
         edit(cid,mid,"💳 <b>اختر طريقة شحن الرصيد</b>" if user_lang(uid)!="en" else "💳 <b>Choose a top-up method</b>",wallet_topup_methods(uid)); return
+    elif data == "wallet_cancel_flow":
+        clear_state(uid)
+        body,kb=wallet_topup_screen(uid)
+        edit(cid,mid,body,kb); return
     elif data == "wallet_topup_history":
         rows=[x for x in get_list("topreach:all_topups") if str(x.get("uid"))==str(uid)]
         rows=sorted(rows,key=lambda x:int(x.get("created_at",0) or 0),reverse=True)[:10]
@@ -6952,6 +6956,10 @@ def handle_cb(uid, cid, mid, data):
         body,kb=wallet_topup_screen(uid); edit(cid,mid,body,kb); return
     elif data == "wallet_add_funds":
         edit(cid,mid,"💳 <b>اختر طريقة شحن الرصيد</b>" if user_lang(uid)!="en" else "💳 <b>Choose a top-up method</b>",wallet_topup_methods(uid)); return
+    elif data == "wallet_cancel_flow":
+        clear_state(uid)
+        body,kb=wallet_topup_screen(uid)
+        edit(cid,mid,body,kb); return
     elif data == "wallet_topup_history":
         rows=[x for x in get_list("topreach:all_topups") if str(x.get("uid"))==str(uid)]
         rows=sorted(rows,key=lambda x:int(x.get("created_at",0) or 0),reverse=True)[:10]
@@ -6965,13 +6973,13 @@ def handle_cb(uid, cid, mid, data):
         if not user.get("wallet_country_verified") or user.get("wallet_currency") not in ("EGP","USD"):
             edit(cid,mid,"🟡 <b>شحن عبر Binance</b>\nBinance متاح للجميع، لكن يجب التحقق من دولة الحساب أولًا لتحديد عملة المحفظة الصحيحة.",[[{"text":"🌍 تحقق من الدولة","callback_data":"wallet_country_verify"}],[{"text":"⬅ رجوع","callback_data":"menu_topup"}]]); return
         cfg=payment_cfg(); cur=user_currency(uid); save_state(uid,{"step":"binance_amount","currency":cur})
-        edit(cid,mid,f"🟡 <b>شحن عبر Binance</b>\nعملة محفظتك: <b>{cur}</b>\n\n📷 أرسلت لك صورة QR الخاصة بالدفع بالأسفل. امسحها من تطبيق Binance وتأكد من ظهور الحساب HAMED_ANANY قبل التحويل.\n\nابعت مبلغ الإيداع بعملة {cur} بعد مراجعة تفاصيل الدفع داخل التطبيق.",[[{"text":"⬅ إلغاء","callback_data":"menu_topup"}]])
+        edit(cid,mid,f"🟡 <b>شحن عبر Binance</b>\nعملة محفظتك: <b>{cur}</b>\n\n📷 أرسلت لك صورة QR الخاصة بالدفع بالأسفل. امسحها من تطبيق Binance وتأكد من ظهور الحساب HAMED_ANANY قبل التحويل.\n\nابعت مبلغ الإيداع بعملة {cur} بعد مراجعة تفاصيل الدفع داخل التطبيق.",[[{"text":"❌ إلغاء","callback_data":"wallet_cancel_flow","style":"danger"}]])
         if not send_binance_qr(cid,cfg,cur,user_lang(uid)): send(cid,"⚠️ QR delivery failed. No transfer was started; please try again later." if user_lang(uid) == "en" else "⚠️ تعذر إرسال صورة QR الآن. لم يتم بدء التحويل؛ حاول مرة أخرى لاحقًا.")
         return
     elif data == "sha7nawy_start":
         if not is_verified_egyptian(uid):
             edit(cid,mid,"❌ بوابة المحافظ المصرية متاحة للحسابات المصرية بعد تأكيد الدولة.",[[{"text":"🌍 تحقق من الدولة","callback_data":"wallet_country_verify","style":"primary"}],[{"text":"❌ إلغاء","callback_data":"menu_topup","style":"danger"}]]); return
-        edit(cid,mid,"اختار المحفظة الإلكترونية:",[[{"text":"📱 Vodafone Cash","callback_data":"sha7nawy_method:vf_cash","style":"danger"}],[{"text":"📱 Etisalat Cash","callback_data":"sha7nawy_method:et_cash","style":"success"}],[{"text":"❌ إلغاء","callback_data":"wallet_add_funds","style":"danger"}]])
+        edit(cid,mid,"اختار المحفظة الإلكترونية:",[[{"text":"📱 Vodafone Cash","callback_data":"sha7nawy_method:vf_cash","style":"danger"}],[{"text":"📱 Etisalat Cash","callback_data":"sha7nawy_method:et_cash","style":"success"}],[{"text":"❌ إلغاء","callback_data":"wallet_cancel_flow","style":"danger"}]])
     elif data.startswith("sha7nawy_method:"):
         if not is_verified_egyptian(uid):
             edit(cid,mid,"❌ الخدمة متاحة للحسابات المصرية فقط."); return
@@ -6980,14 +6988,14 @@ def handle_cb(uid, cid, mid, data):
         label="فودافون كاش" if method=="vf_cash" else "اتصالات كاش"
         save_state(uid,{"step":"sha7nawy_amount","method":method,"method_label":label})
         prompt=(f"Enter the amount to add in EGP via {label} (5–10,000)." if user_lang(uid)=="en" else f"اكتب قيمة الرصيد اللي عاوز تضيفه بالجنيه، مثال: 500\n\nاكتب cancel للإلغاء.")
-        edit(cid,mid,prompt,[[{"text":"❌ Cancel" if user_lang(uid)=="en" else "❌ إلغاء","callback_data":"wallet_add_funds","style":"danger"}]])
+        edit(cid,mid,prompt,[[{"text":"❌ Cancel" if user_lang(uid)=="en" else "❌ إلغاء","callback_data":"wallet_cancel_flow","style":"danger"}]])
     elif data in ("topup_vod", "topup_ets"):
         if not is_verified_egyptian(uid):
             edit(cid, mid, "❌ " + egypt_topup_unavailable_text(), [[{"text": "⬅ القائمة الرئيسية", "callback_data": "menu_home"}]]); return
         method = "vf_cash" if data == "topup_vod" else "et_cash"
         label = "فودافون كاش" if method == "vf_cash" else "اتصالات كاش"
         save_state(uid, {"step": "sha7nawy_amount", "method": method, "method_label": label})
-        edit(cid, mid, f"اكتب مبلغ الشحن بالجنيه المصري (من 5 إلى 10,000 جنيه) عبر {label}.\nالمبلغ لازم يكون رقمًا صحيحًا بدون كسور.", [[{"text": "⬅ إلغاء", "callback_data": "menu_topup"}]])
+        edit(cid, mid, f"اكتب مبلغ الشحن بالجنيه المصري (من 5 إلى 10,000 جنيه) عبر {label}.\nالمبلغ لازم يكون رقمًا صحيحًا بدون كسور.", [[{"text": "❌ إلغاء", "callback_data": "wallet_cancel_flow","style":"danger"}]])
     elif data == "confirm_order":
         st = get_state(uid)
         if st.get("step") != "order_confirm": edit(cid, mid, "الطلب انتهى."); return
@@ -7639,7 +7647,7 @@ def handle_text(uid, cid, text, message_id=None):
         amount=int(raw_amount)
         if amount<5 or amount>10000:
             send(cid,"❌ الحد الأدنى 5 جنيه والحد الأقصى 10,000 جنيه."); return
-        fee=round(amount*0.01,2); total_before_rounding=round(amount*1.02,2); gateway_amount=(amount*102+99)//100
+        fee=round(amount*0.01,2); total_before_rounding=round(amount*1.01,2); gateway_amount=(amount*102+99)//100
         st.update({"amount":amount,"fee":fee,"total_before_rounding":total_before_rounding,"gateway_amount":gateway_amount,"step":"sha7nawy_phone"})
         save_state(uid,st)
         label="Vodafone Cash" if st.get("method")=="vf_cash" else "Etisalat Cash"
@@ -7647,7 +7655,7 @@ def handle_text(uid, cid, text, message_id=None):
             review=(f"💳 <b>Review Electronic Wallet Top-up</b>\n\n💰 Top-up amount: <b>{amount} EGP</b>\n💵 Top-up value: {amount} EGP\n➕ Top-up fee (1%): {fee:.2f} EGP\n🧾 Total before rounding: {total_before_rounding:.2f} EGP\n\n➡️ <b>Final transfer amount: {gateway_amount} EGP</b>\n📱 Wallet: <b>{label}</b>\n\nApprove the wallet withdrawal notification within 60 seconds.\nTransfer the exact amount shown above.\n\nEnter the mobile wallet number you will pay from.")
         else:
             review=(f"💳 <b>مراجعة شحن المحفظة الإلكترونية</b>\n\n💰 قيمة الشحن: <b>{amount} ج.م</b>\n🧮 قيمة الشحن بالجنيه: {amount} EGP\n➕ رسوم الشحن: {fee:.2f} EGP (1.00%)\n🧾 الإجمالي قبل التقريب: {total_before_rounding:.2f} EGP\n\n➡️ <b>المبلغ النهائي للتحويل: {gateway_amount} EGP</b>\n📱 المحفظة: <b>{label}</b>\n\n⏱️ افتح إشعار المحفظة ووافق فورًا خلال دقيقة واحدة من وصول الإشعار. بعد انتهاء المهلة ممكن الطلب يترفض.\n\n⚠️ حوّل المبلغ الظاهر فوق بالضبط. أي مبلغ مختلف ممكن يتطلب مراجعة يدوية.\n\n📱 اكتب رقم المحفظة اللي هتحوّل منها:")
-        send(cid,review)
+        send(cid,review,[[{"text":"❌ Cancel" if user_lang(uid)=="en" else "❌ إلغاء","callback_data":"wallet_cancel_flow","style":"danger"}]])
         return
     if step == "sha7nawy_phone":
         if not is_verified_egyptian(uid):
