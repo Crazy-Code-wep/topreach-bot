@@ -1,10 +1,11 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "regions": ["fra1"],
-  "crons": [
-    {
+  "schedules": {
+    "supplier-status-sync": {
       "path": "/supplier-status-sync",
-      "schedule": "0 0 * * *"
+      "schedule": "*/15 * * * *",
+      "requestMethod": "GET"
     }
-  ]
+  }
 }
