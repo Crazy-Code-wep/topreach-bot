@@ -6493,10 +6493,10 @@ def handle_cb(uid, cid, mid, data):
             if not result.get("duplicate"):
                 customer_uid = str(order.get("uid"))
                 customer_message = (
-                    f"✅ تمت الموافقة على طلبك #{no} وإرساله للمزود للتنفيذ.\n"
+                    f"✅ تمت الموافقة على طلبك #{no} بنجاح، وجارٍ تنفيذ طلبك.\n"
                     "🔄 سنرسل لك تحديثات الحالة تلقائيًا."
                     if user_lang(customer_uid) == "ar"
-                    else f"✅ Your order #{no} has been approved and submitted for processing.\n🔄 We will send status updates automatically."
+                    else f"✅ Your order #{no} has been approved and is now being processed.\n🔄 We will send status updates automatically."
                 )
                 send(customer_uid, customer_message)
                 send(ADMIN_ID, f"🤖 تمت الموافقة على الطلب #{no} وإرساله تلقائيًا إلى SMMXServer.\nرقم طلب المزود: <code>{esc(result.get('supplier_order_id') or updated.get('supplier_order_id'))}</code>")
