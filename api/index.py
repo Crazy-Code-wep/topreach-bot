@@ -2379,7 +2379,7 @@ def submit_smmxserver_order_after_approval(order):
             quantity = 0
         if not comments or len(comments) != quantity:
             return {"ok": False, "code": "invalid_custom_comments"}
-        add_params["comments"] = "\\n".join(comments)
+        add_params["comments"] = "\n".join(comments)
     else:
         try:
             quantity = int(order.get("qty") or 0)
