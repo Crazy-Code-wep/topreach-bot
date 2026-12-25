@@ -1330,6 +1330,19 @@ def run_smmxserver_status_sync():
                     print("[SUPPLIER_SYNC] order status save rejected: " + str(status_update.get("code", "unknown")), flush=True)
                     continue
                 current = status_update["order"]
+                previous_supplier_status = str(order.get("supplier_status") or "").strip().lower()
+                if normalized and normalized != previous_supplier_status and normalized not in ("completed", "complete", "canceled", "cancelled", "refunded", "failed", "partial"):
+                    status_label = supplier_status
+                    if user_lang(uid) == "ar":
+                        status_label = {
+                            "pending": "قيد الانتظار لدى المزود",
+                            "in progress": "قيد التنفيذ",
+                            "processing": "قيد التنفيذ",
+                            "inprogress": "قيد التنفيذ",
+                        }.get(normalized, supplier_status)
+                        send(uid, f"📌 تحديث طلبك #{no}: {esc(status_label)}.")
+                    else:
+                        send(uid, f"📌 Update for order #{no}: {esc(status_label)}.")
                 if normalized in ("completed", "complete"):
                     actual_cost = current.get("actual_cost")
                     cost_source = current.get("actual_cost_source")
@@ -2325,6 +2338,101 @@ def supplier_request(action, **params):
     if isinstance(data, dict) and data.get("error"):
         raise ValueError(str(data.get("error"))[:300])
     return data
+
+
+def submit_smmxserver_order_after_approval(order):
+    """Submit one admin-approved SMMXServer order exactly once."""
+    if not isinstance(order, dict):
+        return {"ok": False, "code": "order_missing"}
+    no = str(order.get("no") or "").strip()
+    uid = str(order.get("uid") or "").strip()
+    if not no or not uid:
+        return {"ok": False, "code": "order_missing"}
+    if str(order.get("supplier") or "").lower() != "smmxserver":
+        return {"ok": False, "code": "not_smmxserver_order"}
+    if str(order.get("supplier_order_id") or "").strip():
+        return {"ok": True, "duplicate": True, "order": order}
+    if str(order.get("status") or "").lower() != "pending":
+        return {"ok": False, "code": "invalid_order_status"}
+    service = next((x for x in get_services() if str(x.get("id")) == str(order.get("sid"))), None)
+    if not service or service.get("hidden"):
+        return {"ok": False, "code": "service_unavailable"}
+    if str(service.get("supplier") or "").lower() != "smmxserver":
+        return {"ok": False, "code": "service_supplier_mismatch"}
+    service_id = str(order.get("supplier_service_id") or service.get("supplier_service_id") or "").strip()
+    if not service_id or service_id != str(service.get("supplier_service_id") or "").strip():
+        return {"ok": False, "code": "supplier_service_unlinked"}
+    if not service.get("api_enabled"):
+        return {"ok": False, "code": "service_api_disabled"}
+    provider_kind = service_provider_kind(service)
+    if provider_kind not in ("default", "custom_comments"):
+        return {"ok": False, "code": "unsupported_service_type"}
+    if not supplier_service_is_current(service_id):
+        return {"ok": False, "code": "supplier_service_not_current"}
+    cfg = supplier_cfg()
+    add_params = {"service": service_id, "link": str(order.get("link") or "")}
+    if provider_kind == "custom_comments":
+        comments = normalize_custom_comments(str(order.get("comments") or ""))
+        try:
+            quantity = int(order.get("qty") or 0)
+        except (TypeError, ValueError):
+            quantity = 0
+        if not comments or len(comments) != quantity:
+            return {"ok": False, "code": "invalid_custom_comments"}
+        add_params["comments"] = "\\n".join(comments)
+    else:
+        try:
+            quantity = int(order.get("qty") or 0)
+        except (TypeError, ValueError):
+            quantity = 0
+        if quantity <= 0:
+            return {"ok": False, "code": "invalid_quantity"}
+        add_params["quantity"] = quantity
+
+    # A permanent per-order claim prevents duplicate supplier orders if the
+    # request times out or the server crashes after SMMXServer accepted it.
+    claim_key = "topreach:supplier_submission_claim:" + no
+    if not redis or REDIS_DOWN:
+        return {"ok": False, "code": "database_unavailable"}
+    try:
+        claimed = redis.set(claim_key, str(int(time.time())), nx=True)
+    except Exception:
+        return {"ok": False, "code": "database_unavailable"}
+    if not claimed:
+        fresh = next((x for x in get_list("topreach:all_orders") if str(x.get("no")) == no), {})
+        if fresh.get("supplier_order_id"):
+            return {"ok": True, "duplicate": True, "order": fresh}
+        return {"ok": False, "code": "submission_already_attempted"}
+
+    try:
+        result = supplier_request("add", **add_params)
+        if not isinstance(result, dict) or not result.get("order"):
+            raise ValueError(str(result.get("error", "لم يرجع المورد رقم الطلب.")) if isinstance(result, dict) else "استجابة غير متوقعة من المورد.")
+        charge_egp = None
+        if result.get("charge") is not None:
+            try:
+                fx = float(cfg.get("usd_egp", 0) or 0)
+                if fx > 0:
+                    charge_egp = round(float(result.get("charge")) * fx, 2)
+            except (TypeError, ValueError, OverflowError):
+                charge_egp = None
+        attached = update_supplier_submission_atomic(
+            no, uid, "attached", supplier_order_id=result.get("order"), actual_cost=charge_egp
+        )
+        if not attached.get("ok"):
+            raise RuntimeError("Supplier accepted the order but TopReach could not save the supplier order ID: " + str(attached.get("code", "unknown")))
+        return {"ok": True, "order": attached.get("order"), "supplier_order_id": str(result.get("order"))}
+    except Exception as exc:
+        try:
+            uncertain = update_supplier_submission_atomic(no, uid, "uncertain", error=str(exc))
+            if uncertain.get("attached"):
+                return {"ok": True, "duplicate": True, "order": uncertain.get("order")}
+        except Exception as update_exc:
+            print("[SUPPLIER_SUBMISSION_STATE_ERROR] {} {}".format(no, type(update_exc).__name__), flush=True)
+        print("[SUPPLIER_APPROVAL_SUBMISSION_UNCERTAIN] {} {}".format(no, type(exc).__name__), flush=True)
+        return {"ok": False, "code": "submission_uncertain", "error": str(exc)[:240]}
+
+
 def refresh_usd_egp(force=False):
     """Refresh the cached USD/EGP reference rate at most once per provider update."""
     cfg = supplier_cfg()
@@ -6303,7 +6411,14 @@ def handle_cb(uid, cid, mid, data):
         if not x: edit(cid, mid, "الطلب غير موجود."); return
         kb = []
         if x.get("status") == "pending":
-            kb.append([{"text":"📨 تم إرسال الطلب للمورد / قيد التنفيذ", "callback_data":f"ao_proc:{no}"}])
+            if str(x.get("supplier") or "").lower() == "smmxserver" and not x.get("supplier_order_id"):
+                service = next((z for z in get_services() if str(z.get("id")) == str(x.get("sid"))), {})
+                if service.get("api_enabled") and service_provider_kind(service) in ("default", "custom_comments"):
+                    kb.append([{"text":"✅ موافقة وإرسال للمزود تلقائيًا", "callback_data":f"ao_submit:{no}"}])
+                else:
+                    kb.append([{"text":"⚠️ الخدمة غير مهيأة للإرسال الآلي", "callback_data":f"ao_view:{no}"}])
+            else:
+                kb.append([{"text":"📨 تم إرسال الطلب للمورد / قيد التنفيذ", "callback_data":f"ao_proc:{no}"}])
             kb.append([{"text":"❌ إلغاء + رد الرصيد", "callback_data":f"ao_refund:{no}"}])
         elif x.get("status") == "waiting_supplier":
             if not (x.get("supplier") == "smmxserver" and not x.get("supplier_order_id")):
@@ -6324,6 +6439,56 @@ def handle_cb(uid, cid, mid, data):
         if x.get("status") == "waiting_supplier" and x.get("supplier") == "smmxserver" and not x.get("supplier_order_id"):
             order_text += "\n\n⚠️ نتيجة إرسال الطلب للمورد غير مؤكدة. راجع لوحة SMMXServer قبل تغيير الحالة أو رد الرصيد؛ المبلغ سيظل محجوزًا."
         edit(cid, mid, order_text, kb)
+    elif data.startswith("ao_submit:"):
+        no = data.split(":", 1)[1]
+        orders = get_list("topreach:all_orders")
+        order = next((z for z in orders if str(z.get("no")) == no), None)
+        if not order:
+            edit(cid, mid, "الطلب غير موجود.")
+            return
+        if str(order.get("status") or "").lower() != "pending":
+            edit(cid, mid, "⚠️ الطلب لم يعد في حالة انتظار الموافقة. افتح تفاصيله للتأكد من حالته.", [[{"text":"⬅ الطلب","callback_data":f"ao_view:{no}"}]])
+            return
+        if str(order.get("supplier") or "").lower() != "smmxserver":
+            edit(cid, mid, "⚠️ الطلب ليس تابعًا لـ SMMXServer.")
+            return
+        if order.get("supplier_order_id"):
+            edit(cid, mid, "✅ الطلب مسجل بالفعل لدى المزود.", [[{"text":"⬅ الطلب","callback_data":f"ao_view:{no}"}]])
+            return
+        result = submit_smmxserver_order_after_approval(order)
+        if result.get("ok"):
+            updated = result.get("order") or order
+            if not result.get("duplicate"):
+                customer_uid = str(order.get("uid"))
+                customer_message = (
+                    f"✅ تمت الموافقة على طلبك #{no} وإرساله للمزود للتنفيذ.\n"
+                    "🔄 سنرسل لك تحديثات الحالة تلقائيًا."
+                    if user_lang(customer_uid) == "ar"
+                    else f"✅ Your order #{no} has been approved and submitted for processing.\n🔄 We will send status updates automatically."
+                )
+                send(customer_uid, customer_message)
+                send(ADMIN_ID, f"🤖 تمت الموافقة على الطلب #{no} وإرساله تلقائيًا إلى SMMXServer.\nرقم طلب المزود: <code>{esc(result.get('supplier_order_id') or updated.get('supplier_order_id'))}</code>")
+            edit(cid, mid, "✅ تمت الموافقة وإرسال الطلب للمزود بنجاح.", [[{"text":"⬅ تفاصيل الطلب","callback_data":f"ao_view:{no}"}], [{"text":"⬅ سجل الطلبات","callback_data":"admin_orders"}]])
+            return
+        messages = {
+            "service_unavailable": "الخدمة غير موجودة أو مخفية.",
+            "service_supplier_mismatch": "بيانات الخدمة لا تطابق المزود المسجل في الطلب.",
+            "supplier_service_unlinked": "كود خدمة المزود غير مربوط بشكل صحيح.",
+            "service_api_disabled": "API غير مفعّل لهذه الخدمة.",
+            "unsupported_service_type": "نوع الخدمة غير مدعوم في الإرسال الآلي.",
+            "supplier_service_not_current": "كود الخدمة غير موجود في أحدث قائمة مزود؛ حدّث قائمة الخدمات قبل الموافقة.",
+            "invalid_custom_comments": "تعذر التحقق من عدد التعليقات المخصصة.",
+            "invalid_quantity": "كمية الطلب غير صحيحة.",
+            "database_unavailable": "قاعدة البيانات غير متاحة؛ لم يتم إرسال الطلب.",
+            "submission_already_attempted": "⚠️ سبق بدء محاولة إرسال لهذا الطلب ونتيجتها غير محسومة. راجع سجل SMMXServer قبل أي إجراء لتجنب تكرار الطلب.",
+            "submission_uncertain": "⚠️ لم نتمكن من تأكيد نتيجة الإرسال. الطلب تحت المراجعة ورصيد العميل ما زال محجوزًا. راجع سجل SMMXServer قبل إعادة أي محاولة.",
+            "invalid_order_status": "حالة الطلب لا تسمح بالإرسال.",
+        }
+        detail = messages.get(result.get("code"), "تعذر إرسال الطلب للمزود.")
+        if result.get("error") and result.get("code") == "submission_uncertain":
+            detail += "\n" + esc(result.get("error"))
+        edit(cid, mid, "❌ " + detail, [[{"text":"⬅ تفاصيل الطلب","callback_data":f"ao_view:{no}"}]])
+        return
     elif data.startswith("ao_proc:"):
         no=data[8:]
         orders=get_list("topreach:all_orders")
