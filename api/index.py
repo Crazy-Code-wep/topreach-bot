@@ -4703,7 +4703,7 @@ def provider_display_name(item, lang="ar"):
     value = str(item.get("name") or "")
     if lang == "en":
         shown = tr_text(value, "en")
-        return f"Service #{str(item.get('id') or '').strip()}" if re.search(r"[\\u0600-\\u06FF]", shown) else (shown or "Service")
+        return f"Service #{str(item.get('id') or '').strip()}" if re.search(r"[\u0600-\u06FF]", shown) else (shown or "Service")
     shown = ar_service_text(value) if re.search(r"[A-Za-z]", value) else value
     if re.search(r"[A-Za-z]", shown):
         return f"خدمة رقم {str(item.get('id') or '').strip()}" if item.get("id") else "خدمة تزويد"
