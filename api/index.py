@@ -5067,6 +5067,11 @@ def customer_smm_api():
             return jsonify({"order": existing.get("no"), "status": existing.get("status"), "duplicate": True}), 200
         order = created["order"]
         no = order["no"]
+        notify_admin_event(
+            "📦 طلب API جديد",
+            f"رقم الطلب: <b>#{esc(no)}</b>\nالعميل: <code>{esc(uid)}</code>\nالخدمة: {esc(order.get('name'))}\nالكمية: {esc(order.get('qty'))}\nالمبلغ: {esc(order.get('wallet_total'))} {esc(order.get('wallet_currency', wallet_cur))}\nالمصدر: API",
+            "admin_orders",
+        )
 
         cfg = supplier_cfg()
         if cfg.get("mode") == "automatic" and item.get("supplier") == "smmxserver" and item.get("api_enabled") and item.get("supplier_service_id") and service_provider_kind(item) in ("default", "custom_comments"):
@@ -5607,6 +5612,11 @@ def handle(upd):
                     return
                 clear_state(uid)
                 send(cid,f"⏳ تم استلام صورة إثبات Binance للطلب #{tobj['no']} بقيمة {tobj['amount']:.2f} {tobj['currency']}. سيتم مراجعتها يدويًا قبل إضافة الرصيد.")
+                notify_admin_event(
+                    "🟡 طلب شحن Binance جديد بانتظار المراجعة",
+                    f"رقم الشحن: <b>#{esc(tobj.get('no'))}</b>\nالعميل: <code>{esc(uid)}</code>\nالمبلغ: <b>{esc(tobj.get('amount'))} {esc(tobj.get('currency'))}</b>\nإثبات التحويل مرفق في رسالة الشحن.",
+                    "admin_topup",
+                )
                 tg("sendPhoto",{"chat_id":str(ADMIN_ID),"photo":photo_id,"caption":f"🟡 طلب Binance #{tobj['no']}\nالعميل: {uid}\nالمبلغ: {tobj['amount']:.2f} {tobj['currency']}\nراجع الصورة ثم وافق أو ارفض من طلبات الشحن.","reply_markup":{"inline_keyboard":[[{"text":"فتح طلبات الشحن","callback_data":"admin_topup"}]]}})
             else:
                 send(cid,"وصلت الصورة. لرفع إثبات Binance، ابدأ طلب الشحن أولًا من زر شحن الرصيد.")
@@ -7301,6 +7311,11 @@ def handle_cb(uid, cid, mid, data):
             and bool(s.get("api_enabled"))
             and service_provider_kind(s) in ("default", "custom_comments")
         )
+        notify_admin_event(
+            "📦 طلب جديد بانتظار المراجعة" if approval_required else "📦 طلب جديد",
+            f"رقم الطلب: <b>#{esc(no)}</b>\nالعميل: <code>{esc(uid)}</code>\nالخدمة: {esc(ord_obj.get('name'))}\nالكمية: {esc(ord_obj.get('qty'))}\nالمبلغ المحجوز: {esc(wallet_money(wallet_total, cur))}\nالحالة: " + ("بانتظار موافقتك ثم الإرسال للمزود" if approval_required else "طلب جديد"),
+            "admin_orders",
+        )
         if approval_required:
             intro = (
                 f"⏳ <b>تم استلام طلبك #{no} بنجاح، وهو الآن بانتظار مراجعة الإدارة.</b>\nسيتم إرساله للتنفيذ تلقائيًا بعد الموافقة."
@@ -7975,6 +7990,11 @@ def handle_text(uid, cid, text, message_id=None):
             if not created.get("ok"):
                 raise RuntimeError("تعذر تسجيل عملية الدفع بأمان في قاعدة البيانات.")
             clear_state(uid)
+            notify_admin_event(
+                "💳 طلب شحن محفظة إلكترونية جديد",
+                f"رقم الشحن: <b>#{esc(created.get('topup', {}).get('no'))}</b>\nالعميل: <code>{esc(uid)}</code>\nالمبلغ: <b>{esc(gateway_amount)} EGP</b>\nالمحفظة: {esc(label)}\nرقم المحفظة المحوِّلة: <code>{esc(phone)}</code>\nمرجع العملية: <code>{esc(reference)}</code>\nالحالة: بانتظار تأكيد الدفع من العميل/البوابة.",
+                "admin_topup",
+            )
             instruction=("اطلب *9*1# على هاتفك وأكمل تأكيد السحب من محفظة فودافون كاش."
                          if method=="vf_cash" else "اطلب *777*11# أو وافق من تطبيق e& Money لإتمام السحب.")
             send(cid,f"✅ <b>تم إنشاء طلب شحن محفظة إلكترونية</b>\n\nالمرجع: <code>{esc(reference)}</code>\nالمحفظة: <b>{label}</b>\nالمبلغ المطلوب بالضبط: <b>{gateway_amount} EGP</b>\n\nحوّل المبلغ من رقم المحفظة اللي كتبته. البوت بيتابع العملية تلقائيًا وهيضيف الرصيد بعد التأكيد. متحوّلش مرة تانية بنفس الطلب.")
