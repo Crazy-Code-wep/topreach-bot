@@ -2868,7 +2868,7 @@ def import_all_supplier_services(replace_all=False):
         raw_name = str(provider.get("name") or f"Provider service {sid}").strip()
         raw_category = str(provider.get("category") or "").strip()
         raw_type = str(provider.get("type") or "Default").strip()
-        name = ar_service_text(raw_name)[:80]
+        name = raw_name[:80]
         platform, raw_sub = _provider_platform_guess(provider)
         if not platform:
             platform = "خدمات أخرى"
@@ -4696,19 +4696,18 @@ def provider_display_sub(item, lang="ar"):
 
 
 def provider_display_name(item, lang="ar"):
-    value = str(item.get("supplier_provider_name") or item.get("name") or "") if item.get("supplier") == "smmxserver" else str(item.get("name") or "")
-    service_id = str(item.get("supplier_service_id") or item.get("id") or "").strip()
+    # Supplier service names are provider catalog data, not localized UI copy.
+    # Preserve the exact original name in Arabic and English interfaces.
+    if item.get("supplier") == "smmxserver":
+        return str(item.get("supplier_provider_name") or item.get("name") or "Service")
+    value = str(item.get("name") or "")
     if lang == "en":
-        if item.get("supplier") == "smmxserver":
-            shown = value or "Service"
-        else:
-            shown = tr_text(value, "en")
-        return f"Service #{service_id}" if re.search(r"[\u0600-\u06FF]", shown) else (shown or "Service")
+        shown = tr_text(value, "en")
+        return f"Service #{str(item.get('id') or '').strip()}" if re.search(r"[\\u0600-\\u06FF]", shown) else (shown or "Service")
     shown = ar_service_text(value) if re.search(r"[A-Za-z]", value) else value
     if re.search(r"[A-Za-z]", shown):
-        return f"خدمة رقم {service_id}" if service_id else "خدمة تزويد"
+        return f"خدمة رقم {str(item.get('id') or '').strip()}" if item.get("id") else "خدمة تزويد"
     return shown or "خدمة تزويد"
-
 
 def customer_subs_page(pl, page=0, uid=None):
     """Paginated localized subcategories; callback keys remain based on stored values."""
@@ -7667,13 +7666,13 @@ def handle_text(uid, cid, text, message_id=None):
                 platform=canonical_platform(raw_platform)[:30] or "خدمات أخرى"
                 custom=get_custom(); custom.setdefault(platform,"📦"); save_custom(custom)
         imported_sub=ar_service_text(raw_sub)[:40]
-        name=ar_service_text(x.get("name") or f"خدمة المورد {sid}")[:80]
+        raw_provider_name=str(x.get("name") or f"Provider service {sid}").strip(); name=raw_provider_name[:80]
         try: provider_rate=float(x.get("rate",0) or 0)
         except: provider_rate=0
         nid=str(max([int(z.get("id",999)) for z in servs if str(z.get("id"," ")).isdigit()]+[999])+1)
         provider_type = str(x.get("type") or "Default")
         provider_description = supplier_service_description(x)
-        imported_service = {"id":nid,"name":name,"platform":platform,"sub":imported_sub,"price":v,"cost":supplier_rate_egp(provider_rate),"supplier_rate_usd":provider_rate,"min":provider_min,"max":provider_max,"desc":provider_description or f"خدمة مستوردة من SMMXServer | النوع: {ar_service_text(provider_type)} | ID: {sid}","supplier_provider_description":provider_description,"hidden":True,"supplier":"smmxserver","supplier_service_id":sid,"provider_type":provider_type,"refill":bool(x.get("refill",False)),"cancel":bool(x.get("cancel",False)),"api_enabled":service_provider_kind({"provider_type": provider_type}) in ("default", "custom_comments"),"needs_review":service_provider_kind({"provider_type": provider_type}) == "unsupported"}
+        imported_service = {"id":nid,"name":name,"platform":platform,"sub":imported_sub,"price":v,"cost":supplier_rate_egp(provider_rate),"supplier_rate_usd":provider_rate,"min":provider_min,"max":provider_max,"desc":provider_description or f"خدمة مستوردة من SMMXServer | النوع: {ar_service_text(provider_type)} | ID: {sid}","supplier_provider_description":provider_description,"hidden":True,"supplier":"smmxserver","supplier_service_id":sid,"supplier_provider_name":raw_provider_name,"provider_type":provider_type,"refill":bool(x.get("refill",False)),"cancel":bool(x.get("cancel",False)),"api_enabled":service_provider_kind({"provider_type": provider_type}) in ("default", "custom_comments"),"needs_review":service_provider_kind({"provider_type": provider_type}) == "unsupported"}
         average_time = str(x.get("average_time") or "").strip()
         if average_time:
             imported_service["average_time"] = average_time
