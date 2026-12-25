@@ -3277,6 +3277,28 @@ def send(cid, text, kb=None, bottom=False):
             print(f"[TG_SEND_ERROR] status={response.status_code} ok={payload.get('ok') if isinstance(payload, dict) else 'unknown'} description={description}", flush=True)
     except Exception as exc:
         print("[TG_SEND_ERROR] response_check_failed=" + type(exc).__name__, flush=True)
+def notify_admin_event(title, details, callback_data="admin_back"):
+    """Send actionable operational alerts to the main admin's private Telegram chat."""
+    admin_chat = str(ADMIN_ID or "").strip()
+    if not admin_chat:
+        return False
+    message = "🔔 <b>تنبيه إداري جديد - TopReach</b>\n\n" + str(title or "حدث جديد") + "\n" + str(details or "")
+    keyboard = [[{"text":"📂 فتح لوحة الإدارة","callback_data":str(callback_data or "admin_back")}]]
+    try:
+        response = tg("sendMessage", {
+            "chat_id": admin_chat,
+            "text": message,
+            "parse_mode": "HTML",
+            "reply_markup": {"inline_keyboard": keyboard},
+            "_skip_localization": True,
+        })
+        payload = response.json() if response is not None else {}
+        return bool(response is not None and response.status_code == 200 and isinstance(payload, dict) and payload.get("ok"))
+    except Exception as exc:
+        print("[ADMIN_EVENT_NOTIFY_ERROR] " + type(exc).__name__, flush=True)
+        return False
+
+
 def edit(cid, mid, text, kb=None):
     # Update the active Telegram message in place: one API request per screen
     # transition instead of sendMessage + deleteMessage.
