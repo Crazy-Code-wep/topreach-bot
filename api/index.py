@@ -7272,8 +7272,28 @@ def handle_cb(uid, cid, mid, data):
             return
         ord_obj = created["order"]
         no = ord_obj["no"]
-        clear_state(uid); edit(cid, mid, f"⏳ <b>تم استلام طلبك #{no} بنجاح، وجارٍ تجهيز طلبك.</b>\n\n🛒 {esc(provider_display_name(s, user_lang(uid)))}\n🔗 {esc(st['link'])}\n📊 الكمية: {esc(st['qty'])}\n💰 المبلغ المحجوز: {esc(wallet_money(wallet_total, cur))}")
-        cfg=supplier_cfg()
+        cfg = supplier_cfg()
+        approval_required = (
+            cfg.get("mode") != "automatic"
+            and str(s.get("supplier") or "").lower() == "smmxserver"
+            and bool(s.get("api_enabled"))
+            and service_provider_kind(s) in ("default", "custom_comments")
+        )
+        if approval_required:
+            intro = (
+                f"⏳ <b>تم استلام طلبك #{no} بنجاح، وهو الآن بانتظار مراجعة الإدارة.</b>\nسيتم إرساله للتنفيذ تلقائيًا بعد الموافقة."
+                if user_lang(uid) == "ar"
+                else f"⏳ Your order #{no} has been received and is awaiting admin approval.\nIt will be submitted automatically once approved."
+            )
+        else:
+            intro = (
+                f"⏳ <b>تم استلام طلبك #{no} بنجاح، وجارٍ تجهيز طلبك.</b>"
+                if user_lang(uid) == "ar"
+                else f"⏳ Your order #{no} has been received and is being prepared."
+            )
+        clear_state(uid)
+        edit(cid, mid, intro + f"\n\n🛒 {esc(provider_display_name(s, user_lang(uid)))}\n🔗 {esc(st['link'])}\n📊 الكمية: {esc(st['qty'])}\n💰 المبلغ المحجوز: {esc(wallet_money(wallet_total, cur))}")
+
         if cfg.get("mode")=="automatic" and s.get("supplier")=="smmxserver" and s.get("api_enabled") and s.get("supplier_service_id") and service_provider_kind(s) in ("default", "custom_comments"):
             try:
                 if not supplier_service_is_current(s.get("supplier_service_id")):
