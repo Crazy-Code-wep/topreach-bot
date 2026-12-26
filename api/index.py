@@ -3226,6 +3226,7 @@ def api_settings_kb():
     cfg=supplier_cfg(); mode=cfg.get("mode","manual")
     return [[{"text":"🔑 إضافة / تغيير API Key","callback_data":"api_set_key"}],
             [{"text":"🧪 اختبار الاتصال والرصيد","callback_data":"api_test"},{"text":"📥 جلب خدمات المورد","callback_data":"api_fetch"}],
+            [{"text":"📝 تحديث أوصاف الخدمات الآن","callback_data":"api_desc_sync"}],
             [{"text":"⚡ استيراد كل الخدمات تلقائيًا","callback_data":"api_import_all"}],
             [{"text":"🧭 تقرير مطابقة الخدمات غير المربوطة","callback_data":"match_report:0"}],
             [{"text":"🔄 تفعيل / تحديث سعر الدولار تلقائيًا","callback_data":"api_auto_fx"}],
@@ -6771,6 +6772,18 @@ def handle_cb(uid, cid, mid, data):
         except Exception as e:
             cfg=supplier_cfg(); cfg["test_ok"]=False; save_supplier_cfg(cfg)
             edit(cid,mid,api_settings_text()+f"\n\n❌ <b>فشل الاختبار:</b> {esc(str(e)[:300])}",api_settings_kb())
+    elif data == "api_desc_sync":
+        try:
+            result = sync_smmxserver_service_descriptions()
+            edit(cid,mid,
+                 "✅ انتهى فحص أوصاف خدمات SMMXServer.\n\n"
+                 + f"🔎 الخدمات التي تمت مراجعتها: {int(result.get('checked', 0))}\n"
+                 + f"📝 أوصاف جديدة/محدثة في قائمة المورد: {int(result.get('catalog_updated', 0))}\n"
+                 + f"🛍 أوصاف جديدة/محدثة في المتجر: {int(result.get('products_updated', 0))}\n\n"
+                 + "لو وصف خدمة لسه مش ظاهر عند المورد، هنعيد المحاولة تلقائيًا كل 15 دقيقة.",
+                 api_settings_kb())
+        except Exception as e:
+            edit(cid,mid,"❌ تعذر تحديث أوصاف الخدمات: " + esc(str(e)[:250]),api_settings_kb())
     elif data == "api_fetch":
         try:
             result=supplier_request("services")
