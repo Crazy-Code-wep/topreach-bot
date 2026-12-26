@@ -4560,13 +4560,10 @@ def service_card(s, uid=None):
     lang = user_lang(uid) if uid is not None else "ar"
     display_name = provider_display_name(s, lang)
     display_sub = provider_display_sub(s, lang)
-    if lang == "ar" and desc and re.search(r"[A-Za-z]", desc):
-        # Supplier descriptions are commonly English-only; never leak them into Arabic UI.
-        desc = "خدمة تزويد متاحة عبر TopReach."
-    if lang == "en" and desc and re.search(r"[\u0600-\u06FF]", desc):
-        # Never leak Arabic admin/provider descriptions into English UI.
-        desc = "Growth service available through TopReach."
-    display_desc = tr_text(desc or ("Growth service available through TopReach." if lang == "en" else "خدمة تزويد متاحة عبر TopReach."), lang)
+    # Preserve the supplier's original description verbatim in either language.
+    # Do not replace a real provider description with a generic fallback merely
+    # because it is written in the other language.
+    display_desc = desc or ("Growth service available through TopReach." if lang == "en" else "خدمة تزويد متاحة عبر TopReach.")
     display_platform = tr_text(ar_platform(s["platform"]), lang)
     if lang == "en" and re.search(r"[\u0600-\u06FF]", display_platform):
         display_platform = canonical_platform(s["platform"]) if re.search(r"[A-Za-z]", str(s.get("platform") or "")) else "Other Platforms"
@@ -6959,14 +6956,14 @@ def handle_cb(uid, cid, mid, data):
         average_time = str(x.get("average_time") or "").strip()
         if average_time:
             txt += (f"\n⏱ Average completion time: {esc(average_time)}" if en else f"\n⏱ متوسط وقت التنفيذ: {esc(format_average_time(average_time))}")
-        provider_description = str(x.get("description") or x.get("Description") or x.get("desc") or "").strip()
+        provider_description = supplier_service_description(x)
         if en:
-            description_text = provider_description if not re.search(r"[\u0600-\u06FF]", provider_description) else "No description was provided by the supplier."
-            txt += f"\n\n📝 <b>Description:</b>\n{esc(description_text[:1500] if description_text else 'No description was provided by the supplier.')}"
+            description_text = provider_description or "No description was provided by the supplier."
+            txt += f"\n\n📝 <b>Supplier description (original language):</b>\n{esc(description_text[:1500])}"
             txt += f"\n📊 Limits: {x.get('min')} - {x.get('max')}"
         else:
-            description_text = localized_catalog_text(provider_description, "ar", "لم يرسل المورد وصفًا لهذه الخدمة")
-            txt += f"\n\n📝 <b>الوصف:</b>\n{esc(description_text[:1500])}"
+            description_text = provider_description or "لم يرسل المورد وصفًا لهذه الخدمة"
+            txt += f"\n\n📝 <b>وصف المورد (باللغة الأصلية):</b>\n{esc(description_text[:1500])}"
             txt += f"\n📊 الحدود: {x.get('min')} - {x.get('max')}"
         edit(cid,mid,txt,[[{"text":"➕ استيراد كخدمة جديدة","callback_data":f"api_import:{sid}"}],[{"text":"🔗 ربط بخدمة موجودة","callback_data":f"api_link_page:{sid}:0"}],[{"text":"⬅ قائمة الخدمات","callback_data":"api_page:0"}]])
     elif data.startswith("api_link_page:"):
