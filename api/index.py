@@ -4564,7 +4564,7 @@ def format_average_time(value):
 def translate_admin_description_to_english(value):
     """Translate an admin-written Arabic service description and reject untranslated Arabic."""
     source = str(value or "").strip()
-    if not source or not re.search(r"[\\u0600-\\u06FF]", source):
+    if not source or not re.search(r"[\u0600-\u06FF]", source):
         return source
     try:
         response = requests.get(
@@ -4578,7 +4578,7 @@ def translate_admin_description_to_english(value):
             str(part[0]) for part in (payload[0] if isinstance(payload, list) and payload else [])
             if isinstance(part, list) and part and part[0]
         ).strip()
-        if not translated or re.search(r"[\\u0600-\\u06FF]", translated):
+        if not translated or re.search(r"[\u0600-\u06FF]", translated):
             return ""
         return translated[:1500]
     except Exception:
@@ -4596,7 +4596,7 @@ def service_card(s, uid=None):
     if admin_desc:
         if lang == "en":
             admin_desc_en = str(s.get("admin_description_en") or "").strip()
-            desc = admin_desc_en or (admin_desc if not re.search(r"[\\u0600-\\u06FF]", admin_desc) else "")
+            desc = admin_desc_en or (admin_desc if not re.search(r"[\u0600-\u06FF]", admin_desc) else "")
         else:
             desc = admin_desc
     elif s.get("supplier") == "smmxserver":
@@ -6473,7 +6473,7 @@ def handle_cb(uid, cid, mid, data):
         edit(cid, mid, "✅ اتحذفت.")
     elif data.startswith("medit_price:"): save_state(uid, {"step": "edit_price", "sid": data[12:]}); edit(cid, mid, "ابعت السعر الجديد لكل 1000:")
     elif data.startswith("medit_cost:"): save_state(uid, {"step": "edit_cost", "sid": data[11:]}); edit(cid, mid, "💸 ابعت تكلفة المورد لكل 1000 بالجنيه (اكتب 0 لو غير محددة):")
-    elif data.startswith("medit_desc:"): save_state(uid, {"step": "edit_desc", "sid": data[11:]}); edit(cid, mid, "📝 ابعت وصف الإدارة الذي تريد عرضه للعملاء (حد أقصى 500 حرف).\nاكتب بالعربي وسيتم إنشاء نسخة إنجليزية تلقائيًا للمستخدمين أصحاب لغة تيليجرام الإنجليزية.\\nلمسح وصف الإدارة والعودة لوصف المورد/النص البديل، ابعت علامة - فقط:")
+    elif data.startswith("medit_desc:"): save_state(uid, {"step": "edit_desc", "sid": data[11:]}); edit(cid, mid, "📝 ابعت وصف الإدارة الذي تريد عرضه للعملاء (حد أقصى 500 حرف).\nاكتب بالعربي وسيتم إنشاء نسخة إنجليزية تلقائيًا للمستخدمين أصحاب لغة تيليجرام الإنجليزية.\nلمسح وصف الإدارة والعودة لوصف المورد/النص البديل، ابعت علامة - فقط:")
     elif data == "admin_orders":
         lst = get_list("topreach:all_orders")
         if not lst: edit(cid, mid, "مفيش طلبات مسجلة."); return
@@ -7926,7 +7926,7 @@ def handle_text(uid, cid, text, message_id=None):
             else:
                 manual_desc = manual_desc[:500]
                 translated_desc = translate_admin_description_to_english(manual_desc)
-                if re.search(r"[\\u0600-\\u06FF]", manual_desc) and not translated_desc:
+                if re.search(r"[\u0600-\u06FF]", manual_desc) and not translated_desc:
                     send(cid, "⚠️ تعذرت ترجمة الوصف تلقائيًا الآن. لم يتم حفظ التعديل حتى لا يظهر الوصف العربي للمستخدمين الأجانب. حاول مرة أخرى بعد قليل.")
                     return
                 s["admin_description"] = manual_desc
