@@ -507,7 +507,8 @@ def get_services():
     pricing_cfg = db_get("topreach:supplier:smmxserver", {})
     pricing_migration_needed = isinstance(pricing_cfg, dict) and not pricing_cfg.get("fixed_profit_pricing_v1")
     retail_profit_migration_needed = isinstance(pricing_cfg, dict) and not pricing_cfg.get("retail_profit_3_egp_v1")
-    if not pricing_migration_needed and not retail_profit_migration_needed and SERVICES_MEM is not None and now - SERVICES_MEM_TS < SERVICES_CACHE_TTL:
+    google_reviews_profit_migration_needed = isinstance(pricing_cfg, dict) and not pricing_cfg.get("google_reviews_profit_50_40_v1")
+    if not pricing_migration_needed and not retail_profit_migration_needed and not google_reviews_profit_migration_needed and SERVICES_MEM is not None and now - SERVICES_MEM_TS < SERVICES_CACHE_TTL:
         return SERVICES_MEM
     p = db_get("topreach:services", None)
     if not isinstance(p, list) or not p:
@@ -536,6 +537,17 @@ def get_services():
                 cost_value = float(x.get("cost", 0) or 0)
                 if cost_value > 0:
                     x["price"] = round(cost_value + 3.0, 2)
+                    x["supplier_price_mode"] = "auto"
+                    changed = True
+            except (TypeError, ValueError):
+                pass
+        # One-time migration: update existing automatically priced Google review services.
+        # Keep any admin-entered manual price unchanged.
+        if google_reviews_profit_migration_needed and x.get("supplier") == "smmxserver" and x.get("supplier_price_mode") != "manual" and is_google_reviews_service(x):
+            try:
+                cost_value = float(x.get("cost", 0) or 0)
+                if cost_value > 0:
+                    x["price"] = round(cost_value * 1.50, 2)
                     x["supplier_price_mode"] = "auto"
                     changed = True
             except (TypeError, ValueError):
@@ -590,7 +602,10 @@ def get_services():
     if retail_profit_migration_needed:
         pricing_cfg["retail_profit_3_egp_v1"] = True
         pricing_cfg["retail_profit_migrated_at"] = int(time.time())
-    if pricing_migration_needed or retail_profit_migration_needed:
+    if google_reviews_profit_migration_needed:
+        pricing_cfg["google_reviews_profit_50_40_v1"] = True
+        pricing_cfg["google_reviews_profit_migrated_at"] = int(time.time())
+    if pricing_migration_needed or retail_profit_migration_needed or google_reviews_profit_migration_needed:
         db_set("topreach:supplier:smmxserver", pricing_cfg)
     return SERVICES_MEM
 def save_services(p):
