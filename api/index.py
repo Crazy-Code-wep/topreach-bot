@@ -4791,6 +4791,17 @@ def localized_catalog_text(value, lang="ar", fallback=None):
 
 def provider_display_sub(item, lang="ar"):
     """Return a localized label without changing stored category/callback keys."""
+    if item.get("supplier") == "smmxserver":
+        raw_name = str(item.get("supplier_provider_name") or item.get("name") or "")
+        raw_category = str(item.get("supplier_provider_category") or "")
+        raw_sub = str(item.get("sub") or "")
+        hay = unicodedata.normalize("NFKC", " ".join((raw_name, raw_category, raw_sub))).lower()
+        # Google Maps reviews must never be classified as views: "reviews"
+        # contains the substring "views", which can trigger broad view matching.
+        if any(term in hay for term in ("google maps reviews", "google maps review", "maps reviews", "maps review", "تقييمات خرائط جوجل", "تقييم خرائط جوجل", "مشاهدات خرائط جوجل")):
+            return "Google Maps Reviews" if lang == "en" else "تقييمات خرائط جوجل"
+        if any(term in hay for term in ("google reviews", "google review", "تقييمات جوجل", "تقييم جوجل")):
+            return "Google Reviews" if lang == "en" else "تقييمات جوجل"
     if lang != "en":
         raw_sub = str(item.get("sub") or "خدمات متنوعة")
         localized = ar_service_text(raw_sub) if re.search(r"[A-Za-z]", raw_sub) else raw_sub
