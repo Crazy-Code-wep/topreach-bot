@@ -2323,8 +2323,8 @@ def sync_smmxserver_service_descriptions():
         description = supplier_service_description(live)
         if not description:
             continue
-        previous = str(row.get("description") or "").strip()
-        if previous != description:
+        previous = str(row.get("description") or row.get("supplier_provider_description") or "").strip()
+        if previous != description or str(row.get("description") or "").strip() != description:
             row["description"] = description
             row["supplier_provider_description"] = description
             updated_catalog += 1
