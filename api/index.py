@@ -6776,6 +6776,7 @@ def handle_cb(uid, cid, mid, data):
             result=supplier_request("services")
             if not isinstance(result,list): raise ValueError("استجابة الخدمات ليست قائمة بالشكل المتوقع.")
             clean=[]
+            cached_catalog_by_id = supplier_catalog_index()
             invalid_limits=0
             invalid_rows=0
             seen_service_ids=set()
@@ -6801,7 +6802,7 @@ def handle_cb(uid, cid, mid, data):
                 except (TypeError, ValueError, OverflowError):
                     invalid_limits += 1
                     continue
-                cached_provider = supplier_catalog_index().get(provider_id, {})
+                cached_provider = cached_catalog_by_id.get(provider_id, {})
                 live_description = supplier_service_description(x)
                 cached_description = str(cached_provider.get("description") or cached_provider.get("supplier_provider_description") or "").strip()
                 entry = {"service":str(x.get("service")),"name":str(x.get("name","")),"type":str(x.get("type","")),"category":str(x.get("category","")),"description":live_description or cached_description,"rate":str(x.get("rate","0")),"min":minimum,"max":maximum,"refill":bool(x.get("refill",False)),"cancel":bool(x.get("cancel",False))}
