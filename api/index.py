@@ -4561,15 +4561,44 @@ def format_average_time(value):
     if minutes:
         parts.append(f"{minutes} دقيقة" if minutes == 1 else f"{minutes} دقيقة")
     return " و".join(parts) if parts else "أقل من دقيقة"
+def translate_admin_description_to_english(value):
+    """Translate an admin-written Arabic service description and reject untranslated Arabic."""
+    source = str(value or "").strip()
+    if not source or not re.search(r"[\\u0600-\\u06FF]", source):
+        return source
+    try:
+        response = requests.get(
+            "https://translate.googleapis.com/translate_a/single",
+            params={"client": "gtx", "sl": "auto", "tl": "en", "dt": "t", "q": source},
+            timeout=10,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        translated = "".join(
+            str(part[0]) for part in (payload[0] if isinstance(payload, list) and payload else [])
+            if isinstance(part, list) and part and part[0]
+        ).strip()
+        if not translated or re.search(r"[\\u0600-\\u06FF]", translated):
+            return ""
+        return translated[:1500]
+    except Exception:
+        return ""
+
+
 def service_card(s, uid=None):
     currency = user_currency(uid) if uid is not None else "EGP"
+    lang = user_lang(uid) if uid is not None else "ar"
     shown_price = wallet_money(service_unit_price(s, currency), currency)
     # For SMMXServer, use the supplier's description when present.
     # The TopReach sentence is only a display fallback when the supplier has no description.
     internal_markers = ("خدمة مستوردة", "smmxserver", "زيادة سعر افتراضية", "معرف المورد")
     admin_desc = str(s.get("admin_description") or "").strip()
     if admin_desc:
-        desc = admin_desc
+        if lang == "en":
+            admin_desc_en = str(s.get("admin_description_en") or "").strip()
+            desc = admin_desc_en or (admin_desc if not re.search(r"[\\u0600-\\u06FF]", admin_desc) else "")
+        else:
+            desc = admin_desc
     elif s.get("supplier") == "smmxserver":
         provider_desc = str(s.get("supplier_provider_description") or "").strip()
         local_desc = str(s.get("desc") or "").strip()
@@ -4593,7 +4622,6 @@ def service_card(s, uid=None):
     average_time = format_average_time(s.get("average_time"))
     average_time_line = f"⏱ <b>متوسط وقت التنفيذ:</b> {esc(average_time)}\n" if average_time else ""
     queue_note = ("⏳ <b>Estimated completion time:</b> 24–72 hours, depending on order volume and your position in the queue." if user_lang(uid) == "en" else "⏳ <b>مدة تنفيذ الطلب:</b> قد تستغرق عملية التنفيذ من 24 إلى 72 ساعة حتى الاكتمال، وذلك حسب ضغط الطلبات وموقع طلبك في قائمة الانتظار.")
-    lang = user_lang(uid) if uid is not None else "ar"
     display_name = provider_display_name(s, lang)
     display_sub = provider_display_sub(s, lang)
     # Preserve the supplier's original description verbatim in either language.
@@ -6445,7 +6473,7 @@ def handle_cb(uid, cid, mid, data):
         edit(cid, mid, "✅ اتحذفت.")
     elif data.startswith("medit_price:"): save_state(uid, {"step": "edit_price", "sid": data[12:]}); edit(cid, mid, "ابعت السعر الجديد لكل 1000:")
     elif data.startswith("medit_cost:"): save_state(uid, {"step": "edit_cost", "sid": data[11:]}); edit(cid, mid, "💸 ابعت تكلفة المورد لكل 1000 بالجنيه (اكتب 0 لو غير محددة):")
-    elif data.startswith("medit_desc:"): save_state(uid, {"step": "edit_desc", "sid": data[11:]}); edit(cid, mid, "📝 ابعت وصف الإدارة الذي تريد عرضه للعملاء (حد أقصى 500 حرف).\nلمسح وصف الإدارة والعودة لوصف المورد/النص البديل، ابعت علامة - فقط:")
+    elif data.startswith("medit_desc:"): save_state(uid, {"step": "edit_desc", "sid": data[11:]}); edit(cid, mid, "📝 ابعت وصف الإدارة الذي تريد عرضه للعملاء (حد أقصى 500 حرف).\nاكتب بالعربي وسيتم إنشاء نسخة إنجليزية تلقائيًا للمستخدمين أصحاب لغة تيليجرام الإنجليزية.\\nلمسح وصف الإدارة والعودة لوصف المورد/النص البديل، ابعت علامة - فقط:")
     elif data == "admin_orders":
         lst = get_list("topreach:all_orders")
         if not lst: edit(cid, mid, "مفيش طلبات مسجلة."); return
@@ -7894,8 +7922,15 @@ def handle_text(uid, cid, text, message_id=None):
             manual_desc = text.strip()
             if manual_desc in ("-", "مسح الوصف", "حذف الوصف"):
                 s.pop("admin_description", None)
+                s.pop("admin_description_en", None)
             else:
-                s["admin_description"] = manual_desc[:500]
+                manual_desc = manual_desc[:500]
+                translated_desc = translate_admin_description_to_english(manual_desc)
+                if re.search(r"[\\u0600-\\u06FF]", manual_desc) and not translated_desc:
+                    send(cid, "⚠️ تعذرت ترجمة الوصف تلقائيًا الآن. لم يتم حفظ التعديل حتى لا يظهر الوصف العربي للمستخدمين الأجانب. حاول مرة أخرى بعد قليل.")
+                    return
+                s["admin_description"] = manual_desc
+                s["admin_description_en"] = translated_desc or manual_desc
         save_services(servs); clear_state(uid); send(cid, f"✅ اتعدلت: {esc(provider_display_name(s, user_lang(uid)))}" + ("\nتم حذف وصف الإدارة والعودة لوصف المورد/النص البديل." if step == "edit_desc" and text.strip() in ("-", "مسح الوصف", "حذف الوصف") else "")); return
     if step == "search_user":
         target = text.strip(); u = get_user(target) if target.isdigit() else None; clear_state(uid)
