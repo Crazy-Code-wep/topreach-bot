@@ -2514,7 +2514,7 @@ def recalculate_smmxserver_service_costs(rate=None):
                 or abs(old_price - old_auto_price) < 0.011
             )
             if is_auto_price:
-                price = supplier_sale_price(cost, minimum_profit=3.0)
+                price = supplier_sale_price(cost, minimum_profit=3.0, item=item)
                 if abs(old_price - price) > 0.00001:
                     item["price"] = price
                     changed = True
@@ -2535,9 +2535,26 @@ def supplier_rate_egp(rate):
     except (TypeError, ValueError):
         return 0.0
     return round(supplier_usd_rate * fx, 4) if fx > 0 else 0.0
-def supplier_sale_price(cost, margin=None, minimum_profit=None):
-    """Retail price per 1,000: supplier cost plus a fixed EGP 3."""
+def is_google_reviews_service(item):
+    """True only for Google/Google Maps review and rating services."""
+    if not isinstance(item, dict):
+        return False
+    name = unicodedata.normalize("NFKC", " ".join(str(item.get(k) or "") for k in (
+        "name", "category", "sub", "platform", "supplier_provider_name",
+        "supplier_provider_category",
+    ))).lower()
+    google = any(term in name for term in ("google", "خرائط جوجل", "خرائط قوقل", "جوجل"))
+    review = any(term in name for term in (
+        "review", "reviews", "rating", "ratings", "تقييم", "تقييمات", "مراجعة", "مراجعات"
+    ))
+    return google and review
+
+
+def supplier_sale_price(cost, margin=None, minimum_profit=None, item=None):
+    """Retail price per 1,000; Google review services use a 50% cost markup."""
     cost = max(0.0, float(cost or 0))
+    if is_google_reviews_service(item):
+        return round(cost * 1.50, 2)
     profit = 3.0 if minimum_profit is None else max(0.0, float(minimum_profit))
     return round(cost + profit, 2)
 
@@ -2573,6 +2590,10 @@ def service_unit_price(item, currency="EGP", api=False):
                 raise ValueError("USD exchange rate is unavailable.")
             return configured_egp / fx
         return round(configured_egp, 2)
+    if is_google_reviews_service(item):
+        # Google review category: 50% retail markup, 40% API reseller markup.
+        multiplier = 1.40 if api else 1.50
+        return round((cost_usd if currency == "USD" else cost_egp) * multiplier, 4 if currency == "USD" else 2)
     if currency == "USD":
         return cost_usd + (0.05 if api else 0.08)
     return cost_egp + (2.0 if api else 3.0)
@@ -3024,7 +3045,7 @@ def import_all_supplier_services(replace_all=False):
             else:
                 linked.pop("average_time", None)
             if linked.get("supplier_price_mode") != "manual":
-                linked["price"] = supplier_sale_price(cost_egp, minimum_profit=minimum_profit)
+                linked["price"] = supplier_sale_price(cost_egp, minimum_profit=minimum_profit, item=linked)
                 linked["supplier_price_mode"] = "auto"
                 price_updated += 1
             if supported_default:
@@ -3037,7 +3058,7 @@ def import_all_supplier_services(replace_all=False):
                 linked["needs_review"] = True
             continue
 
-        sale_price = supplier_sale_price(cost_egp, minimum_profit=minimum_profit)
+        sale_price = supplier_sale_price(cost_egp, minimum_profit=minimum_profit, item={"name": name, "platform": platform, "sub": sub, "category": raw_category})
         new_service = {
             "id": str(next_id),
             "name": name,
@@ -6913,7 +6934,7 @@ def handle_cb(uid, cid, mid, data):
         score,p,platform,sub,rate,cost,minimum,maximum=chosen
         if cost<=0:
             edit(cid,mid,"⚠️ حدد سعر الدولار من إعدادات المورد أولًا.",[[{"text":"إعدادات المورد","callback_data":"admin_api"}]]); return
-        edit(cid,mid,f"⚠️ <b>تأكيد ربط الخدمة</b>\n\nالمحلية: {esc(local.get('name'))} (#{esc(local_id)})\nالمورد: {esc(ar_service_text(provider.get('name')))}\nمعرف المورد: <code>{esc(sid)}</code>\nالتكلفة: {cost:.4f} ج / 1000\nسعر العميل بعد الربط: {supplier_sale_price(cost, minimum_profit=3.0):.2f} ج / 1000\n\nهل تؤكد الربط؟",[[{"text":"✅ تأكيد الربط","callback_data":f"match_confirm:{local_id}:{sid}"},{"text":"❌ إلغاء","callback_data":f"match_local:{local_id}:0"}]])
+        edit(cid,mid,f"⚠️ <b>تأكيد ربط الخدمة</b>\n\nالمحلية: {esc(local.get('name'))} (#{esc(local_id)})\nالمورد: {esc(ar_service_text(provider.get('name')))}\nمعرف المورد: <code>{esc(sid)}</code>\nالتكلفة: {cost:.4f} ج / 1000\nسعر العميل بعد الربط: {supplier_sale_price(cost, minimum_profit=3.0, item={**local, "name": provider.get("name", local.get("name")), "category": provider.get("category", "")}):.2f} ج / 1000\n\nهل تؤكد الربط؟",[[{"text":"✅ تأكيد الربط","callback_data":f"match_confirm:{local_id}:{sid}"},{"text":"❌ إلغاء","callback_data":f"match_local:{local_id}:0"}]])
     elif data.startswith("match_confirm:"):
         if not is_admin(uid): edit(cid,mid,"❌ غير مسموح."); return
         parts=data.split(":"); local_id=parts[1] if len(parts)>1 else ""; sid=parts[2] if len(parts)>2 else ""
@@ -6932,7 +6953,7 @@ def handle_cb(uid, cid, mid, data):
         except (TypeError,ValueError):
             edit(cid,mid,"⚠️ لا يمكن الربط قبل تحديد سعر الدولار والتأكد من بيانات المورد."); return
         provider_type=str(provider.get("type") or "Default")
-        local.update({"supplier":"smmxserver","supplier_service_id":sid,"supplier_rate_usd":rate,"cost":cost,"price":supplier_sale_price(cost, minimum_profit=3.0),"min":minimum,"max":maximum,"provider_type":provider_type,"refill":bool(provider.get("refill",False)),"cancel":bool(provider.get("cancel",False)),"api_enabled":service_provider_kind({"provider_type": provider_type}) in ("default", "custom_comments"),"hidden":service_provider_kind({"provider_type": provider_type}) == "unsupported","needs_review":service_provider_kind({"provider_type": provider_type}) == "unsupported","supplier_price_mode":"auto","supplier_linked_at":int(time.time())})
+        local.update({"supplier":"smmxserver","supplier_service_id":sid,"supplier_rate_usd":rate,"cost":cost,"price":supplier_sale_price(cost, minimum_profit=3.0, item={**local, "name": provider.get("name", local.get("name")), "category": provider.get("category", "")}),"min":minimum,"max":maximum,"provider_type":provider_type,"refill":bool(provider.get("refill",False)),"cancel":bool(provider.get("cancel",False)),"api_enabled":service_provider_kind({"provider_type": provider_type}) in ("default", "custom_comments"),"hidden":service_provider_kind({"provider_type": provider_type}) == "unsupported","needs_review":service_provider_kind({"provider_type": provider_type}) == "unsupported","supplier_price_mode":"auto","supplier_linked_at":int(time.time())})
         local["desc"]=(str(local.get("desc") or "")[:350]+f"\nربط SMMXServer من تقرير المطابقة: {sid}").strip()
         save_services(services)
         edit(cid,mid,f"✅ <b>تم الربط بنجاح</b>\nالخدمة: {esc(local.get('name'))} (#{esc(local_id)})\nكود المورد: <code>{esc(sid)}</code>\nتكلفة المورد: {cost:.4f} ج / 1000\nسعر العميل الجديد: {float(local.get('price',0) or 0):.2f} ج / 1000",[[{"text":"⬅ تقرير المطابقة","callback_data":"match_report:0"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
@@ -7014,7 +7035,7 @@ def handle_cb(uid, cid, mid, data):
         target["supplier_service_id"]=sid
         target["supplier_rate_usd"]=rate_usd
         target["cost"]=cost
-        target["price"]=supplier_sale_price(cost, minimum_profit=3.0)
+        target["price"]=supplier_sale_price(cost, minimum_profit=3.0, item={**target, "name": provider.get("name", target.get("name")), "category": provider.get("category", "")})
         provider_type=str(provider.get("type") or "Default")
         target["provider_type"]=provider_type
         target["refill"]=bool(provider.get("refill",False))
