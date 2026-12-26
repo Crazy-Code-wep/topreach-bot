@@ -3063,6 +3063,17 @@ def import_all_supplier_services(replace_all=False):
             # after a verified, supported provider record is restored.
             was_review_hidden = bool(linked.get("needs_review") or linked.get("supplier_id_unverified"))
             was_hidden = bool(linked.get("hidden"))
+            provider_description = supplier_service_description(provider)
+            old_provider_description = str(linked.get("supplier_provider_description") or "").strip()
+            current_description = str(linked.get("desc") or "").strip()
+            # Keep the last known provider description while the supplier temporarily
+            # omits it, and never overwrite a description manually edited by the admin.
+            if provider_description:
+                if not current_description or current_description == old_provider_description:
+                    linked["desc"] = provider_description
+                linked["supplier_provider_description"] = provider_description
+            elif not old_provider_description and current_description:
+                linked["supplier_provider_description"] = current_description
             linked.update({
                 "name": name,
                 "platform": platform,
@@ -3073,8 +3084,6 @@ def import_all_supplier_services(replace_all=False):
                 "cost": cost_egp,
                 "min": minimum,
                 "max": maximum,
-                "desc": supplier_service_description(provider),
-                "supplier_provider_description": supplier_service_description(provider),
                 "provider_type": raw_type,
                 "refill": bool(provider.get("refill", False)),
                 "cancel": bool(provider.get("cancel", False)),
@@ -6792,7 +6801,10 @@ def handle_cb(uid, cid, mid, data):
                 except (TypeError, ValueError, OverflowError):
                     invalid_limits += 1
                     continue
-                entry = {"service":str(x.get("service")),"name":str(x.get("name","")),"type":str(x.get("type","")),"category":str(x.get("category","")),"description":supplier_service_description(x),"rate":str(x.get("rate","0")),"min":minimum,"max":maximum,"refill":bool(x.get("refill",False)),"cancel":bool(x.get("cancel",False))}
+                cached_provider = supplier_catalog_index().get(provider_id, {})
+                live_description = supplier_service_description(x)
+                cached_description = str(cached_provider.get("description") or cached_provider.get("supplier_provider_description") or "").strip()
+                entry = {"service":str(x.get("service")),"name":str(x.get("name","")),"type":str(x.get("type","")),"category":str(x.get("category","")),"description":live_description or cached_description,"rate":str(x.get("rate","0")),"min":minimum,"max":maximum,"refill":bool(x.get("refill",False)),"cancel":bool(x.get("cancel",False))}
                 average_time = str(x.get("average_time") or "").strip()
                 if average_time:
                     entry["average_time"] = average_time
