@@ -2298,6 +2298,69 @@ def supplier_catalog_index():
     return {str(row.get("service")).strip(): row for row in catalog
             if isinstance(row, dict) and str(row.get("service") or "").strip()}
 
+def sync_smmxserver_service_descriptions():
+    """Recheck provider descriptions later and merge only descriptions that have appeared."""
+    global REDIS_DOWN
+    cfg = supplier_cfg()
+    if not str(cfg.get("api_key") or "").strip():
+        return {"ok": False, "reason": "api_key_missing", "updated": 0}
+    rows = supplier_request("services")
+    if not isinstance(rows, list):
+        raise ValueError("SMMXServer services response is not a list")
+    cached = db_get("topreach:supplier:smmxserver:services", [])
+    if not isinstance(cached, list):
+        cached = []
+    by_id = {
+        str(row.get("service") or "").strip(): row
+        for row in rows if isinstance(row, dict) and str(row.get("service") or "").strip()
+    }
+    updated_catalog = 0
+    for row in cached:
+        sid = str(row.get("service") or "").strip() if isinstance(row, dict) else ""
+        live = by_id.get(sid)
+        if not live:
+            continue
+        description = supplier_service_description(live)
+        if not description:
+            continue
+        previous = str(row.get("description") or "").strip()
+        if previous != description:
+            row["description"] = description
+            row["supplier_provider_description"] = description
+            updated_catalog += 1
+    if updated_catalog:
+        db_set("topreach:supplier:smmxserver:services", cached)
+    services = get_services()
+    updated_products = 0
+    for service in services:
+        if not isinstance(service, dict) or service.get("supplier") != "smmxserver":
+            continue
+        sid = str(service.get("supplier_service_id") or "").strip()
+        live = by_id.get(sid)
+        if not live:
+            continue
+        description = supplier_service_description(live)
+        if not description:
+            continue
+        old_provider_description = str(service.get("supplier_provider_description") or "").strip()
+        current_description = str(service.get("desc") or "").strip()
+        # Do not overwrite a custom description entered by an administrator.
+        if current_description and current_description != old_provider_description:
+            continue
+        if current_description != description or old_provider_description != description:
+            service["desc"] = description
+            service["supplier_provider_description"] = description
+            updated_products += 1
+    if updated_products:
+        save_services(services)
+    cfg["descriptions_checked_at"] = int(time.time())
+    cfg["descriptions_updated_last_check"] = updated_catalog
+    save_supplier_cfg(cfg)
+    if REDIS_DOWN or not redis:
+        raise RuntimeError("Redis unavailable while saving delayed provider descriptions")
+    return {"ok": True, "checked": len(by_id), "catalog_updated": updated_catalog,
+            "products_updated": updated_products, "checked_at": cfg["descriptions_checked_at"]}
+
 def supplier_service_is_current(service_id):
     sid = str(service_id or "").strip()
     cfg = supplier_cfg()
@@ -5434,6 +5497,19 @@ def supplier_status_sync_endpoint():
     except Exception as exc:
         print("[SUPPLIER_SYNC_FATAL] " + type(exc).__name__, flush=True)
         return jsonify({"ok": False, "error": "sync_failed"}), 503
+
+
+@app.route("/supplier-description-sync", methods=["GET"])
+def supplier_description_sync_endpoint():
+    expected = CRON_SECRET.strip()
+    supplied = request.headers.get("Authorization", "")
+    if not expected or not hmac.compare_digest(supplied, "Bearer " + expected):
+        return jsonify({"ok": False, "error": "unauthorized"}), 401
+    try:
+        return jsonify(sync_smmxserver_service_descriptions()), 200
+    except Exception as exc:
+        print("[SUPPLIER_DESCRIPTION_SYNC] " + type(exc).__name__, flush=True)
+        return jsonify({"ok": False, "error": "description_sync_failed"}), 503
 
 
 @app.route("/telegram-status", methods=["GET"])
