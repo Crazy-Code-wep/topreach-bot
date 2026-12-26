@@ -2298,69 +2298,6 @@ def supplier_catalog_index():
     return {str(row.get("service")).strip(): row for row in catalog
             if isinstance(row, dict) and str(row.get("service") or "").strip()}
 
-def sync_smmxserver_service_descriptions():
-    """Recheck provider descriptions later and merge only descriptions that have appeared."""
-    global REDIS_DOWN
-    cfg = supplier_cfg()
-    if not str(cfg.get("api_key") or "").strip():
-        return {"ok": False, "reason": "api_key_missing", "updated": 0}
-    rows = supplier_request("services")
-    if not isinstance(rows, list):
-        raise ValueError("SMMXServer services response is not a list")
-    cached = db_get("topreach:supplier:smmxserver:services", [])
-    if not isinstance(cached, list):
-        cached = []
-    by_id = {
-        str(row.get("service") or "").strip(): row
-        for row in rows if isinstance(row, dict) and str(row.get("service") or "").strip()
-    }
-    updated_catalog = 0
-    for row in cached:
-        sid = str(row.get("service") or "").strip() if isinstance(row, dict) else ""
-        live = by_id.get(sid)
-        if not live:
-            continue
-        description = supplier_service_description(live)
-        if not description:
-            continue
-        previous = str(row.get("description") or row.get("supplier_provider_description") or "").strip()
-        if previous != description or str(row.get("description") or "").strip() != description:
-            row["description"] = description
-            row["supplier_provider_description"] = description
-            updated_catalog += 1
-    if updated_catalog:
-        db_set("topreach:supplier:smmxserver:services", cached)
-    services = get_services()
-    updated_products = 0
-    for service in services:
-        if not isinstance(service, dict) or service.get("supplier") != "smmxserver":
-            continue
-        sid = str(service.get("supplier_service_id") or "").strip()
-        live = by_id.get(sid)
-        if not live:
-            continue
-        description = supplier_service_description(live)
-        if not description:
-            continue
-        old_provider_description = str(service.get("supplier_provider_description") or "").strip()
-        current_description = str(service.get("desc") or "").strip()
-        # Do not overwrite a custom description entered by an administrator.
-        if current_description and current_description != old_provider_description:
-            continue
-        if current_description != description or old_provider_description != description:
-            service["desc"] = description
-            service["supplier_provider_description"] = description
-            updated_products += 1
-    if updated_products:
-        save_services(services)
-    cfg["descriptions_checked_at"] = int(time.time())
-    cfg["descriptions_updated_last_check"] = updated_catalog
-    save_supplier_cfg(cfg)
-    if REDIS_DOWN or not redis:
-        raise RuntimeError("Redis unavailable while saving delayed provider descriptions")
-    return {"ok": True, "checked": len(by_id), "catalog_updated": updated_catalog,
-            "products_updated": updated_products, "checked_at": cfg["descriptions_checked_at"]}
-
 def supplier_service_is_current(service_id):
     sid = str(service_id or "").strip()
     cfg = supplier_cfg()
@@ -3063,17 +3000,6 @@ def import_all_supplier_services(replace_all=False):
             # after a verified, supported provider record is restored.
             was_review_hidden = bool(linked.get("needs_review") or linked.get("supplier_id_unverified"))
             was_hidden = bool(linked.get("hidden"))
-            provider_description = supplier_service_description(provider)
-            old_provider_description = str(linked.get("supplier_provider_description") or "").strip()
-            current_description = str(linked.get("desc") or "").strip()
-            # Keep the last known provider description while the supplier temporarily
-            # omits it, and never overwrite a description manually edited by the admin.
-            if provider_description:
-                if not current_description or current_description == old_provider_description:
-                    linked["desc"] = provider_description
-                linked["supplier_provider_description"] = provider_description
-            elif not old_provider_description and current_description:
-                linked["supplier_provider_description"] = current_description
             linked.update({
                 "name": name,
                 "platform": platform,
@@ -3084,6 +3010,8 @@ def import_all_supplier_services(replace_all=False):
                 "cost": cost_egp,
                 "min": minimum,
                 "max": maximum,
+                "desc": supplier_service_description(provider),
+                "supplier_provider_description": supplier_service_description(provider),
                 "provider_type": raw_type,
                 "refill": bool(provider.get("refill", False)),
                 "cancel": bool(provider.get("cancel", False)),
@@ -3226,7 +3154,6 @@ def api_settings_kb():
     cfg=supplier_cfg(); mode=cfg.get("mode","manual")
     return [[{"text":"🔑 إضافة / تغيير API Key","callback_data":"api_set_key"}],
             [{"text":"🧪 اختبار الاتصال والرصيد","callback_data":"api_test"},{"text":"📥 جلب خدمات المورد","callback_data":"api_fetch"}],
-            [{"text":"📝 تحديث أوصاف الخدمات الآن","callback_data":"api_desc_sync"}],
             [{"text":"⚡ استيراد كل الخدمات تلقائيًا","callback_data":"api_import_all"}],
             [{"text":"🧭 تقرير مطابقة الخدمات غير المربوطة","callback_data":"match_report:0"}],
             [{"text":"🔄 تفعيل / تحديث سعر الدولار تلقائيًا","callback_data":"api_auto_fx"}],
@@ -5509,19 +5436,6 @@ def supplier_status_sync_endpoint():
         return jsonify({"ok": False, "error": "sync_failed"}), 503
 
 
-@app.route("/supplier-description-sync", methods=["GET"])
-def supplier_description_sync_endpoint():
-    expected = CRON_SECRET.strip()
-    supplied = request.headers.get("Authorization", "")
-    if not expected or not hmac.compare_digest(supplied, "Bearer " + expected):
-        return jsonify({"ok": False, "error": "unauthorized"}), 401
-    try:
-        return jsonify(sync_smmxserver_service_descriptions()), 200
-    except Exception as exc:
-        print("[SUPPLIER_DESCRIPTION_SYNC] " + type(exc).__name__, flush=True)
-        return jsonify({"ok": False, "error": "description_sync_failed"}), 503
-
-
 @app.route("/telegram-status", methods=["GET"])
 def telegram_status():
     # Read-only diagnostics: never return or log the bot token or webhook URL.
@@ -6772,24 +6686,11 @@ def handle_cb(uid, cid, mid, data):
         except Exception as e:
             cfg=supplier_cfg(); cfg["test_ok"]=False; save_supplier_cfg(cfg)
             edit(cid,mid,api_settings_text()+f"\n\n❌ <b>فشل الاختبار:</b> {esc(str(e)[:300])}",api_settings_kb())
-    elif data == "api_desc_sync":
-        try:
-            result = sync_smmxserver_service_descriptions()
-            edit(cid,mid,
-                 "✅ انتهى فحص أوصاف خدمات SMMXServer.\n\n"
-                 + f"🔎 الخدمات التي تمت مراجعتها: {int(result.get('checked', 0))}\n"
-                 + f"📝 أوصاف جديدة/محدثة في قائمة المورد: {int(result.get('catalog_updated', 0))}\n"
-                 + f"🛍 أوصاف جديدة/محدثة في المتجر: {int(result.get('products_updated', 0))}\n\n"
-                 + "لو وصف خدمة لسه مش ظاهر عند المورد، هنعيد المحاولة تلقائيًا كل 15 دقيقة.",
-                 api_settings_kb())
-        except Exception as e:
-            edit(cid,mid,"❌ تعذر تحديث أوصاف الخدمات: " + esc(str(e)[:250]),api_settings_kb())
     elif data == "api_fetch":
         try:
             result=supplier_request("services")
             if not isinstance(result,list): raise ValueError("استجابة الخدمات ليست قائمة بالشكل المتوقع.")
             clean=[]
-            cached_catalog_by_id = supplier_catalog_index()
             invalid_limits=0
             invalid_rows=0
             seen_service_ids=set()
@@ -6815,10 +6716,7 @@ def handle_cb(uid, cid, mid, data):
                 except (TypeError, ValueError, OverflowError):
                     invalid_limits += 1
                     continue
-                cached_provider = cached_catalog_by_id.get(provider_id, {})
-                live_description = supplier_service_description(x)
-                cached_description = str(cached_provider.get("description") or cached_provider.get("supplier_provider_description") or "").strip()
-                entry = {"service":str(x.get("service")),"name":str(x.get("name","")),"type":str(x.get("type","")),"category":str(x.get("category","")),"description":live_description or cached_description,"rate":str(x.get("rate","0")),"min":minimum,"max":maximum,"refill":bool(x.get("refill",False)),"cancel":bool(x.get("cancel",False))}
+                entry = {"service":str(x.get("service")),"name":str(x.get("name","")),"type":str(x.get("type","")),"category":str(x.get("category","")),"description":supplier_service_description(x),"rate":str(x.get("rate","0")),"min":minimum,"max":maximum,"refill":bool(x.get("refill",False)),"cancel":bool(x.get("cancel",False))}
                 average_time = str(x.get("average_time") or "").strip()
                 if average_time:
                     entry["average_time"] = average_time
