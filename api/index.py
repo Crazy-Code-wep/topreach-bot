@@ -2939,6 +2939,22 @@ def import_all_supplier_services(replace_all=False):
     # untouched queued orders tied to those removed provider service IDs.
     catalog_by_id = supplier_catalog_index()
     existing_services = get_services()
+    # Admin-authored descriptions belong to the immutable supplier service code,
+    # not the local store row ID. Preserve them across a full catalog rebuild.
+    admin_descriptions_by_supplier_id = {}
+    for existing in existing_services:
+        if not isinstance(existing, dict) or str(existing.get("supplier") or "").lower() != "smmxserver":
+            continue
+        provider_id = str(existing.get("supplier_service_id") or "").strip()
+        if not provider_id:
+            continue
+        admin_ar = str(existing.get("admin_description") or "").strip()
+        admin_en = str(existing.get("admin_description_en") or "").strip()
+        if admin_ar or admin_en:
+            admin_descriptions_by_supplier_id[provider_id] = {
+                "admin_description": admin_ar,
+                "admin_description_en": admin_en,
+            }
     services = [] if replace_all else list(existing_services)
     live_service_ids = set(catalog_by_id.keys())
     removed_service_ids = {
@@ -3099,6 +3115,11 @@ def import_all_supplier_services(replace_all=False):
             "needs_review": not supported_default,
             "supplier_catalog_verified_at": fetched_at,
         }
+        # Restore the admin-written description only for the exact same
+        # supplier service code; never match by name, position, or local ID.
+        saved_admin_description = admin_descriptions_by_supplier_id.get(sid)
+        if saved_admin_description:
+            new_service.update(saved_admin_description)
         if average_time:
             new_service["average_time"] = average_time
         services.append(new_service)
