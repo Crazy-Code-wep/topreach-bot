@@ -471,6 +471,10 @@ _AR_SERVICE_SWAPS = (
     ("WhatsApp","واتساب"),("TikTok","تيك توك"),("Instagram","إنستجرام"),("Facebook","فيسبوك"),("YouTube","يوتيوب"),("Telegram","تليجرام"),("Spotify","سبوتيفاي"),("SoundCloud","ساوند كلاود"),("Snapchat","سناب شات"),("X (Twitter)","إكس"),
     ("Playlist Followers","متابعين قوائم التشغيل"),("Playlist Plays","تشغيلات قوائم التشغيل"),("Premium Playlist","قوائم تشغيل مميزة"),("Free Plays","تشغيلات مجانية"),("Fast Plays","تشغيلات سريعة"),("Real Audio","استماعات حقيقية"),("Device Targeting","استهداف الأجهزة"),
     ("Playlist","قائمة تشغيل"),("Plays","تشغيلات"),("Play","تشغيل"),("Followers","متابعين"),("Follower","متابع"),("Subscribers","مشتركين"),("Subscriber","مشترك"),
+    ("Google Maps Reviews","تقييمات خرائط جوجل"),("Google Maps Review","تقييم خرائط جوجل"),
+    ("Maps Reviews","تقييمات خرائط جوجل"),("Maps Review","تقييم خرائط جوجل"),
+    ("Google Reviews","تقييمات جوجل"),("Google Review","تقييم جوجل"),
+    ("Reviews","تقييمات ومراجعات"),("Review","تقييم ومراجعة"),
     ("Likes","إعجابات"),("Like","إعجاب"),("Views","مشاهدات"),("View","مشاهدة"),
     ("Members","أعضاء"),("Member","عضو"),("Comments","تعليقات"),("Comment","تعليق"),
     ("Shares","مشاركات"),("Share","مشاركة"),("Bot Account","حسابات آلية"),("Real","حقيقيين"),
@@ -2653,6 +2657,8 @@ def _provider_service_section(item, fallback=""):
     service_type = str(item.get("type") or "")
     hay = unicodedata.normalize("NFKC", " ".join((name, category, service_type))).lower()
     rules = (
+        (("google maps reviews", "google maps review", "maps reviews", "maps review"), "تقييمات خرائط جوجل"),
+        (("google reviews", "google review"), "تقييمات جوجل"),
         (("followers", "follower", "subscribers", "subscriber", "متابع", "مشترك"), "متابعين"),
         (("likes", "like", "reactions", "reaction", "إعجاب", "اعجابات", "تفاعل"), "إعجابات وتفاعلات"),
         (("views", "view", "مشاهد", "مشاهدة"), "مشاهدات"),
@@ -4797,8 +4803,11 @@ def provider_display_sub(item, lang="ar"):
     raw_type = str(item.get("provider_type") or "")
     hay = unicodedata.normalize("NFKC", " ".join((raw_name, raw_category, raw_type))).lower()
     labels = (
+        (("google maps reviews", "google maps review", "maps reviews", "maps review"), "Google Maps Reviews"),
+        (("google reviews", "google review"), "Google Reviews"),
         (("followers", "follower", "subscribers", "subscriber"), "Followers"),
         (("likes", "like", "reactions", "reaction"), "Likes & Reactions"),
+        (("reviews", "review"), "Reviews"),
         (("views", "view"), "Views"),
         (("comments", "comment"), "Comments"),
         (("shares", "share"), "Shares"),
