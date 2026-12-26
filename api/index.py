@@ -7706,7 +7706,7 @@ def handle_text(uid, cid, text, message_id=None):
     if text in ("🆘 الدعم", "الدعم", "🆘 Support", "Support"):
         save_state(uid, {"step":"ai_support"})
         if user_lang(uid) == "en":
-            support_text = "🤖 <b>Welcome to TopReach Support Center</b>\n\nWe're happy to have you with us! 👋\n\nIf you have a question or encounter any problem while using TopReach, write your message in detail, and we'll do our best to help and guide you to the right solution.\n\n💬 Need direct assistance?\nYou can contact our support team by contacting " + support_link() + ".\n\n💡 The more details you provide, the faster we can help.\n\nTo end the conversation, press the button below or send /start."
+            support_text = "🤖 <b>Welcome to TopReach AI Support</b>\n\nType your question or describe the issue you're experiencing, and I'll do my best to help. If you need human assistance, contact " + support_link() + ".\n\nTo end the conversation, press the button below or type /start."
             support_button = "⏹ End conversation"
         else:
             support_text = "🤖 <b>مرحبًا بك في مركز دعم TopReach</b>\n\nيسعدنا وجودك معنا! 👋\n\nإذا كان لديك استفسار أو واجهتك أي مشكلة أثناء استخدام TopReach، اكتب رسالتك بالتفصيل، وسنعمل على مساعدتك وإرشادك إلى الحل المناسب.\n\n💬 تحتاج إلى مساعدة مباشرة؟\nيمكنك التواصل مع فريق الدعم عبر التواصل مع " + support_link() + ".\n\n💡 كلما وضّحت تفاصيل استفسارك، استطعنا مساعدتك بشكل أسرع.\n\nلإنهاء المحادثة، اضغط على الزر بالأسفل أو أرسل الأمر /start."
