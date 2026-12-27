@@ -31,7 +31,9 @@ class AccountMarketplaceAtomicTests(unittest.TestCase):
         self.client.flushdb()
         self.redis = RedisAdapter(self.client)
         self.previous_secret = os.environ.get("TOPREACH_ENCRYPTION_SECRET")
+        self.previous_cron_secret = os.environ.get("CRON_SECRET")
         os.environ["TOPREACH_ENCRYPTION_SECRET"] = "test-only-topreach-account-market-secret-2026"
+        os.environ["CRON_SECRET"] = "test-only-topreach-cron-secret-2026"
         account_market.configure_market(
             redis=self.redis,
             user_currency=lambda uid: "EGP",
@@ -51,6 +53,10 @@ class AccountMarketplaceAtomicTests(unittest.TestCase):
             os.environ.pop("TOPREACH_ENCRYPTION_SECRET", None)
         else:
             os.environ["TOPREACH_ENCRYPTION_SECRET"] = self.previous_secret
+        if self.previous_cron_secret is None:
+            os.environ.pop("CRON_SECRET", None)
+        else:
+            os.environ["CRON_SECRET"] = self.previous_cron_secret
 
     def _put_user(self, uid, currency, available):
         user = {
