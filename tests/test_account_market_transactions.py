@@ -157,6 +157,38 @@ class AccountMarketplaceAtomicTests(unittest.TestCase):
         self.assertFalse(blocked["ok"])
         self.assertEqual(blocked["code"], "dispute_open")
 
+    def test_release_is_not_allowed_before_24_hour_deadline(self):
+        self._put_listing()
+        result = account_market.create_purchase("buyer", "1")
+        order_id = result["order"]["id"]
+        early = account_market._release_or_refund(order_id, "release")
+        self.assertFalse(early["ok"])
+        self.assertEqual(early["code"], "escrow_not_due")
+        self.assertEqual(self._get_user("buyer")["wallets"]["EGP"]["held"], 100.0)
+        self.assertEqual(self._get_user("seller")["earnings"]["EGP"], 0.0)
+
+    def test_seller_cannot_reopen_listing_after_atomic_purchase(self):
+        self._put_listing()
+        result = account_market.create_purchase("buyer", "1")
+        self.assertTrue(result["ok"], result)
+        changed = account_market._owner_update_listing("seller", "1", {"price": 50.0})
+        self.assertFalse(changed["ok"])
+        self.assertEqual(account_market._listing("1")["status"], "sold")
+
+    def test_cross_currency_purchase_snapshots_fx_and_seller_currency(self):
+        self._put_user("buyer", "USD", 10.0)
+        account_market.configure_market(user_currency=lambda uid: "USD")
+        self._put_listing(price=100.0, currency="EGP")
+        result = account_market.create_purchase("buyer", "1")
+        self.assertTrue(result["ok"], result)
+        order = result["order"]
+        self.assertEqual(order["buyer_currency"], "USD")
+        self.assertEqual(order["seller_currency"], "EGP")
+        self.assertEqual(order["buyer_amount"], 1.85)
+        self.assertEqual(order["fx_rate"], "54.0")
+        self.assertEqual(order["seller_net_amount"], 90.0)
+        self.assertEqual(self._get_user("buyer")["wallets"]["USD"]["held"], 1.85)
+
 
 if __name__ == "__main__":
     unittest.main()
