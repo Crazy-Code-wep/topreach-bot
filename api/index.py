@@ -7746,6 +7746,8 @@ def handle_text(uid, cid, text, message_id=None):
     )
     if text.startswith("/") or text in BOTTOM_TEXTS:
         clear_state(uid)
+        # Marketplace keeps its own Redis conversation state; clear it too before routing navigation buttons.
+        account_market._clear_state(uid)
         if text.startswith("/admin"):
             if can_admin(uid): admin_panel(cid)
             else: send(cid, "❌ انت مش أدمن.")
