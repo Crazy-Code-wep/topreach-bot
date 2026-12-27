@@ -49,6 +49,12 @@ class AccountMarketplaceSecurityTests(unittest.TestCase):
         self.assertFalse(account_market._private_chat("12345", "-1001234567890"))
         self.assertFalse(account_market.handle_text("12345", "-1001234567890", "password=secret", 99))
 
+    def test_marketplace_stays_closed_until_seller_payouts_are_enabled(self):
+        os.environ.pop("ACCOUNT_MARKET_PAYOUTS_ENABLED", None)
+        self.assertFalse(account_market.payout_ready())
+        result = account_market.create_purchase("buyer", "1")
+        self.assertEqual(result["code"], "payout_unavailable")
+
 
 if __name__ == "__main__":
     unittest.main()
