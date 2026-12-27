@@ -346,11 +346,22 @@ def handle_text(uid, cid, text, message_id=None):
     if step == "market_payout_details":
         if len(value)<8 or len(value)>500:
             _send(cid,_t(uid,"بيانات الاستلام يجب أن تكون من 8 إلى 500 حرف.","Payout details must be 8 to 500 characters.")); return True
+        try:
+            if message_id:
+                _CTX["tg"]("deleteMessage", {"chat_id":cid,"message_id":int(message_id)})
+        except Exception:
+            pass
         result=_payout_request(uid,state.get("amount"),value,state.get("currency")); _clear_state(uid)
         if result.get("ok"):
-            _send(cid,_t(uid,f"✅ تم تسجيل طلب السحب #{_esc(result["payout"]["id"])} وحجز المبلغ من رصيد الأرباح. سيتم إشعارك بعد مراجعة الإدارة.",f"✅ Withdrawal request #{_esc(result["payout"]["id"])} was submitted and the amount reserved from earnings. You will be notified after admin review."))
+            payout_id=result["payout"]["id"]
+            _send(cid,_t(uid,f"✅ تم تسجيل طلب السحب #{_esc(payout_id)} وحجز المبلغ من رصيد الأرباح. سيتم إشعارك بعد مراجعة الإدارة.",f"✅ Withdrawal request #{_esc(payout_id)} was submitted and the amount reserved from earnings. You will be notified after admin review."))
         else:
-            _send(cid,_t(uid,"❌ تعذر إنشاء طلب السحب. تأكد من كفاية رصيد الأرباح وحاول مرة أخرى.","❌ Could not create the withdrawal request. Check your earnings balance and try again."))
+            errors={
+                "encryption_unavailable":_t(uid,"⚠️ نظام حماية بيانات السحب غير جاهز. لم يتم حجز أي مبلغ؛ تواصل مع الدعم.","⚠️ Payout data protection is not configured. No funds were reserved; contact support."),
+                "currency_changed":_t(uid,"⚠️ تغيرت عملة المحفظة أثناء الطلب. ابدأ طلب السحب من جديد.","⚠️ Your wallet currency changed during this request. Please start again."),
+                "insufficient_earnings":_t(uid,"❌ رصيد الأرباح المتاح لم يعد كافيًا. لم يتم حجز أي مبلغ.","❌ Available earnings are no longer sufficient. No funds were reserved."),
+            }
+            _send(cid,errors.get(result.get("code"),_t(uid,"❌ تعذر إنشاء طلب السحب. لم يتم حجز أي مبلغ؛ حاول مرة أخرى.","❌ Could not create the withdrawal request. No funds were reserved; try again.")))
         return True
     if step == "market_sell_price":
         try:
