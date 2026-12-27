@@ -116,6 +116,9 @@ def _notify(title, details, callback="market_admin"):
 def _lang(uid):
     return "en" if _CTX.get("user_lang", lambda x:"ar")(str(uid)) == "en" else "ar"
 
+def _t(uid, ar, en):
+    return en if _lang(uid)=="en" else ar
+
 def _esc(value):
     return _CTX.get("esc", lambda x:str(x))(value)
 
@@ -275,7 +278,7 @@ def _seller_allowed(uid):
 def start_sell(uid, cid):
     if not encryption_ready() or not settlement_ready():
         missing = "TOPREACH_ENCRYPTION_SECRET" if not encryption_ready() else "CRON_SECRET"
-        _send(cid, f"⚠️ سوق الحسابات غير جاهز لاستقبال العروض. يلزم إعداد المتغير {missing} في Vercel أولًا.")
+        _send(cid, _t(uid, f"⚠️ سوق الحسابات غير جاهز لاستقبال العروض. يلزم إعداد المتغير {missing} في Vercel أولًا.", f"⚠️ The account marketplace is not ready yet. Configure {missing} in Vercel before submitting accounts."))
         return
     allowed, reason = _seller_allowed(uid)
     if not allowed:
@@ -285,7 +288,7 @@ def start_sell(uid, cid):
     rows = [[{"text":f"{p['emoji']} {p['name']}","callback_data":"market_platform:"+p["id"]}] for p in _platforms()]
     rows.append([{"text":"❌ إلغاء" if _lang(uid)=="en" else "❌ إلغاء","callback_data":"market_cancel"}])
     _set_state(uid, {"step":"sell_platform","created_at":_now()})
-    _send(cid, "Choose the account platform:" if _lang(uid)=="en" else "اختر المنصة التي تريد عرض الحساب عليها:", rows)
+    _send(cid, _t(uid,"اختر المنصة التي تريد عرض الحساب عليها:","Choose the platform for the account you want to sell:"), rows)
 
 def _new_listing(uid, state):
     ident = str(_redis().incr(_key("listing_counter")))
@@ -327,19 +330,19 @@ def handle_text(uid, cid, text, message_id=None):
             return True
         state.update({"price":str(price),"currency":_currency(uid),"step":"market_sell_description"})
         _set_state(uid,state)
-        _send(cid, "اكتب وصفًا واضحًا للحساب. ممنوع كتابة كلمة المرور أو بيانات الدخول هنا." if _lang(uid)=="ar" else "Write a clear public description. Do not include passwords or login credentials.")
+        _send(cid, _t(uid,"اكتب وصفًا واضحًا للحساب. ممنوع كتابة كلمة المرور أو بيانات الدخول هنا.","Write a clear public description. Do not include passwords or login credentials."))
         return True
     if step == "market_sell_description":
         if len(value) < 10 or len(value) > 1000:
-            _send(cid, "الوصف يجب أن يكون من 10 إلى 1000 حرف.")
+            _send(cid, _t(uid,"الوصف يجب أن يكون من 10 إلى 1000 حرف.","Description must be between 10 and 1000 characters."))
             return True
         state.update({"description":value,"step":"market_sell_credentials"})
         _set_state(uid,state)
-        _send(cid, "🔐 ابعت بيانات الدخول في رسالة واحدة بصيغة JSON، مثل:\n<code>{\"username\":\"...\",\"password\":\"...\",\"recovery_email\":\"...\",\"two_factor\":\"...\"}</code>\n\nتقدر تضيف حقولًا أخرى حسب نوع الحساب. سيتم تشفير الرسالة فور استلامها وحذف رسالتك من المحادثة.")
+        _send(cid, _t(uid,"🔐 ابعت بيانات الدخول في رسالة واحدة بصيغة JSON، مثل:\n<code>{\"username\":\"...\",\"password\":\"...\",\"recovery_email\":\"...\",\"two_factor\":\"...\"}</code>\n\nتقدر تضيف حقولًا أخرى حسب نوع الحساب. سيتم تشفير الرسالة فور استلامها ومحاولة حذف رسالتك من المحادثة.","🔐 Send the login details in one JSON message, for example:\n<code>{\"username\":\"...\",\"password\":\"...\",\"recovery_email\":\"...\",\"two_factor\":\"...\"}</code>\n\nAdd any fields required for this platform. The details are encrypted immediately and your message will be deleted where Telegram permits."))
         return True
     if step == "market_sell_credentials":
         if len(value) > 2500:
-            _send(cid, "بيانات الدخول طويلة جدًا. الحد الأقصى 2500 حرف.")
+            _send(cid, _t(uid,"بيانات الدخول طويلة جدًا. الحد الأقصى 2500 حرف.","Login details are too long. Maximum length is 2500 characters."))
             return True
         try:
             credentials = json.loads(value)
@@ -349,7 +352,7 @@ def handle_text(uid, cid, text, message_id=None):
                 raise ValueError()
             encrypted = _encrypt(credentials)
         except Exception:
-            _send(cid, "❌ صيغة البيانات غير صحيحة. ابعت كائن JSON صالحًا ويحتوي على كلمة المرور.")
+            _send(cid, _t(uid,"❌ صيغة البيانات غير صحيحة. ابعت كائن JSON صالحًا ويحتوي على كلمة المرور.","❌ Invalid format. Send valid JSON containing a password field."))
             return True
         try:
             if message_id:
@@ -359,8 +362,8 @@ def handle_text(uid, cid, text, message_id=None):
         state.update({"credentials_enc":encrypted,"step":"market_sell_confirm"})
         _set_state(uid,state)
         platform = next((p["name"] for p in _platforms() if p["id"]==state.get("platform")),state.get("platform"))
-        _send(cid, f"📋 <b>مراجعة العرض</b>\n\nالمنصة: <b>{_esc(platform)}</b>\nالسعر: <b>{_cash_display(state['price'],state['currency'])}</b>\nالوصف: {_esc(state['description'])}\n\n🔒 بيانات الدخول محفوظة مشفرة ولن تظهر في بطاقة المتجر.\nهل تؤكد إرسال العرض للمراجعة؟",
-              [[{"text":"✅ تأكيد الإرسال","callback_data":"market_sell_submit"}],[{"text":"❌ إلغاء","callback_data":"market_cancel"}]])
+        _send(cid, _t(uid,f"📋 <b>مراجعة العرض</b>\n\nالمنصة: <b>{_esc(platform)}</b>\nالسعر: <b>{_cash_display(state['price'],state['currency'])}</b>\nالوصف: {_esc(state['description'])}\n\n🔒 بيانات الدخول محفوظة مشفرة ولن تظهر في بطاقة المتجر.\nهل تؤكد إرسال العرض للمراجعة؟",f"📋 <b>Review listing</b>\n\nPlatform: <b>{_esc(platform)}</b>\nPrice: <b>{_cash_display(state['price'],state['currency'])}</b>\nDescription: {_esc(state['description'])}\n\n🔒 Login details are encrypted and will never appear in the public listing.\nSubmit this listing for review?"),
+              [[{"text":"✅ تأكيد الإرسال" if _lang(uid)=="ar" else "✅ Submit for review","callback_data":"market_sell_submit"}],[{"text":"❌ إلغاء" if _lang(uid)=="ar" else "❌ Cancel","callback_data":"market_cancel"}]])
         return True
     if step == "market_dispute_reason":
         if len(value) < 5 or len(value) > 1200:
