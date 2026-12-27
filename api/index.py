@@ -3312,7 +3312,7 @@ def main_menu_kb(uid=None):
     ]
 BOTTOM_KB = {"keyboard": [[{"text": "🏠 القائمة"}, {"text": "💰 الرصيد"}, {"text": "📋 طلباتي"}], [{"text": "👤 حسابي"}, {"text": "🌐 تابعنا"}], [{"text": "🔌 قسم API"}, {"text": "🆘 الدعم"}]], "resize_keyboard": True, "is_persistent": True}
 BOTTOM_TEXTS = {"🏠 القائمة", "القائمة", "🚀 خدمات التزويد", "خدمات التزويد", "🔎 بحث عن خدمة", "بحث عن خدمة", "🔎 Search Services", "Search Services", "📋 طلباتي", "طلباتي", "💰 شحن رصيد", "شحن رصيد", "💰 الرصيد", "الرصيد", "👤 حسابي", "حسابي", "🌐 تابعنا", "تابعنا", "🌐 اللغة", "اللغة", "🔌 قسم API", "قسم API", "API", "🆘 الدعم", "الدعم", "🏠 Menu", "Menu", "💰 Add Funds", "Add Funds", "📋 My Orders", "My Orders", "👤 My Account", "My Account", "🌐 Follow us", "Follow us", "🔌 API", "🆘 Support", "Support", "🌐 Language", "🌐 اللغة / Language", "💱 Currency", "💱 العملة",
-    "🛍 متجر الحسابات", "➕ بيع حساب", "📦 حساباتي المعروضة", "🛍 Account Market", "➕ Sell Account", "📦 My Listings"}
+    "🛍 متجر الحسابات", "➕ بيع حساب", "📦 حساباتي المعروضة", "💸 أرباحي والسحب", "🛍 Account Market", "➕ Sell Account", "📦 My Listings", "💸 Earnings & withdrawals"}
 def wallet_topup_screen(uid):
     user=get_user(uid); cur=user_currency(uid); en=user_lang(uid)=="en"
     bot_balance=wallet_balance(user,cur,"available"); api_balance=wallet_balance(user,cur,"available")
@@ -4555,14 +4555,14 @@ def customer_bottom_keyboard(uid):
     if user_lang(uid) == "en":
         rows = [[{"text":"🏠 Menu"},{"text":"💰 Add Funds"},{"text":"📋 My Orders"}],
                 [{"text":"🛍 Account Market"},{"text":"➕ Sell Account"}],
-                [{"text":"📦 My Listings"},{"text":"🔎 Search Services"}],
-                [{"text":"👤 My Account"},{"text":"🌐 Follow us"}],
+                [{"text":"📦 My Listings"},{"text":"💸 Earnings & withdrawals"}],
+                [{"text":"🔎 Search Services"},{"text":"👤 My Account"},{"text":"🌐 Follow us"}],
                 [{"text":"🌐 Language"},{"text":"🔌 API"},{"text":"🆘 Support"}]]
     else:
         rows = [[{"text":"🏠 القائمة"},{"text":"💰 شحن رصيد"},{"text":"📋 طلباتي"}],
                 [{"text":"🛍 متجر الحسابات"},{"text":"➕ بيع حساب"}],
-                [{"text":"📦 حساباتي المعروضة"},{"text":"🔎 بحث عن خدمة"}],
-                [{"text":"👤 حسابي"},{"text":"🌐 تابعنا"}],
+                [{"text":"📦 حساباتي المعروضة"},{"text":"💸 أرباحي والسحب"}],
+                [{"text":"🔎 بحث عن خدمة"},{"text":"👤 حسابي"},{"text":"🌐 تابعنا"}],
                 [{"text":"🌐 اللغة"},{"text":"🔌 قسم API"},{"text":"🆘 الدعم"}]]
     return {"keyboard": rows, "resize_keyboard": True, "is_persistent": True}
 
@@ -7724,8 +7724,8 @@ def handle_text(uid, cid, text, message_id=None):
         "🚀 خدمات التزويد", "خدمات التزويد",
         "👤 حسابي", "حسابي", "👤 My Account", "My Account",
         "🔌 قسم API", "قسم API", "API", "🔌 API",
-        "🛍 متجر الحسابات", "➕ بيع حساب", "📦 حساباتي المعروضة",
-        "🛍 Account Market", "➕ Sell Account", "📦 My Listings",
+        "🛍 متجر الحسابات", "➕ بيع حساب", "📦 حساباتي المعروضة", "💸 أرباحي والسحب",
+        "🛍 Account Market", "➕ Sell Account", "📦 My Listings", "💸 Earnings & withdrawals",
     )
     if not is_admin(uid) and not has_verified_wallet_country(uid) and text in restricted_wallet_menus:
         clear_state(uid)
@@ -7758,6 +7758,9 @@ def handle_text(uid, cid, text, message_id=None):
         return
     if text in ("📦 حساباتي المعروضة", "📦 My Listings"):
         account_market.handle_callback(uid, cid, message_id or 0, "market_my_listings")
+        return
+    if text in ("💸 أرباحي والسحب", "💸 Earnings & withdrawals"):
+        account_market.handle_callback(uid, cid, message_id or 0, "market_payouts")
         return
     if get_state(uid).get("step") == "binance_credential_input":
         if not is_admin(uid):
@@ -7885,7 +7888,7 @@ def handle_text(uid, cid, text, message_id=None):
         market_earnings = u.get("earnings", {}) if isinstance(u.get("earnings"), dict) else {}
         earnings_line = wallet_money(float(market_earnings.get(cur, 0) or 0), cur)
         topup_line = wallet_money(wallet_balance(u, cur, 'available'), cur)
-        send(cid, f"👤 <b>حسابك</b>\n🆔 <code>{esc(uid)}</code>\n💱 العملة: {cur}\n\n💳 <b>رصيد الشحن:</b> {esc(topup_line)}\n💸 <b>رصيد الأرباح:</b> {esc(earnings_line)}\n\nاختر المحفظة المناسبة عند شراء خدمة أو حساب.", [[{"text":"🔌 قسم API","callback_data":"menu_api"}], [{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]]); return
+        send(cid, f"👤 <b>حسابك</b>\n🆔 <code>{esc(uid)}</code>\n💱 العملة: {cur}\n\n💳 <b>رصيد الشحن:</b> {esc(topup_line)}\n💸 <b>رصيد الأرباح:</b> {esc(earnings_line)}\n\nاختر المحفظة المناسبة عند شراء خدمة أو حساب.", [[{"text":"💸 أرباحي والسحب","callback_data":"market_payouts"}], [{"text":"🔌 قسم API","callback_data":"menu_api"}], [{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]]); return
     if text in ("📋 طلباتي", "طلباتي", "📋 My Orders", "My Orders"):
         u = get_user(uid); po = [x for x in get_list("topreach:pending_orders") if str(x.get("uid")) == str(uid)]
         txt = ""
