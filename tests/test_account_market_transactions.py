@@ -235,5 +235,57 @@ class AccountMarketplaceAtomicTests(unittest.TestCase):
         self.assertEqual(self._get_user("buyer")["wallets"]["USD"]["held"], 1.85)
 
 
+    def test_payout_request_holds_earnings_and_paid_decision_is_final(self):
+        seller = self._get_user("seller")
+        seller["earnings"]["EGP"] = 300.0
+        seller["wallets"]["EGP"]["available"] = 125.0
+        self.client.set("topreach:user:seller", json.dumps(seller))
+        result = account_market._payout_request("seller", 120.0, "Vodafone Cash: 01000000000")
+        self.assertTrue(result["ok"], result)
+        payout_id = result["payout"]["id"]
+        held = self._get_user("seller")
+        self.assertEqual(held["earnings"]["EGP"], 180.0)
+        self.assertEqual(held["earnings_held"]["EGP"], 120.0)
+        self.assertEqual(held["wallets"]["EGP"]["available"], 125.0)
+        paid = account_market._decide_payout(payout_id, "paid", "admin")
+        self.assertTrue(paid["ok"], paid)
+        after = self._get_user("seller")
+        self.assertEqual(after["earnings"]["EGP"], 180.0)
+        self.assertEqual(after["earnings_held"]["EGP"], 0.0)
+        self.assertEqual(after["wallets"]["EGP"]["available"], 125.0)
+        duplicate = account_market._decide_payout(payout_id, "paid", "admin")
+        self.assertFalse(duplicate["ok"])
+        self.assertEqual(duplicate["code"], "already_decided")
+
+    def test_rejected_payout_restores_earnings_once(self):
+        seller = self._get_user("seller")
+        seller["earnings"]["EGP"] = 75.0
+        self.client.set("topreach:user:seller", json.dumps(seller))
+        result = account_market._payout_request("seller", 50.0, "Etisalat Cash: 01100000000")
+        self.assertTrue(result["ok"], result)
+        payout_id = result["payout"]["id"]
+        rejected = account_market._decide_payout(payout_id, "rejected", "admin")
+        self.assertTrue(rejected["ok"], rejected)
+        after = self._get_user("seller")
+        self.assertEqual(after["earnings"]["EGP"], 75.0)
+        self.assertEqual(after["earnings_held"]["EGP"], 0.0)
+        duplicate = account_market._decide_payout(payout_id, "rejected", "admin")
+        self.assertFalse(duplicate["ok"])
+        self.assertEqual(duplicate["code"], "already_decided")
+
+    def test_payout_request_cannot_use_topup_balance(self):
+        seller = self._get_user("seller")
+        seller["wallets"]["EGP"]["available"] = 500.0
+        seller["earnings"]["EGP"] = 0.0
+        self.client.set("topreach:user:seller", json.dumps(seller))
+        result = account_market._payout_request("seller", 10.0, "Vodafone Cash: 01000000000")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["code"], "insufficient_earnings")
+        after = self._get_user("seller")
+        self.assertEqual(after["wallets"]["EGP"]["available"], 500.0)
+        self.assertEqual(after["earnings"]["EGP"], 0.0)
+        self.assertEqual(after["earnings_held"]["EGP"], 0.0)
+
+
 if __name__ == "__main__":
     unittest.main()
