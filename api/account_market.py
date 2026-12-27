@@ -699,7 +699,7 @@ def _admin_dashboard(uid,cid):
             sales[currency]+=Decimal(str(order.get("gross_amount") or 0))
             commissions[currency]+=Decimal(str(order.get("commission_amount") or 0))
             released+=1
-    _send(cid,f"🛍 <b>إدارة سوق الحسابات</b>\n\n🕓 قيد المراجعة: {pending}\n🟢 معروض للبيع: {active}\n✅ مباع: {sold}\n⚠️ نزاعات مفتوحة: {disputes}\n\n💰 المبيعات المسوّاة: {released}\nEGP: {_f2(sales['EGP']):.2f} | عمولة: {_f2(commissions['EGP']):.2f}\nUSD: {_f2(sales['USD']):.2f} | عمولة: {_f2(commissions['USD']):.2f}\n\nعمولة المنصة: <b>{rate}%</b>\nنطاق البيع: <b>{'المصريون فقط' if scope=='egypt_only' else 'كل الدول المؤكدة'}</b>",
+    _send(cid,f"🛍 <b>إدارة سوق الحسابات</b>\n\n🕓 قيد المراجعة: {pending}\n🟢 معروض للبيع: {active}\n✅ مباع: {sold}\n⚠️ نزاعات مفتوحة: {disputes}\n\n💰 المبيعات المسوّاة: {released}\nEGP: {_f2(sales['EGP']):.2f} | عمولة: {_f2(commissions['EGP']):.2f}\nUSD: {_f2(sales['USD']):.2f} | عمولة: {_f2(commissions['USD']):.2f}\n\n🔐 التشفير: <b>{security_state}</b>\n⏱️ التسوية المجدولة: <b>{scheduler_state}</b>\n\nعمولة المنصة: <b>{rate}%</b>\nنطاق البيع: <b>{'المصريون فقط' if scope=='egypt_only' else 'كل الدول المؤكدة'}</b>",
           [[{"text":f"📋 مراجعة الحسابات ({pending})","callback_data":"market_admin_pending"}],
            [{"text":"🛍 الحسابات المعروضة","callback_data":"market_admin_active"}],
            [{"text":"🧾 طلبات الشراء","callback_data":"market_admin_orders"}],
