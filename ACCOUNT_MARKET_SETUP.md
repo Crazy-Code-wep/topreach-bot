@@ -23,9 +23,9 @@ All marketplace data is stored under `topreach:account_market:`, including:
 
 The buyer wallet remains the existing `topreach:user:<id>` wallet. Reserve, release, and refund operations update the existing EGP/USD wallet buckets in Redis Lua scripts using integer cents. Released seller earnings are credited to the shared `earnings` field, keyed by currency.
 
-## Important operational limitation
+## Operational model
 
-The current TopReach repository does not contain a seller cash-out workflow. Marketplace earnings are recorded and shown in the user's account, but this implementation does not initiate or approve external payouts. A payout method and workflow must be selected before advertising seller withdrawals or opening the marketplace for unrestricted public sales.
+Seller withdrawals use the manual workflow documented below. The marketplace remains closed until the operator has reviewed production encryption and escrow configuration, established an off-platform payout procedure, and explicitly enabled the market.
 
 
 ## Seller earnings withdrawals
