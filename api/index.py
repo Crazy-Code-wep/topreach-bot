@@ -7888,7 +7888,7 @@ def handle_text(uid, cid, text, message_id=None):
         market_earnings = u.get("earnings", {}) if isinstance(u.get("earnings"), dict) else {}
         earnings_line = wallet_money(float(market_earnings.get(cur, 0) or 0), cur)
         topup_line = wallet_money(wallet_balance(u, cur, 'available'), cur)
-        send(cid, f"👤 <b>حسابك</b>\n🆔 <code>{esc(uid)}</code>\n💱 العملة: {cur}\n\n💳 <b>رصيد الشحن:</b> {esc(topup_line)}\n💸 <b>رصيد الأرباح:</b> {esc(earnings_line)}\n\nاختر المحفظة المناسبة عند شراء خدمة أو حساب.", [[{"text":"💸 أرباحي والسحب","callback_data":"market_payouts"}], [{"text":"🔌 قسم API","callback_data":"menu_api"}], [{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]]); return
+        send(cid, f"👤 <b>حسابك</b>\n🆔 <code>{esc(uid)}</code>\n💱 العملة: {cur}\n\n💳 <b>رصيد الشحن:</b> {esc(topup_line)}\n💸 <b>رصيد الأرباح:</b> {esc(earnings_line)}\n\nاختر المحفظة المناسبة عند شراء خدمة أو حساب.", [[{"text":"💸 Earnings & withdrawals" if user_lang(uid)=="en" else "💸 أرباحي والسحب","callback_data":"market_payouts"}], [{"text":"🔌 قسم API","callback_data":"menu_api"}], [{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]]); return
     if text in ("📋 طلباتي", "طلباتي", "📋 My Orders", "My Orders"):
         u = get_user(uid); po = [x for x in get_list("topreach:pending_orders") if str(x.get("uid")) == str(uid)]
         txt = ""
