@@ -965,13 +965,13 @@ def _admin_dashboard(uid,cid):
     env_diag=environment_diagnostics()
     yes_no=lambda value: "نعم" if value else "لا"
     env_diagnostics_text=(
-        "\\n\\n🧪 <b>فحص بيئة التشغيل (بدون عرض الأسرار)</b>"
-        f"\\nTOPREACH_ENCRYPTION_SECRET موجود: <b>{yes_no(env_diag['encryption_present'])}</b>"
-        f"\\nطول مفتاح التشفير مناسب: <b>{yes_no(env_diag['encryption_length_ok'])}</b>"
-        f"\\nمكتبة التشفير متاحة: <b>{yes_no(env_diag['crypto_dependency'])}</b>"
-        f"\\nCRON_SECRET موجود: <b>{yes_no(env_diag['cron_present'])}</b>"
-        f"\\nطول CRON_SECRET مناسب: <b>{yes_no(env_diag['cron_length_ok'])}</b>"
-        f"\\nتفعيل البيع إداريًا: <b>{yes_no(env_diag['sales_enabled'])}</b>"
+        "\n\n🧪 <b>فحص بيئة التشغيل (بدون عرض الأسرار)</b>"
+        f"\nTOPREACH_ENCRYPTION_SECRET موجود: <b>{yes_no(env_diag['encryption_present'])}</b>"
+        f"\nطول مفتاح التشفير مناسب: <b>{yes_no(env_diag['encryption_length_ok'])}</b>"
+        f"\nمكتبة التشفير متاحة: <b>{yes_no(env_diag['crypto_dependency'])}</b>"
+        f"\nCRON_SECRET موجود: <b>{yes_no(env_diag['cron_present'])}</b>"
+        f"\nطول CRON_SECRET مناسب: <b>{yes_no(env_diag['cron_length_ok'])}</b>"
+        f"\nتفعيل البيع إداريًا: <b>{yes_no(env_diag['sales_enabled'])}</b>"
     )
     sales={"EGP":Decimal("0"),"USD":Decimal("0")}
     settled_sales={"EGP":Decimal("0"),"USD":Decimal("0")}
