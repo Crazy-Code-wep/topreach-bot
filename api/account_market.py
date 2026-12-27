@@ -893,9 +893,9 @@ def handle_callback(uid,cid,mid,data):
             _clear_state(uid); _edit(cid,mid,_t(uid,"تغيرت عملة محفظتك أثناء إضافة الحساب. ابدأ من جديد.","Your wallet currency changed during listing creation. Please start again.")); return True
         try:
             _new_listing(uid,state)
-            _edit(cid,mid,"✅ تم إرسال العرض للمراجعة.")
+            _edit(cid,mid,_t(uid,"✅ تم إرسال العرض للمراجعة.","✅ Your listing was submitted for review."))
         except Exception:
-            _edit(cid,mid,"⚠️ تعذر حفظ العرض بأمان. لم يتم نشره. حاول مرة أخرى.")
+            _edit(cid,mid,_t(uid,"⚠️ تعذر حفظ العرض بأمان. لم يتم نشره. حاول مرة أخرى.","⚠️ The listing could not be saved securely and was not published. Please try again."))
         return True
     if data=="market_sell":
         start_sell(uid,cid); return True
@@ -921,8 +921,9 @@ def handle_callback(uid,cid,mid,data):
         ident=data.split(":",1)[1]
         result=create_purchase(uid,ident)
         if not result.get("ok"):
-            messages={"insufficient_funds":"رصيدك المتاح غير كافٍ.","listing_unavailable":"الحساب تم بيعه أو لم يعد متاحًا.","self_purchase":"لا يمكنك شراء حسابك الخاص.","secure_data_unavailable":"تعذر التحقق من بيانات الحساب المشفرة؛ لم يتم خصم أي رصيد.","settlement_unavailable":"نظام التسوية المؤجلة غير مهيأ؛ لم يتم خصم أي رصيد.","wallet_country_or_currency_unverified":"أكد دولة حسابك أولًا.","fx_or_price_unavailable":"تعذر حساب السعر أو سعر الصرف؛ لم يتم خصم أي رصيد.","listing_changed":"تغيرت بيانات العرض. افتح الحساب مرة أخرى قبل الشراء."}
-            error_text="❌ "+messages.get(result.get("code"),"تعذر إتمام الشراء. لم يتم خصم أي رصيد.")
+            messages_ar={"insufficient_funds":"رصيدك المتاح غير كافٍ.","listing_unavailable":"الحساب تم بيعه أو لم يعد متاحًا.","self_purchase":"لا يمكنك شراء حسابك الخاص.","secure_data_unavailable":"تعذر التحقق من بيانات الحساب المشفرة؛ لم يتم خصم أي رصيد.","settlement_unavailable":"نظام التسوية المؤجلة غير مهيأ؛ لم يتم خصم أي رصيد.","wallet_country_or_currency_unverified":"أكد دولة حسابك أولًا.","fx_or_price_unavailable":"تعذر حساب السعر أو سعر الصرف؛ لم يتم خصم أي رصيد.","listing_changed":"تغيرت بيانات العرض. افتح الحساب مرة أخرى قبل الشراء."}
+            messages_en={"insufficient_funds":"Your available balance is insufficient.","listing_unavailable":"This account has been sold or is no longer available.","self_purchase":"You cannot buy your own listing.","secure_data_unavailable":"The encrypted account credentials could not be verified. No balance was deducted.","settlement_unavailable":"The escrow scheduler is not configured. No balance was deducted.","wallet_country_or_currency_unverified":"Verify your wallet country first.","fx_or_price_unavailable":"The price or exchange rate could not be calculated. No balance was deducted.","listing_changed":"The listing changed. Reopen it before purchasing."}
+            error_text="❌ "+(messages_en if _lang(uid)=="en" else messages_ar).get(result.get("code"),_t(uid,"تعذر إتمام الشراء. لم يتم خصم أي رصيد.","Purchase failed. No balance was deducted."))
             error_kb=[[{"text":"🌍 تأكيد الدولة","callback_data":"wallet_country_verify"}]] if result.get("code")=="wallet_country_or_currency_unverified" else None
             _edit(cid,mid,error_text,error_kb)
             return True
@@ -932,7 +933,9 @@ def handle_callback(uid,cid,mid,data):
         try:
             credentials=_decrypt(listing["credentials_enc"])
             lines="\n".join(f"<b>{_esc(k)}</b>: <code>{_esc(v)}</code>" for k,v in credentials.items())
-            response=_CTX["tg"]("sendMessage",{"chat_id":str(uid),"text":f"✅ <b>تم شراء الحساب #{_esc(ident)}</b>\nرقم الطلب: <b>#{_esc(order['id'])}</b>\n\n🔐 <b>بيانات الحساب</b>\n{lines}\n\n⚠️ غيّر كلمة المرور وبيانات الاسترداد فورًا، وتأكد من تأمين الحساب.\nفترة حماية المشتري تنتهي بعد 24 ساعة.\n\nإذا واجهت مشكلة، استخدم زر الإبلاغ أدناه.","parse_mode":"HTML","_skip_localization":True,"reply_markup":{"inline_keyboard":[[{"text":"⚠️ الإبلاغ عن مشكلة","callback_data":"market_dispute:"+str(order["id"])}]]}})
+            delivery_text=_t(uid,f"✅ <b>تم شراء الحساب #{_esc(ident)}</b>\nرقم الطلب: <b>#{_esc(order['id'])}</b>\n\n🔐 <b>بيانات الحساب</b>\n{lines}\n\n⚠️ غيّر كلمة المرور وبيانات الاسترداد فورًا، وتأكد من تأمين الحساب.\nفترة حماية المشتري تنتهي بعد 24 ساعة.\n\nإذا واجهت مشكلة، استخدم زر الإبلاغ أدناه.",
+                               f"✅ <b>Account #{_esc(ident)} purchased</b>\nOrder: <b>#{_esc(order['id'])}</b>\n\n🔐 <b>Account credentials</b>\n{lines}\n\n⚠️ Change the password and recovery details immediately, and secure the account.\nThe 24-hour buyer protection period is now active.\n\nIf you encounter a problem, use the dispute button below.")
+            response=_CTX["tg"]("sendMessage",{"chat_id":str(uid),"text":delivery_text,"parse_mode":"HTML","_skip_localization":True,"reply_markup":{"inline_keyboard":[[{"text":"⚠️ الإبلاغ عن مشكلة" if _lang(uid)=="ar" else "⚠️ Report a problem","callback_data":"market_dispute:"+str(order["id"])}]]}})
             payload=response.json() if response is not None else {}
             delivered=bool(response is not None and response.status_code==200 and payload.get("ok"))
             if delivered:
@@ -941,9 +944,10 @@ def handle_callback(uid,cid,mid,data):
                 _notify("⚠️ تعذر تسليم بيانات حساب بعد حجز المبلغ",f"طلب الحساب: <b>#{_esc(order['id'])}</b>\nالمشتري: <code>{_esc(uid)}</code>\nيلزم إعادة محاولة التسليم من الإدارة.","market_admin_orders")
         except Exception:
             _notify("⚠️ فشل تسليم بيانات حساب بعد حجز المبلغ",f"طلب الحساب: <b>#{_esc(order['id'])}</b>\nالمشتري: <code>{_esc(uid)}</code>\nالمبلغ ما زال محجوزًا.","market_admin_orders")
-        _edit(cid,mid,("✅ تم الشراء وحجز المبلغ. " + ("تم إرسال بيانات الحساب في رسالة خاصة." if delivered else "تعذر إرسال بيانات الحساب تلقائيًا؛ تم تنبيه الإدارة لإعادة التسليم، والمبلغ ما زال محجوزًا." ) + " تبدأ فترة الحماية لمدة 24 ساعة."))
+        _edit(cid,mid,_t(uid,("✅ تم الشراء وحجز المبلغ. " + ("تم إرسال بيانات الحساب في رسالة خاصة." if delivered else "تعذر إرسال بيانات الحساب تلقائيًا؛ تم تنبيه الإدارة لإعادة التسليم، والمبلغ ما زال محجوزًا.") + " تبدأ فترة الحماية لمدة 24 ساعة."),
+              ("✅ Purchase completed and amount reserved. " + ("Credentials were sent privately." if delivered else "Automatic delivery failed; the admin has been notified to retry. Your funds remain held.") + " The 24-hour protection period has started.")))
         _notify("🛍 عملية شراء جديدة في سوق الحسابات",f"رقم الطلب: <b>#{_esc(order['id'])}</b>\nالعرض: <b>#{_esc(ident)}</b>\nالمشتري: <code>{_esc(uid)}</code>\nالبائع: <code>{_esc(order['seller_id'])}</code>\nالمبلغ المحجوز: <b>{_cash_display(order['buyer_amount'],order['buyer_currency'])}</b>","market_admin_orders")
-        _send(order["seller_id"],f"🎉 تم بيع حسابك #{_esc(ident)}. صافي مستحقاتك بعد عمولة المنصة: {_cash_display(order['seller_net_amount'],order['seller_currency'])}. سيتم تحريرها بعد انتهاء فترة الحماية.")
+        _send(order["seller_id"],_t(order["seller_id"],f"🎉 تم بيع حسابك #{_esc(ident)}. صافي مستحقاتك بعد عمولة المنصة: {_cash_display(order['seller_net_amount'],order['seller_currency'])}. سيتم تحريرها بعد انتهاء فترة الحماية.",f"🎉 Your account #{_esc(ident)} was sold. Your net earnings after the platform commission are {_cash_display(order['seller_net_amount'],order['seller_currency'])}. They will be released after the protection period."))
         return True
     if data=="market_my_orders":
         _buyer_orders(uid,cid); return True
@@ -955,8 +959,8 @@ def handle_callback(uid,cid,mid,data):
                      f"🧾 <b>Account order #{ident}</b>\nAmount: {_cash_display(row['buyer_amount'],row['buyer_currency'])}\nEscrow status: {row['escrow_status']}\nProtection ends: {time.strftime('%Y-%m-%d %H:%M:%S',time.gmtime(row['escrow_until']))} UTC")
         rows=[]
         if row.get("escrow_status")=="held" and _now()<int(row.get("escrow_until") or 0):
-            rows.append([{"text":"⚠️ الإبلاغ عن مشكلة","callback_data":"market_dispute:"+ident}])
-        rows.append([{"text":"⬅ مشترياتي","callback_data":"market_my_orders"}])
+            rows.append([{"text":"⚠️ الإبلاغ عن مشكلة" if _lang(uid)=="ar" else "⚠️ Report a problem","callback_data":"market_dispute:"+ident}])
+        rows.append([{"text":"⬅ مشترياتي" if _lang(uid)=="ar" else "⬅ My purchases","callback_data":"market_my_orders"}])
         _edit(cid,mid,body,rows); return True
     if data=="market_my_listings":
         _seller_listings(uid,cid); return True
