@@ -8096,8 +8096,19 @@ def handle_text(uid, cid, text, message_id=None):
     if step == "api_key":
         key=text.strip()
         if len(key)<8 or len(key)>500: send(cid,"❌ المفتاح يبدو غير صحيح. ابعت API Key كما نسخته من لوحة المورد."); return
-        cfg=supplier_cfg(); cfg["api_key"]=key; cfg["test_ok"]=False; cfg.pop("tested_at",None); save_supplier_cfg(cfg); clear_state(uid)
-        send(cid,"✅ تم حفظ API Key. المفتاح لن يظهر في المحادثة مرة أخرى. ارجع للوحة الأدمن واختبر الاتصال.",[[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
+        cfg=supplier_cfg()
+        cfg["api_key"]=key
+        cfg["test_ok"]=False
+        cfg.pop("tested_at",None)
+        try:
+            # API credentials must be durably stored before confirming success.
+            # db_set() can silently keep data in process memory when Redis is unavailable.
+            db_set_strict("topreach:supplier:smmxserver", cfg)
+        except Exception:
+            send(cid,"❌ تعذر حفظ API Key بشكل دائم في قاعدة البيانات. لم يتم تأكيد الحفظ؛ تأكد من اتصال قاعدة البيانات ثم أعد المحاولة.")
+            return
+        clear_state(uid)
+        send(cid,"✅ تم حفظ API Key بشكل دائم. المفتاح لن يظهر في المحادثة مرة أخرى. ارجع للوحة الأدمن واختبر الاتصال.",[[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
         return
     if step == "api_fx":
         try: fx=float(text.strip().replace(",","."))
