@@ -1,6 +1,7 @@
 import os, json, requests, html, time, hmac, hashlib, re, unicodedata, functools, traceback, io, base64, ipaddress
 from urllib.parse import parse_qsl
 from flask import Flask, request, jsonify
+from api import account_market
 app = Flask(__name__)
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
 ADMIN_ID = os.environ.get("ADMIN_ID", "")
@@ -3241,11 +3242,14 @@ def main_menu_kb(uid=None):
         [{"text": "🚀 Services" if en else "🚀 خدمات التزويد", "callback_data": "menu_services"}],
         [{"text": "💰 Wallet" if en else "💰 الرصيد", "callback_data": "menu_topup"}, {"text": "👤 My Account" if en else "👤 حسابي", "callback_data": "account_back"}],
         [{"text": "📋 My Orders" if en else "📋 طلباتي", "callback_data": "menu_orders"}, {"text": "🔌 API" if en else "🔌 قسم API", "callback_data": "menu_api"}],
+        [{"text": "🛍 Account Marketplace" if en else "🛍 متجر الحسابات", "callback_data": "market_store"}],
+        [{"text": "➕ Sell an account" if en else "➕ بيع حساب", "callback_data": "market_sell"}, {"text": "📦 My listings" if en else "📦 حساباتي المعروضة", "callback_data": "market_my_listings"}],
         [{"text": "✈️ Official Telegram Channel" if en else "✈️ قناة Telegram الرسمية", "url": "https://t.me/TopReachPanel"}, {"text": "📘 Official Facebook Page" if en else "📘 صفحة Facebook الرسمية", "url": "https://www.facebook.com/TopReachPanel"}],
         [{"text": "🆘 Support" if en else "🆘 الدعم", "url": SUPPORT_URL}],
     ]
 BOTTOM_KB = {"keyboard": [[{"text": "🏠 القائمة"}, {"text": "💰 الرصيد"}, {"text": "📋 طلباتي"}], [{"text": "👤 حسابي"}, {"text": "🌐 تابعنا"}], [{"text": "🔌 قسم API"}, {"text": "🆘 الدعم"}]], "resize_keyboard": True, "is_persistent": True}
-BOTTOM_TEXTS = {"🏠 القائمة", "القائمة", "🚀 خدمات التزويد", "خدمات التزويد", "🔎 بحث عن خدمة", "بحث عن خدمة", "🔎 Search Services", "Search Services", "📋 طلباتي", "طلباتي", "💰 شحن رصيد", "شحن رصيد", "💰 الرصيد", "الرصيد", "👤 حسابي", "حسابي", "🌐 تابعنا", "تابعنا", "🌐 اللغة", "اللغة", "🔌 قسم API", "قسم API", "API", "🆘 الدعم", "الدعم", "🏠 Menu", "Menu", "💰 Add Funds", "Add Funds", "📋 My Orders", "My Orders", "👤 My Account", "My Account", "🌐 Follow us", "Follow us", "🔌 API", "🆘 Support", "Support", "🌐 Language", "🌐 اللغة / Language", "💱 Currency", "💱 العملة"}
+BOTTOM_TEXTS = {"🏠 القائمة", "القائمة", "🚀 خدمات التزويد", "خدمات التزويد", "🔎 بحث عن خدمة", "بحث عن خدمة", "🔎 Search Services", "Search Services", "📋 طلباتي", "طلباتي", "💰 شحن رصيد", "شحن رصيد", "💰 الرصيد", "الرصيد", "👤 حسابي", "حسابي", "🌐 تابعنا", "تابعنا", "🌐 اللغة", "اللغة", "🔌 قسم API", "قسم API", "API", "🆘 الدعم", "الدعم", "🏠 Menu", "Menu", "💰 Add Funds", "Add Funds", "📋 My Orders", "My Orders", "👤 My Account", "My Account", "🌐 Follow us", "Follow us", "🔌 API", "🆘 Support", "Support", "🌐 Language", "🌐 اللغة / Language", "💱 Currency", "💱 العملة",
+    "🛍 متجر الحسابات", "➕ بيع حساب", "📦 حساباتي المعروضة", "🛍 Account Market", "➕ Sell Account", "📦 My Listings"}
 def wallet_topup_screen(uid):
     user=get_user(uid); cur=user_currency(uid); en=user_lang(uid)=="en"
     bot_balance=wallet_balance(user,cur,"available"); api_balance=wallet_balance(user,cur,"available")
@@ -4487,14 +4491,16 @@ def tr_keyboard(kb, lang):
 def customer_bottom_keyboard(uid):
     if user_lang(uid) == "en":
         rows = [[{"text":"🏠 Menu"},{"text":"💰 Add Funds"},{"text":"📋 My Orders"}],
-                [{"text":"🔎 Search Services"},{"text":"👤 My Account"}],
-                [{"text":"🌐 Follow us"},{"text":"🌐 Language"}],
-                [{"text":"🔌 API"},{"text":"🆘 Support"}]]
+                [{"text":"🛍 Account Market"},{"text":"➕ Sell Account"}],
+                [{"text":"📦 My Listings"},{"text":"🔎 Search Services"}],
+                [{"text":"👤 My Account"},{"text":"🌐 Follow us"}],
+                [{"text":"🌐 Language"},{"text":"🔌 API"},{"text":"🆘 Support"}]]
     else:
         rows = [[{"text":"🏠 القائمة"},{"text":"💰 شحن رصيد"},{"text":"📋 طلباتي"}],
-                [{"text":"🔎 بحث عن خدمة"},{"text":"👤 حسابي"}],
-                [{"text":"🌐 تابعنا"},{"text":"🌐 اللغة"}],
-                [{"text":"🔌 قسم API"},{"text":"🆘 الدعم"}]]
+                [{"text":"🛍 متجر الحسابات"},{"text":"➕ بيع حساب"}],
+                [{"text":"📦 حساباتي المعروضة"},{"text":"🔎 بحث عن خدمة"}],
+                [{"text":"👤 حسابي"},{"text":"🌐 تابعنا"}],
+                [{"text":"🌐 اللغة"},{"text":"🔌 قسم API"},{"text":"🆘 الدعم"}]]
     return {"keyboard": rows, "resize_keyboard": True, "is_persistent": True}
 
 def language_menu(cid):
@@ -5898,6 +5904,7 @@ def admin_panel(cid):
     if has_perm(uid, "cats"): kb.append([{"text": "📂 إدارة المنصات", "callback_data": "admin_cats"}])
     if has_perm(uid, "orders"): kb.append([{"text": f"📦 إدارة الطلبات ({len(po)})", "callback_data": "admin_orders"}])
     if is_admin(uid):
+        kb.append([{"text": "🛍 سوق الحسابات", "callback_data": "market_admin"}])
         kb.append([{"text": "👥 إحصائيات المستخدمين", "callback_data": "admin_user_stats"}])
         kb.append([{"text": "🔌 إدارة المورد و API", "callback_data": "admin_api"}])
         kb.append([{"text": "💳 إعدادات الدفع", "callback_data": "admin_payments"}])
@@ -6030,6 +6037,8 @@ def handle_cb(uid, cid, mid, data):
             else:
                 edit(cid, mid, "❌ تم إلغاء الرسالة الجماعية قبل إرسالها.")
             return
+    if account_market.handle_callback(uid, cid, mid, data):
+        return
     if data == "admin_user_stats":
         if not is_admin(uid):
             edit(cid, mid, "❌ إحصائيات المستخدمين متاحة للأدمن الرئيسي فقط.")
@@ -7624,6 +7633,8 @@ def handle_text(uid, cid, text, message_id=None):
         "🚀 خدمات التزويد", "خدمات التزويد",
         "👤 حسابي", "حسابي", "👤 My Account", "My Account",
         "🔌 قسم API", "قسم API", "API", "🔌 API",
+        "🛍 متجر الحسابات", "➕ بيع حساب", "📦 حساباتي المعروضة",
+        "🛍 Account Market", "➕ Sell Account", "📦 My Listings",
     )
     if not is_admin(uid) and not has_verified_wallet_country(uid) and text in restricted_wallet_menus:
         clear_state(uid)
@@ -7646,6 +7657,17 @@ def handle_text(uid, cid, text, message_id=None):
             else:
                 send(cid, "❌ انت مش أدمن.")
             return
+    if account_market.handle_text(uid, cid, text, message_id):
+        return
+    if text in ("🛍 متجر الحسابات", "🛍 Account Market"):
+        account_market.handle_callback(uid, cid, message_id or 0, "market_store")
+        return
+    if text in ("➕ بيع حساب", "➕ Sell Account"):
+        account_market.start_sell(uid, cid)
+        return
+    if text in ("📦 حساباتي المعروضة", "📦 My Listings"):
+        account_market.handle_callback(uid, cid, message_id or 0, "market_my_listings")
+        return
     if get_state(uid).get("step") == "binance_credential_input":
         if not is_admin(uid):
             clear_state(uid); send(cid, "❌ الإعداد متاح للأدمن الرئيسي فقط."); return
