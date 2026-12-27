@@ -204,7 +204,7 @@ def start_sell(uid, cid):
 def _new_listing(uid, state):
     ident = str(_redis().incr(_key("listing_counter")))
     listing = {
-        "id":ident, "seller_id":str(uid), "platform":state["platform"],
+        "id":ident, "seller_id":str(uid), "platform":state["platform"], "platform_name":state.get("platform_name") or state["platform"],
         "price":_f2(state["price"]), "currency":str(state["currency"]),
         "description":str(state["description"])[:1000],
         "credentials_enc":str(state["credentials_enc"]),
@@ -332,7 +332,7 @@ def submit_dispute(uid, order_id, reason):
     order = _order(order_id)
     if not order or str(order.get("buyer_id")) != str(uid):
         return {"ok":False,"code":"order_not_found"}
-    if order.get("escrow_status") != "held" or order.get("dispute_id"):
+    if order.get("escrow_status") != "held" or order.get("dispute_id") or _now() >= int(order.get("escrow_until") or 0):
         return {"ok":False,"code":"not_disputable"}
     dispute_id = str(_redis().incr(_key("dispute_counter")))
     dispute = {"id":dispute_id,"order_id":str(order_id),"buyer_id":str(uid),"reason":str(reason)[:1200],
@@ -638,7 +638,7 @@ def _view_listing(uid,cid,ident):
     except Exception:
         _send(cid,"⚠️ سعر الصرف غير متاح حاليًا.")
         return
-    body=(f"🛍 <b>{_esc(row['platform'])}</b>\nكود الحساب: <code>#{_esc(ident)}</code>\n\n{_esc(row['description'])}\n\n💰 السعر: <b>{_cash_display(amount,buyer_cur)}</b>\n\n🔒 بيانات البائع سرية، وسيتم تسليم بيانات الحساب بعد إتمام الشراء.")
+    body=(f"🛍 <b>{_esc(row.get('platform_name') or row['platform'])}</b>\nكود الحساب: <code>#{_esc(ident)}</code>\n\n{_esc(row['description'])}\n\n💰 السعر: <b>{_cash_display(amount,buyer_cur)}</b>\n\n🔒 بيانات البائع سرية، وسيتم تسليم بيانات الحساب بعد إتمام الشراء.")
     _send(cid,body,[[{"text":"🛒 شراء الحساب","callback_data":"market_buy:"+str(ident)}],
                      [{"text":"⬅ رجوع","callback_data":"market_browse:"+str(row['platform'])}]])
 
@@ -752,7 +752,7 @@ def handle_callback(uid,cid,mid,data):
         try:
             credentials=_decrypt(listing["credentials_enc"])
             lines="\n".join(f"<b>{_esc(k)}</b>: <code>{_esc(v)}</code>" for k,v in credentials.items())
-            response=_CTX["tg"]("sendMessage",{"chat_id":str(uid),"text":f"✅ <b>تم شراء الحساب #{_esc(ident)}</b>\nرقم الطلب: <b>#{_esc(order['id'])}</b>\n\n🔐 <b>بيانات الحساب</b>\n{lines}\n\n⚠️ غيّر كلمة المرور وبيانات الاسترداد فورًا، وتأكد من تأمين الحساب.\nفترة حماية المشتري تنتهي بعد 24 ساعة.\n\nإذا واجهت مشكلة، استخدم زر الإبلاغ أدناه.","parse_mode":"HTML","reply_markup":{"inline_keyboard":[[{"text":"⚠️ الإبلاغ عن مشكلة","callback_data":"market_dispute:"+str(order["id"])}]]}})
+            response=_CTX["tg"]("sendMessage",{"chat_id":str(uid),"text":f"✅ <b>تم شراء الحساب #{_esc(ident)}</b>\nرقم الطلب: <b>#{_esc(order['id'])}</b>\n\n🔐 <b>بيانات الحساب</b>\n{lines}\n\n⚠️ غيّر كلمة المرور وبيانات الاسترداد فورًا، وتأكد من تأمين الحساب.\nفترة حماية المشتري تنتهي بعد 24 ساعة.\n\nإذا واجهت مشكلة، استخدم زر الإبلاغ أدناه.","parse_mode":"HTML","_skip_localization":True,"reply_markup":{"inline_keyboard":[[{"text":"⚠️ الإبلاغ عن مشكلة","callback_data":"market_dispute:"+str(order["id"])}]]}})
             payload=response.json() if response is not None else {}
             delivered=bool(response is not None and response.status_code==200 and payload.get("ok"))
             if delivered:
