@@ -151,6 +151,45 @@ class AccountMarketplaceAtomicTests(unittest.TestCase):
         refund_ledger = json.loads(self.client.get(account_market._key("ledger:"+order_id+":refund")))
         self.assertEqual(refund_ledger["event"], "buyer_refund")
 
+    def test_earnings_wallet_purchase_and_refund_restore_same_wallet(self):
+        self._put_listing()
+        buyer = self._get_user("buyer")
+        buyer["wallets"]["EGP"]["available"] = 0.0
+        buyer["earnings"]["EGP"] = 250.0
+        self.client.set("topreach:user:buyer", json.dumps(buyer))
+        result = account_market.create_purchase("buyer", "1", wallet_bucket="earnings")
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["order"]["wallet_bucket"], "earnings")
+        held = self._get_user("buyer")
+        self.assertEqual(held["earnings"]["EGP"], 150.0)
+        self.assertEqual(held["earnings_held"]["EGP"], 100.0)
+        self.assertEqual(held["wallets"]["EGP"]["available"], 0.0)
+        refunded = account_market._release_or_refund(result["order"]["id"], "refund", admin_id="admin", reason="test")
+        self.assertTrue(refunded["ok"], refunded)
+        restored = self._get_user("buyer")
+        self.assertEqual(restored["earnings"]["EGP"], 250.0)
+        self.assertEqual(restored["earnings_held"]["EGP"], 0.0)
+        self.assertEqual(restored["wallets"]["EGP"]["available"], 0.0)
+        ledger = json.loads(self.client.get(account_market._key("ledger:"+result["order"]["id"]+":refund")))
+        self.assertEqual(ledger["wallet_bucket"], "earnings")
+
+    def test_earnings_wallet_release_does_not_touch_topup_wallet(self):
+        self._put_listing()
+        buyer = self._get_user("buyer")
+        buyer["wallets"]["EGP"]["available"] = 75.0
+        buyer["earnings"]["EGP"] = 200.0
+        self.client.set("topreach:user:buyer", json.dumps(buyer))
+        result = account_market.create_purchase("buyer", "1", wallet_bucket="earnings")
+        self.assertTrue(result["ok"], result)
+        released = account_market._release_or_refund(result["order"]["id"], "release", admin_id="admin")
+        self.assertTrue(released["ok"], released)
+        buyer_after = self._get_user("buyer")
+        seller_after = self._get_user("seller")
+        self.assertEqual(buyer_after["earnings"]["EGP"], 100.0)
+        self.assertEqual(buyer_after["earnings_held"]["EGP"], 0.0)
+        self.assertEqual(buyer_after["wallets"]["EGP"]["available"], 75.0)
+        self.assertEqual(seller_after["earnings"]["EGP"], 90.0)
+
     def test_dispute_blocks_automatic_release(self):
         self._put_listing()
         result = account_market.create_purchase("buyer", "1")
