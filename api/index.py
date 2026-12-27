@@ -6349,7 +6349,7 @@ def handle_cb(uid, cid, mid, data):
         # Refresh the persistent reply keyboard in the selected language.
         send(cid, "🌐 اللغة / Language", bottom=True)
         return
-    adm = ("admin_", "ao_filter:", "cat_view:", "cat_toggle:", "cat_del:", "cat_rename:", "cat_emoji:", "cat_add_new", "ao_ok:", "ao_no:", "mplat:", "mserv:", "mdel:", "medit_", "at_ok:", "at_no:", "del:", "sub_toggle:", "svc_toggle:", "svc_input:", "medit_category:", "move_plat:", "move_sub:", "mod_", "admin_mods", "ao_view:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_profit", "admin_api", "api_", "admin_api_users", "admin_payments", "admin_binance_credentials", "binance_cred_key", "binance_cred_secret", "binance_cred_test", "payment_set_binance_uid", "api_user_toggle:", "db_backup", "db_restore_start", "db_restore_confirm", "db_restore_cancel")
+    adm = ("admin_", "ao_filter:", "cat_view:", "cat_toggle:", "cat_del:", "cat_rename:", "cat_emoji:", "cat_add_new", "cat_sections:", "cat_section_open:", "cat_sub_add:", "cat_sub_edit:", "cat_sub_del:", "ao_ok:", "ao_no:", "mplat:", "mserv:", "mdel:", "medit_", "at_ok:", "at_no:", "del:", "sub_toggle:", "svc_toggle:", "svc_input:", "medit_category:", "move_plat:", "move_sub:", "mod_", "admin_mods", "ao_view:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_profit", "admin_api", "api_", "admin_api_users", "admin_payments", "admin_binance_credentials", "binance_cred_key", "binance_cred_secret", "binance_cred_test", "payment_set_binance_uid", "api_user_toggle:", "db_backup", "db_restore_start", "db_restore_confirm", "db_restore_cancel")
     if data.startswith(adm) and data not in ("api_status", "api_generate"):
         # Supplier API credentials, FX settings, imports, and provider mode are owner-only.
         # Keep customer-facing API key callbacks available to the account owner.
@@ -8257,7 +8257,9 @@ def handle_text(uid, cid, text, message_id=None):
         for item in services:
             if str(item.get("platform")) == platform and str(item.get("sub")) == old:
                 item["sub"] = new
-                if item.get("admin_category_override"):
+                if item.get("supplier_service_id"):
+                    item["admin_category_override"] = True
+                    item["admin_platform"] = platform
                     item["admin_sub"] = new
         save_services(services)
         custom = get_custom_subs()
