@@ -777,6 +777,8 @@ def release_due(limit=500):
 
 
 def _payout_request(uid, amount, details):
+    if not encryption_ready():
+        return {"ok":False,"code":"encryption_unavailable"}
     currency = _currency(uid)
     if currency not in ("EGP", "USD"):
         return {"ok":False,"code":"invalid_currency"}
