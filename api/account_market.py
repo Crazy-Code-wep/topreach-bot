@@ -188,6 +188,58 @@ def _listing(ident):
 def _order(ident):
     return _load(_key("order:" + str(ident)))
 
+def _owner_update_listing(uid, ident, updates, remove=False):
+    payload=json.dumps(updates or {},ensure_ascii=False,separators=(",",":"),allow_nan=False)
+    script = r"""
+local raw=redis.call('GET',KEYS[1])
+if not raw then return cjson.encode({ok=false,code='listing_missing'}) end
+local row=cjson.decode(raw)
+if tostring(row.seller_id or '')~=ARGV[1] then return cjson.encode({ok=false,code='seller_mismatch'}) end
+local status=tostring(row.status or '')
+if status~='active' and status~='pending_review' and status~='rejected' then return cjson.encode({ok=false,code='listing_not_editable'}) end
+if ARGV[3]=='remove' then
+ row.status='removed'
+ row.updated_at=tonumber(ARGV[4])
+ redis.call('SREM',KEYS[2],row.id)
+ redis.call('SREM',KEYS[3],row.id)
+else
+ local changes=cjson.decode(ARGV[2])
+ for k,v in pairs(changes) do row[k]=v end
+ row.status='pending_review'
+ row.updated_at=tonumber(ARGV[4])
+ redis.call('SREM',KEYS[2],row.id)
+ redis.call('SADD',KEYS[3],row.id)
+end
+redis.call('SET',KEYS[1],cjson.encode(row))
+return cjson.encode({ok=true,listing=row})
+"""
+    raw=_redis().eval(script,keys=[_key("listing:"+str(ident)),_key("listings:active"),_key("listings:pending")],
+                      args=[str(uid),payload,"remove" if remove else "edit",str(_now())])
+    if isinstance(raw,bytes): raw=raw.decode("utf-8")
+    return json.loads(raw) if isinstance(raw,str) else raw
+
+def _admin_listing_status(ident, status):
+    if status not in ("active","rejected"):
+        return {"ok":False,"code":"invalid_status"}
+    script = """
+local raw=redis.call('GET',KEYS[1])
+if not raw then return cjson.encode({ok=false,code='listing_missing'}) end
+local row=cjson.decode(raw)
+if row.status~='pending_review' then return cjson.encode({ok=false,code='listing_not_pending'}) end
+if not row.credentials_enc or string.len(tostring(row.credentials_enc))<20 then return cjson.encode({ok=false,code='credentials_missing'}) end
+row.status=ARGV[1]
+row.updated_at=tonumber(ARGV[2])
+if ARGV[1]=='active' then row.approved_at=tonumber(ARGV[2]) else row.rejected_at=tonumber(ARGV[2]) end
+redis.call('SET',KEYS[1],cjson.encode(row))
+redis.call('SREM',KEYS[2],row.id)
+if ARGV[1]=='active' then redis.call('SADD',KEYS[3],row.id) else redis.call('SREM',KEYS[3],row.id) end
+return cjson.encode({ok=true,listing=row})
+"""
+    raw=_redis().eval(script,keys=[_key("listing:"+str(ident)),_key("listings:pending"),_key("listings:active")],
+                      args=[status,str(_now())])
+    if isinstance(raw,bytes): raw=raw.decode("utf-8")
+    return json.loads(raw) if isinstance(raw,str) else raw
+
 def _set_members(name):
     values = _redis().smembers(_key(name)) or []
     return [v.decode("utf-8") if isinstance(v, bytes) else str(v) for v in values]
