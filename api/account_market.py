@@ -701,7 +701,17 @@ def release_due(limit=500):
         result=_release_or_refund(order_id,"release")
         if result.get("ok"):
             released.append(order_id)
-            _notify("✅ تم تحرير أرباح بائع من سوق الحسابات",f"رقم الطلب: <b>#{_esc(order_id)}</b>\nصافي مستحق البائع: <b>{_cash_display(order['seller_net_amount'],order['seller_currency'])}</b>","market_admin")
+            try:
+                _notify("✅ تم تحرير أرباح بائع من سوق الحسابات",f"رقم الطلب: <b>#{_esc(order_id)}</b>\nصافي مستحق البائع: <b>{_cash_display(order['seller_net_amount'],order['seller_currency'])}</b>","market_admin")
+            except Exception:
+                pass
+        elif result.get("code") not in ("already_settled","escrow_not_due"):
+            try:
+                notify_key=_key("settlement_error_notified:"+order_id)
+                if _redis().set(notify_key,"1",nx=True,ex=3600):
+                    _notify("⚠️ تعذر تسوية طلب سوق الحسابات",f"رقم الطلب: <b>#{_esc(order_id)}</b>\nالسبب: <code>{_esc(result.get('code'))}</code>\nالمبلغ ما زال محجوزًا.","market_admin")
+            except Exception:
+                pass
     return released
 
 def _admin_dashboard(uid,cid):
@@ -997,8 +1007,8 @@ def handle_callback(uid,cid,mid,data):
         _edit(cid,mid,"استخدم زر الإبلاغ الموجود في تفاصيل طلب الشراء."); return True
     if data.startswith("market_dispute:"):
         ident=data.split(":",1)[1]; order=_order(ident)
-        if not order or str(order.get("buyer_id"))!=str(uid) or order.get("escrow_status")!="held":
-            _edit(cid,mid,"لا يمكن فتح بلاغ لهذا الطلب."); return True
+        if not order or str(order.get("buyer_id"))!=str(uid) or order.get("escrow_status")!="held" or _now()>=int(order.get("escrow_until") or 0):
+            _edit(cid,mid,_t(uid,"لا يمكن فتح بلاغ لهذا الطلب أو انتهت فترة الحماية.","A dispute cannot be opened for this order, or the protection period has ended.")); return True
         _set_state(uid,{"step":"market_dispute_reason","order_id":ident})
         _edit(cid,mid,"اشرح المشكلة التي واجهتك في الحساب (من 5 إلى 1200 حرف).")
         return True
