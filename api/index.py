@@ -7790,7 +7790,10 @@ def handle_text(uid, cid, text, message_id=None):
     if text in ("💳 طلب شحن رصيد","طلب شحن رصيد","➕ طلب شحن رصيد"):
         send(cid,"💳 <b>اختر طريقة شحن الرصيد</b>",wallet_topup_methods(uid)); return
     if text in ("👤 حسابي", "حسابي", "👤 My Account", "My Account"):
-        u = get_user(uid); cur = user_currency(uid); send(cid, f"👤 <b>حسابك</b>\n🆔 <code>{esc(uid)}</code>\n💱 العملة: {cur}\n💰 <b>رصيدك:</b> {esc(wallet_money(wallet_balance(u, cur, 'available'), cur))}\n\nتقدر تشتري بيه أي خدمة من خدمات التزويد", [[{"text":"🔌 قسم API","callback_data":"menu_api"}], [{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]]); return
+        u = get_user(uid); cur = user_currency(uid)
+        market_earnings = u.get("account_market_earnings", {}) if isinstance(u.get("account_market_earnings"), dict) else {}
+        earnings_line = f"\n💸 أرباح سوق الحسابات المحررة: {float(market_earnings.get('EGP', 0) or 0):.2f} EGP | {float(market_earnings.get('USD', 0) or 0):.2f} USD"
+        send(cid, f"👤 <b>حسابك</b>\n🆔 <code>{esc(uid)}</code>\n💱 العملة: {cur}\n💰 <b>رصيدك:</b> {esc(wallet_money(wallet_balance(u, cur, 'available'), cur))}{earnings_line}\n\nتقدر تشتري بيه أي خدمة من خدمات التزويد", [[{"text":"🔌 قسم API","callback_data":"menu_api"}], [{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]]); return
     if text in ("📋 طلباتي", "طلباتي", "📋 My Orders", "My Orders"):
         u = get_user(uid); po = [x for x in get_list("topreach:pending_orders") if str(x.get("uid")) == str(uid)]
         txt = ""
