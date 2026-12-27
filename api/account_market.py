@@ -58,7 +58,10 @@ def _money(value):
         raise ValueError("المبلغ غير صالح.")
     if not amount.is_finite() or amount <= 0 or amount > Decimal("100000000"):
         raise ValueError("المبلغ يجب أن يكون أكبر من صفر وضمن الحد المسموح.")
-    return amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    amount = amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if amount <= 0:
+        raise ValueError("المبلغ أقل من أقل وحدة نقدية مسموحة.")
+    return amount
 
 def _f2(value):
     return float(Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
@@ -447,21 +450,24 @@ def create_purchase(uid, listing_id):
         return {"ok":False,"code":"invalid_currency"}
     try:
         seller_amount = _money(listing.get("price"))
-        fx_rate = _fx()
         if buyer_currency == seller_currency:
             buyer_amount = seller_amount
             saved_fx = Decimal("1")
-        elif buyer_currency == "EGP":
-            buyer_amount = (seller_amount * fx_rate).quantize(Decimal("0.01"),rounding=ROUND_HALF_UP)
-            saved_fx = fx_rate
         else:
-            buyer_amount = (seller_amount / fx_rate).quantize(Decimal("0.01"),rounding=ROUND_HALF_UP)
+            fx_rate = _fx()
+            if buyer_currency == "EGP":
+                buyer_amount = (seller_amount * fx_rate).quantize(Decimal("0.01"),rounding=ROUND_HALF_UP)
+            else:
+                buyer_amount = (seller_amount / fx_rate).quantize(Decimal("0.01"),rounding=ROUND_HALF_UP)
             saved_fx = fx_rate
         commission_rate = _commission()
         commission = (seller_amount * commission_rate / Decimal("100")).quantize(Decimal("0.01"),rounding=ROUND_HALF_UP)
         seller_net = seller_amount - commission
         if buyer_amount <= 0 or seller_net < 0:
             return {"ok":False,"code":"invalid_amount"}
+    except Exception:
+        return {"ok":False,"code":"fx_or_price_unavailable"}
+    try:
         # Verify decryption before any wallet reservation.
         _decrypt(listing.get("credentials_enc"))
     except Exception:
@@ -854,7 +860,7 @@ def handle_callback(uid,cid,mid,data):
         ident=data.split(":",1)[1]
         result=create_purchase(uid,ident)
         if not result.get("ok"):
-            messages={"insufficient_funds":"رصيدك المتاح غير كافٍ.","listing_unavailable":"الحساب تم بيعه أو لم يعد متاحًا.","self_purchase":"لا يمكنك شراء حسابك الخاص.","secure_data_unavailable":"تعذر التحقق من بيانات الحساب المشفرة؛ لم يتم خصم أي رصيد.","wallet_country_or_currency_unverified":"أكد دولة حسابك أولًا."}
+            messages={"insufficient_funds":"رصيدك المتاح غير كافٍ.","listing_unavailable":"الحساب تم بيعه أو لم يعد متاحًا.","self_purchase":"لا يمكنك شراء حسابك الخاص.","secure_data_unavailable":"تعذر التحقق من بيانات الحساب المشفرة؛ لم يتم خصم أي رصيد.","wallet_country_or_currency_unverified":"أكد دولة حسابك أولًا.","fx_or_price_unavailable":"تعذر حساب السعر أو سعر الصرف؛ لم يتم خصم أي رصيد.","listing_changed":"تغيرت بيانات العرض. افتح الحساب مرة أخرى قبل الشراء."}
             error_text="❌ "+messages.get(result.get("code"),"تعذر إتمام الشراء. لم يتم خصم أي رصيد.")
             error_kb=[[{"text":"🌍 تأكيد الدولة","callback_data":"wallet_country_verify"}]] if result.get("code")=="wallet_country_or_currency_unverified" else None
             _edit(cid,mid,error_text,error_kb)
