@@ -218,6 +218,18 @@ return cjson.encode({ok=true,listing=row})
     if isinstance(raw,bytes): raw=raw.decode("utf-8")
     return json.loads(raw) if isinstance(raw,str) else raw
 
+def _mark_credentials_delivered(ident):
+    script = """
+local raw=redis.call('GET',KEYS[1])
+if not raw then return 0 end
+local order=cjson.decode(raw)
+order.credentials_delivered=true
+order.credentials_redelivered_at=tonumber(ARGV[1])
+redis.call('SET',KEYS[1],cjson.encode(order))
+return 1
+"""
+    return int(_redis().eval(script,keys=[_key("order:"+str(ident))],args=[str(_now())]) or 0) == 1
+
 def _admin_listing_status(ident, status):
     if status not in ("active","rejected"):
         return {"ok":False,"code":"invalid_status"}
@@ -846,8 +858,7 @@ def handle_callback(uid,cid,mid,data):
             payload=response.json() if response is not None else {}
             delivered=bool(response is not None and response.status_code==200 and payload.get("ok"))
             if delivered:
-                order["credentials_delivered"]=True
-                _save(_key("order:"+str(order["id"])),order)
+                _mark_credentials_delivered(order["id"])
             else:
                 _notify("⚠️ تعذر تسليم بيانات حساب بعد حجز المبلغ",f"طلب الحساب: <b>#{_esc(order['id'])}</b>\nالمشتري: <code>{_esc(uid)}</code>\nيلزم إعادة محاولة التسليم من الإدارة.","market_admin_orders")
         except Exception:
@@ -883,9 +894,8 @@ def handle_callback(uid,cid,mid,data):
         ident=data.split(":",1)[1]; row=_listing(ident)
         if not row or str(row.get("seller_id"))!=str(uid) or row.get("status") not in ("active","pending_review","rejected"):
             _edit(cid,mid,"لا يمكن حذف هذا العرض."); return True
-        row["status"]="removed"; row["updated_at"]=_now(); _save(_key("listing:"+ident),row)
-        _redis().srem(_key("listings:active"),ident); _redis().srem(_key("listings:pending"),ident)
-        _edit(cid,mid,"✅ تم إيقاف العرض مع الاحتفاظ بالسجل."); return True
+        result=_owner_update_listing(uid,ident,{},remove=True)
+        _edit(cid,mid,"✅ تم إيقاف العرض مع الاحتفاظ بالسجل." if result.get("ok") else "⚠️ العرض لم يعد قابلًا للحذف."); return True
     if data=="market_dispute":
         _edit(cid,mid,"استخدم زر الإبلاغ الموجود في تفاصيل طلب الشراء."); return True
     if data.startswith("market_dispute:"):
@@ -910,9 +920,10 @@ def handle_callback(uid,cid,mid,data):
             _edit(cid,mid,"العرض لم يعد قيد المراجعة."); return True
         try: _decrypt(row["credentials_enc"])
         except Exception: _edit(cid,mid,"❌ بيانات الدخول غير قابلة لفك التشفير. لا يمكن الموافقة."); return True
-        row["status"]="active"; row["approved_at"]=_now(); row["updated_at"]=_now()
-        _save(_key("listing:"+ident),row)
-        _redis().srem(_key("listings:pending"),ident); _redis().sadd(_key("listings:active"),ident)
+        result=_admin_listing_status(ident,"active")
+        if not result.get("ok"):
+            _edit(cid,mid,"⚠️ العرض لم يعد قيد المراجعة أو تعذر تحديث حالته."); return True
+        row=result["listing"]
         _send(row["seller_id"],f"✅ تمت الموافقة على حسابك #{_esc(ident)} وأصبح ظاهرًا في متجر الحسابات.")
         _edit(cid,mid,"✅ تمت الموافقة ونشر الحساب.",[[{"text":"⬅ مراجعة الحسابات","callback_data":"market_admin_pending"}]])
         return True
@@ -920,8 +931,10 @@ def handle_callback(uid,cid,mid,data):
         if not _admin(uid): _edit(cid,mid,"غير مصرح."); return True
         ident=data.split(":",1)[1]; row=_listing(ident)
         if not row or row.get("status")!="pending_review": _edit(cid,mid,"العرض لم يعد قيد المراجعة."); return True
-        row["status"]="rejected"; row["rejected_at"]=_now(); row["updated_at"]=_now()
-        _save(_key("listing:"+ident),row); _redis().srem(_key("listings:pending"),ident)
+        result=_admin_listing_status(ident,"rejected")
+        if not result.get("ok"):
+            _edit(cid,mid,"⚠️ العرض لم يعد قيد المراجعة أو تعذر تحديث حالته."); return True
+        row=result["listing"]
         _send(row["seller_id"],f"❌ تم رفض عرض الحساب #{_esc(ident)}. يمكنك مراجعة بيانات العرض وإرساله مرة أخرى.")
         _edit(cid,mid,"تم رفض العرض.",[[{"text":"⬅ مراجعة الحسابات","callback_data":"market_admin_pending"}]])
         return True
@@ -982,8 +995,8 @@ def handle_callback(uid,cid,mid,data):
     if data.startswith("market_admin_retry_delivery:"):
         if not _admin(uid): _edit(cid,mid,"غير مصرح."); return True
         ident=data.split(":",1)[1]; order=_order(ident); listing=_listing(order.get("listing_id")) if order else None
-        if not order or not listing or str(order.get("buyer_id"))=="":
-            _edit(cid,mid,"تعذر العثور على الطلب أو العرض."); return True
+        if not order or not listing or str(order.get("buyer_id"))=="" or order.get("escrow_status")=="refunded":
+            _edit(cid,mid,"تعذر العثور على الطلب أو العرض، أو أن الطلب مسترد بالفعل."); return True
         try:
             credentials=_decrypt(listing["credentials_enc"])
             lines="\n".join(f"<b>{_esc(k)}</b>: <code>{_esc(v)}</code>" for k,v in credentials.items())
@@ -991,8 +1004,8 @@ def handle_callback(uid,cid,mid,data):
             payload=response.json() if response is not None else {}
             if not (response is not None and response.status_code==200 and payload.get("ok")):
                 raise RuntimeError("Telegram delivery failed")
-            order["credentials_delivered"]=True; order["credentials_redelivered_at"]=_now()
-            _save(_key("order:"+ident),order)
+            if not _mark_credentials_delivered(ident):
+                raise RuntimeError("Order update failed")
             _edit(cid,mid,"✅ تم إرسال بيانات الحساب للمشتري بنجاح.",[[{"text":"⬅ الطلب","callback_data":"market_admin_order:"+ident}]])
         except Exception:
             _edit(cid,mid,"❌ فشل إعادة إرسال البيانات. لم يتغير الحجز المالي.",[[{"text":"⬅ الطلب","callback_data":"market_admin_order:"+ident}]])
@@ -1052,20 +1065,20 @@ def handle_text_edits(uid,cid,text,message_id=None):
         row=_listing(state.get("listing_id"))
         if not row or str(row.get("seller_id"))!=str(uid) or row.get("status") not in ("active","pending_review","rejected"):
             _clear_state(uid); _send(cid,"لا يمكن تعديل هذا العرض."); return True
-        row["price"]=_f2(price); row["status"]="pending_review"; row["updated_at"]=_now()
-        _save(_key("listing:"+str(row["id"])),row)
-        _redis().srem(_key("listings:active"),str(row["id"])); _redis().sadd(_key("listings:pending"),str(row["id"]))
-        _clear_state(uid); _send(cid,"تم تحديث السعر وإعادة العرض للمراجعة."); return True
+        result=_owner_update_listing(uid,row["id"],{"price":_f2(price)})
+        _clear_state(uid)
+        _send(cid,"تم تحديث السعر وإعادة العرض للمراجعة." if result.get("ok") else "تعذر تعديل العرض لأنه لم يعد متاحًا.")
+        return True
     if step=="market_edit_description":
         value=str(text).strip()
         if len(value)<10 or len(value)>1000: _send(cid,"الوصف يجب أن يكون من 10 إلى 1000 حرف."); return True
         row=_listing(state.get("listing_id"))
         if not row or str(row.get("seller_id"))!=str(uid) or row.get("status") not in ("active","pending_review","rejected"):
             _clear_state(uid); _send(cid,"لا يمكن تعديل هذا العرض."); return True
-        row["description"]=value; row["status"]="pending_review"; row["updated_at"]=_now()
-        _save(_key("listing:"+str(row["id"])),row)
-        _redis().srem(_key("listings:active"),str(row["id"])); _redis().sadd(_key("listings:pending"),str(row["id"]))
-        _clear_state(uid); _send(cid,"تم تحديث الوصف وإعادة العرض للمراجعة."); return True
+        result=_owner_update_listing(uid,row["id"],{"description":value})
+        _clear_state(uid)
+        _send(cid,"تم تحديث الوصف وإعادة العرض للمراجعة." if result.get("ok") else "تعذر تعديل العرض لأنه لم يعد متاحًا.")
+        return True
     return False
 
 def register_routes(app):
