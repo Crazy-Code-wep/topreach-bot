@@ -115,6 +115,10 @@ def environment_diagnostics():
         "cron_present": bool(cron_secret),
         "cron_length_ok": len(cron_secret) >= 32,
         "sales_enabled": payout_ready(),
+        "vercel_env": str(os.environ.get("VERCEL_ENV") or "غير معروف")[:30],
+        "vercel_url": str(os.environ.get("VERCEL_URL") or "غير معروف")[:120],
+        "git_branch": str(os.environ.get("VERCEL_GIT_COMMIT_REF") or "غير معروف")[:60],
+        "git_commit": str(os.environ.get("VERCEL_GIT_COMMIT_SHA") or "غير معروف")[:12],
     }
 
 def _send(cid, text, kb=None):
@@ -972,6 +976,10 @@ def _admin_dashboard(uid,cid):
         f"\nCRON_SECRET موجود: <b>{yes_no(env_diag['cron_present'])}</b>"
         f"\nطول CRON_SECRET مناسب: <b>{yes_no(env_diag['cron_length_ok'])}</b>"
         f"\nتفعيل البيع إداريًا: <b>{yes_no(env_diag['sales_enabled'])}</b>"
+        f"\nبيئة Vercel: <code>{env_diag['vercel_env']}</code>"
+        f"\nعنوان التشغيل: <code>{env_diag['vercel_url']}</code>"
+        f"\nفرع Git: <code>{env_diag['git_branch']}</code>"
+        f"\nCommit التشغيل: <code>{env_diag['git_commit']}</code>"
     )
     sales={"EGP":Decimal("0"),"USD":Decimal("0")}
     settled_sales={"EGP":Decimal("0"),"USD":Decimal("0")}
