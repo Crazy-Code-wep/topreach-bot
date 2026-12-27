@@ -511,11 +511,17 @@ if type(bucket)~='table' then return cjson.encode({ok=false,code='wallet_bucket_
 local available=tonumber(bucket.available)
 local held=tonumber(bucket.held or 0)
 local amount=tonumber(order.buyer_amount)
-if not available or not held or not amount or amount<=0 or available+0.000001<amount then
+if not available or not held or not amount or amount<=0 then
  return cjson.encode({ok=false,code='insufficient_funds',available=available or 0})
 end
-bucket.available=math.floor((available-amount)*100+0.5)/100
-bucket.held=math.floor((held+amount)*100+0.5)/100
+local available_cents=math.floor(available*100+0.5)
+local held_cents=math.floor(held*100+0.5)
+local amount_cents=math.floor(amount*100+0.5)
+if available_cents<amount_cents then
+ return cjson.encode({ok=false,code='insufficient_funds',available=available_cents/100})
+end
+bucket.available=(available_cents-amount_cents)/100
+bucket.held=(held_cents+amount_cents)/100
 user.topup=math.floor((tonumber(user.wallets.EGP.available or 0)*100)+0.5)/100
 user.held=math.floor((tonumber(user.wallets.EGP.held or 0)*100)+0.5)/100
 user._record_version=(tonumber(user._record_version or 0)+1)
@@ -585,7 +591,10 @@ if ARGV[1]=='release' then
  local buyer_held=tonumber(bb.held or 0)
  local buyer_available=tonumber(bb.available or 0)
  local buyer_amount=tonumber(ARGV[8])
- if not buyer_held or not buyer_available or buyer_available<0 or not buyer_amount or buyer_amount<=0 or buyer_held+0.000001<buyer_amount then return cjson.encode({ok=false,code='held_balance_mismatch'}) end
+ if not buyer_held or not buyer_available or buyer_available<0 or not buyer_amount or buyer_amount<=0 then return cjson.encode({ok=false,code='held_balance_mismatch'}) end
+ local buyer_held_cents=math.floor(buyer_held*100+0.5)
+ local buyer_amount_cents=math.floor(buyer_amount*100+0.5)
+ if buyer_held_cents<buyer_amount_cents then return cjson.encode({ok=false,code='held_balance_mismatch'}) end
  local sb=seller.earnings
  if type(sb)~='table' then sb={EGP=0,USD=0} end
  local sc=ARGV[6]
@@ -597,21 +606,25 @@ if ARGV[1]=='release' then
  local platform_current=tonumber(redis.call('GET',KEYS[6]) or '0')
  local commission=tonumber(ARGV[10])
  if not current or current<0 or not net or net<0 or not am_current or am_current<0 or not platform_current or platform_current<0 or platform_current%1~=0 or not commission or commission<0 then return cjson.encode({ok=false,code='invalid_seller_earnings'}) end
- bb.held=math.floor(math.max(0,buyer_held-buyer_amount)*100+0.5)/100
+ local current_cents=math.floor(current*100+0.5)
+ local net_cents=math.floor(net*100+0.5)
+ local am_current_cents=math.floor(am_current*100+0.5)
+ local commission_cents=math.floor(commission*100+0.5)
+ bb.held=(buyer_held_cents-buyer_amount_cents)/100
  buyer.topup=math.floor((tonumber(buyer.wallets.EGP.available or 0)*100)+0.5)/100
  buyer.held=math.floor((tonumber(buyer.wallets.EGP.held or 0)*100)+0.5)/100
  buyer._record_version=(tonumber(buyer._record_version or 0)+1)
  redis.call('SET',KEYS[2],cjson.encode(buyer))
- sb[sc]=math.floor((current+net)*100+0.5)/100
+ sb[sc]=(current_cents+net_cents)/100
  seller.earnings=sb
- am[sc]=math.floor((am_current+net)*100+0.5)/100
+ am[sc]=(am_current_cents+net_cents)/100
  seller.account_market_earnings=am
  seller._record_version=(tonumber(seller._record_version or 0)+1)
  order.escrow_status='released'
  order.status='released'
  order.released_at=tonumber(ARGV[7])
  redis.call('SET',KEYS[3],cjson.encode(seller))
- redis.call('INCRBY',KEYS[6],math.floor(tonumber(ARGV[10])*100+0.5))
+ redis.call('INCRBY',KEYS[6],commission_cents)
  redis.call('SET',KEYS[7],cjson.encode({event='escrow_release',order_id=order.id,buyer_id=order.buyer_id,seller_id=order.seller_id,buyer_reserve_released=order.buyer_amount,buyer_currency=order.buyer_currency,seller_net=order.seller_net_amount,seller_currency=order.seller_currency,commission=order.commission_amount,commission_currency=order.seller_currency,status='released',created_at=tonumber(ARGV[7])}))
  redis.call('SADD',KEYS[9],order.id..':release')
 elseif ARGV[1]=='refund' then
@@ -621,9 +634,13 @@ elseif ARGV[1]=='refund' then
  local held=tonumber(bucket.held or 0)
  local available=tonumber(bucket.available or 0)
  local amount=tonumber(ARGV[8])
- if not held or not available or held+0.000001<amount then return cjson.encode({ok=false,code='held_balance_mismatch'}) end
- bucket.held=math.floor(math.max(0,held-amount)*100+0.5)/100
- bucket.available=math.floor((available+amount)*100+0.5)/100
+ if not held or not available or available<0 or not amount or amount<=0 then return cjson.encode({ok=false,code='held_balance_mismatch'}) end
+ local held_cents=math.floor(held*100+0.5)
+ local available_cents=math.floor(available*100+0.5)
+ local amount_cents=math.floor(amount*100+0.5)
+ if held_cents<amount_cents then return cjson.encode({ok=false,code='held_balance_mismatch'}) end
+ bucket.held=(held_cents-amount_cents)/100
+ bucket.available=(available_cents+amount_cents)/100
  buyer.topup=math.floor((tonumber(buyer.wallets.EGP.available or 0)*100)+0.5)/100
  buyer.held=math.floor((tonumber(buyer.wallets.EGP.held or 0)*100)+0.5)/100
  buyer._record_version=(tonumber(buyer._record_version or 0)+1)
