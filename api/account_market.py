@@ -634,12 +634,15 @@ return cjson.encode({ok=true,order=order})
             _CTX["refresh_user"](seller_id)
         except Exception:
             pass
-        if action == "release":
-            _send(buyer_id, f"✅ انتهت فترة حماية طلب الحساب #{_esc(order_id)} وتم تحرير مستحقات البائع.")
-            _send(seller_id, f"💰 تم تحرير صافي أرباحك من طلب الحساب #{_esc(order_id)}: {_cash_display(seller_net,seller_currency)}.")
-        else:
-            _send(buyer_id, f"↩️ تم رد مبلغ طلب الحساب #{_esc(order_id)} إلى محفظتك.")
-            _send(seller_id, f"⚠️ تم رد مبلغ طلب الحساب #{_esc(order_id)} للمشتري بعد مراجعة الإدارة. لم تُضف أرباح لهذه العملية.")
+        try:
+            if action == "release":
+                _send(buyer_id, f"✅ انتهت فترة حماية طلب الحساب #{_esc(order_id)} وتم تحرير مستحقات البائع.")
+                _send(seller_id, f"💰 تم تحرير صافي أرباحك من طلب الحساب #{_esc(order_id)}: {_cash_display(seller_net,seller_currency)}.")
+            else:
+                _send(buyer_id, f"↩️ تم رد مبلغ طلب الحساب #{_esc(order_id)} إلى محفظتك.")
+                _send(seller_id, f"⚠️ تم رد مبلغ طلب الحساب #{_esc(order_id)} للمشتري بعد مراجعة الإدارة. لم تُضف أرباح لهذه العملية.")
+        except Exception:
+            pass
     return result
 
 def release_due(limit=500):
@@ -851,6 +854,7 @@ def handle_callback(uid,cid,mid,data):
             return True
         order=result["order"]
         listing=_listing(ident)
+        delivered=False
         try:
             credentials=_decrypt(listing["credentials_enc"])
             lines="\n".join(f"<b>{_esc(k)}</b>: <code>{_esc(v)}</code>" for k,v in credentials.items())
