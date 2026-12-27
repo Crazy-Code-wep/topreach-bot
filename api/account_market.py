@@ -531,12 +531,13 @@ redis.call('SREM',KEYS[4],listing.id)
 redis.call('SADD',KEYS[5],listing.id)
 redis.call('SADD',KEYS[6],order.id)
 redis.call('SADD',KEYS[7],order.id)
-redis.call('SET',KEYS[8],cjson.encode({order_id=order.id,buyer_reserve=order.buyer_amount,buyer_currency=order.buyer_currency,status='held',created_at=tonumber(ARGV[4])}))
+redis.call('SET',KEYS[8],cjson.encode({event='buyer_reserve',order_id=order.id,buyer_id=order.buyer_id,seller_id=order.seller_id,amount=order.buyer_amount,currency=order.buyer_currency,status='held',created_at=tonumber(ARGV[4])}))
+redis.call('SADD',KEYS[9],order.id..':reserve')
 return cjson.encode({ok=true,order=order,available=bucket.available,held=bucket.held})
 """
     raw = _redis().eval(script,
         keys=[f"topreach:user:{uid}",_key("listing:"+str(listing_id)),_key("order:"+order_id),
-              _key("listings:active"),_key("listings:sold"),_key("orders:all"),_key("orders:held"),_key("ledger:"+order_id)],
+              _key("listings:active"),_key("listings:sold"),_key("orders:all"),_key("orders:held"),_key("ledger:"+order_id+":reserve"),_key("ledger:all")],
         args=[str(uid),order_json,buyer_currency,str(now)])
     if isinstance(raw,bytes): raw=raw.decode("utf-8")
     result=json.loads(raw) if isinstance(raw,str) else raw
@@ -611,7 +612,8 @@ if ARGV[1]=='release' then
  order.released_at=tonumber(ARGV[7])
  redis.call('SET',KEYS[3],cjson.encode(seller))
  redis.call('INCRBY',KEYS[6],math.floor(tonumber(ARGV[10])*100+0.5))
- redis.call('SET',KEYS[7],cjson.encode({order_id=order.id,buyer_reserve=order.buyer_amount,buyer_currency=order.buyer_currency,seller_net=order.seller_net_amount,seller_currency=order.seller_currency,commission=order.commission_amount,status='released',released_at=tonumber(ARGV[7])}))
+ redis.call('SET',KEYS[7],cjson.encode({event='escrow_release',order_id=order.id,buyer_id=order.buyer_id,seller_id=order.seller_id,buyer_reserve_released=order.buyer_amount,buyer_currency=order.buyer_currency,seller_net=order.seller_net_amount,seller_currency=order.seller_currency,commission=order.commission_amount,commission_currency=order.seller_currency,status='released',created_at=tonumber(ARGV[7])}))
+ redis.call('SADD',KEYS[9],order.id..':release')
 elseif ARGV[1]=='refund' then
  local bc=ARGV[5]
  local bucket=buyer.wallets and buyer.wallets[bc]
@@ -630,7 +632,8 @@ elseif ARGV[1]=='refund' then
  order.refunded_at=tonumber(ARGV[7])
  order.refund_reason=ARGV[3]
  redis.call('SET',KEYS[2],cjson.encode(buyer))
- redis.call('SET',KEYS[7],cjson.encode({order_id=order.id,buyer_refund=order.buyer_amount,buyer_currency=order.buyer_currency,status='refunded',refunded_at=tonumber(ARGV[7])}))
+ redis.call('SET',KEYS[8],cjson.encode({event='buyer_refund',order_id=order.id,buyer_id=order.buyer_id,seller_id=order.seller_id,amount=order.buyer_amount,currency=order.buyer_currency,status='refunded',created_at=tonumber(ARGV[7])}))
+ redis.call('SADD',KEYS[9],order.id..':refund')
 else
  return cjson.encode({ok=false,code='invalid_action'})
 end
@@ -643,7 +646,7 @@ return cjson.encode({ok=true,order=order})
 """
     platform_key=_key("platform_commission_cents:"+seller_currency)
     raw=_redis().eval(script,
-        keys=[_key("order:"+str(order_id)),buyer_key,seller_key,_key("orders:held"),_key("orders:disputed"),platform_key,_key("ledger:"+str(order_id))],
+        keys=[_key("order:"+str(order_id)),buyer_key,seller_key,_key("orders:held"),_key("orders:disputed"),platform_key,_key("ledger:"+str(order_id)+":release"),_key("ledger:"+str(order_id)+":refund"),_key("ledger:all")],
         args=[action,str(admin_id or ""),str(reason or ""),("admin" if admin_id else "cron"),buyer_currency,seller_currency,str(now),str(buyer_amount),str(seller_net),str(commission)])
     if isinstance(raw,bytes): raw=raw.decode("utf-8")
     result=json.loads(raw) if isinstance(raw,str) else raw
