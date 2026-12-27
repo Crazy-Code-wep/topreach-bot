@@ -77,6 +77,7 @@ class AccountMarketplaceAtomicTests(unittest.TestCase):
             "topup": available if currency == "EGP" else 0.0,
             "held": 0.0,
             "earnings": {"EGP": 0.0, "USD": 0.0},
+            "earnings_held": {"EGP": 0.0, "USD": 0.0},
         }
         self.client.set(f"topreach:user:{uid}", json.dumps(user))
 
