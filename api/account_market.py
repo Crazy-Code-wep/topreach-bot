@@ -99,6 +99,24 @@ def payout_ready():
     # Manual seller cash-out is implemented; public trading still requires explicit operator enable.
     return str(os.environ.get("ACCOUNT_MARKET_PAYOUTS_ENABLED") or "").strip().lower() in ("1","true","yes")
 
+def environment_diagnostics():
+    # Report configuration presence only. Never expose secret values or their lengths.
+    encryption_secret = str(os.environ.get("TOPREACH_ENCRYPTION_SECRET") or "").strip()
+    cron_secret = str(os.environ.get("CRON_SECRET") or "").strip()
+    try:
+        from cryptography.fernet import Fernet  # noqa: F401
+        crypto_dependency = True
+    except Exception:
+        crypto_dependency = False
+    return {
+        "encryption_present": bool(encryption_secret),
+        "encryption_length_ok": len(encryption_secret) >= 32,
+        "crypto_dependency": crypto_dependency,
+        "cron_present": bool(cron_secret),
+        "cron_length_ok": len(cron_secret) >= 32,
+        "sales_enabled": payout_ready(),
+    }
+
 def _send(cid, text, kb=None):
     return _CTX["send"](cid, text, kb)
 
@@ -941,9 +959,20 @@ def _admin_dashboard(uid,cid):
     pending_orders=len(_set_members("orders:held"))
     rate=_commission()
     scope=_scope()
-    security_state=("جاهز" if encryption_ready() else "مفتاح التشفير غير مضبوط")
-    scheduler_state=("جاهز" if settlement_ready() else "CRON_SECRET غير مضبوط")
-    payout_state=("مفعّل" if payout_ready() else "متوقف حتى ربط السحب")
+    security_state=("جاهز" if encryption_ready() else "غير جاهز")
+    scheduler_state=("جاهز" if settlement_ready() else "غير جاهز")
+    payout_state=("مفعّل" if payout_ready() else "متوقف من إعدادات الإدارة")
+    env_diag=environment_diagnostics()
+    yes_no=lambda value: "نعم" if value else "لا"
+    env_diagnostics_text=(
+        "\\n\\n🧪 <b>فحص بيئة التشغيل (بدون عرض الأسرار)</b>"
+        f"\\nTOPREACH_ENCRYPTION_SECRET موجود: <b>{yes_no(env_diag['encryption_present'])}</b>"
+        f"\\nطول مفتاح التشفير مناسب: <b>{yes_no(env_diag['encryption_length_ok'])}</b>"
+        f"\\nمكتبة التشفير متاحة: <b>{yes_no(env_diag['crypto_dependency'])}</b>"
+        f"\\nCRON_SECRET موجود: <b>{yes_no(env_diag['cron_present'])}</b>"
+        f"\\nطول CRON_SECRET مناسب: <b>{yes_no(env_diag['cron_length_ok'])}</b>"
+        f"\\nتفعيل البيع إداريًا: <b>{yes_no(env_diag['sales_enabled'])}</b>"
+    )
     sales={"EGP":Decimal("0"),"USD":Decimal("0")}
     settled_sales={"EGP":Decimal("0"),"USD":Decimal("0")}
     commissions={"EGP":Decimal("0"),"USD":Decimal("0")}
@@ -961,7 +990,7 @@ def _admin_dashboard(uid,cid):
             commissions[currency]+=Decimal(str(order.get("commission_amount") or 0))
             seller_nets[currency]+=Decimal(str(order.get("seller_net_amount") or 0))
             released+=1
-    _send(cid,f"🛍 <b>إدارة سوق الحسابات</b>\n\n🕓 قيد المراجعة: {pending}\n🟢 معروض للبيع: {active}\n✅ مباع: {sold}\n⚠️ نزاعات مفتوحة: {disputes}\n⏳ طلبات بانتظار التسوية: {pending_orders}\n\n💰 إجمالي المبيعات: EGP {_f2(sales['EGP']):.2f} | USD {_f2(sales['USD']):.2f}\nالمبيعات المسوّاة: {released}\nEGP المسوّى: {_f2(settled_sales['EGP']):.2f} | عمولة: {_f2(commissions['EGP']):.2f} | صافي البائعين: {_f2(seller_nets['EGP']):.2f}\nUSD المسوّى: {_f2(settled_sales['USD']):.2f} | عمولة: {_f2(commissions['USD']):.2f} | صافي البائعين: {_f2(seller_nets['USD']):.2f}\n\n🔐 التشفير: <b>{security_state}</b>\n⏱️ التسوية المجدولة: <b>{scheduler_state}</b>\n💸 سحب أرباح البائعين: <b>{payout_state}</b>.\n\nعمولة المنصة: <b>{rate}%</b>\nنطاق البيع: <b>{'المصريون فقط' if scope=='egypt_only' else 'كل الدول المؤكدة'}</b>",
+    _send(cid,f"🛍 <b>إدارة سوق الحسابات</b>\n\n🕓 قيد المراجعة: {pending}\n🟢 معروض للبيع: {active}\n✅ مباع: {sold}\n⚠️ نزاعات مفتوحة: {disputes}\n⏳ طلبات بانتظار التسوية: {pending_orders}\n\n💰 إجمالي المبيعات: EGP {_f2(sales['EGP']):.2f} | USD {_f2(sales['USD']):.2f}\nالمبيعات المسوّاة: {released}\nEGP المسوّى: {_f2(settled_sales['EGP']):.2f} | عمولة: {_f2(commissions['EGP']):.2f} | صافي البائعين: {_f2(seller_nets['EGP']):.2f}\nUSD المسوّى: {_f2(settled_sales['USD']):.2f} | عمولة: {_f2(commissions['USD']):.2f} | صافي البائعين: {_f2(seller_nets['USD']):.2f}\n\n🔐 التشفير: <b>{security_state}</b>\n⏱️ التسوية المجدولة: <b>{scheduler_state}</b>\n💸 سحب أرباح البائعين: <b>{payout_state}</b>.{env_diagnostics_text}\n\nعمولة المنصة: <b>{rate}%</b>\nنطاق البيع: <b>{'المصريون فقط' if scope=='egypt_only' else 'كل الدول المؤكدة'}</b>",
           [[{"text":f"📋 مراجعة الحسابات ({pending})","callback_data":"market_admin_pending"}],
            [{"text":"🛍 الحسابات المعروضة","callback_data":"market_admin_active"}],
            [{"text":f"✅ الحسابات المباعة ({sold})","callback_data":"market_admin_sold"}],
