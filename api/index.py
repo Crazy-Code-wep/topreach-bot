@@ -6396,7 +6396,7 @@ def handle_cb(uid, cid, mid, data):
         edit(cid, mid, egypt_topup_unavailable_text(), [[{"text":"⬅ رجوع","callback_data":"menu_topup"}]]); return
     if data == "binance_deposit":
         user=get_user(uid)
-        if not user.get("wallet_country_verified") or user.get("wallet_currency") not in ("EGP","USD"):
+        if not has_verified_wallet_country(uid):
             edit(cid,mid,"🟡 <b>شحن عبر Binance</b>\nBinance متاح للمصريين وغير المصريين، لكن لازم نتحقق من دولة حسابك أولًا لتحديد عملة المحفظة الصحيحة وحماية رصيدك. أكمل التحقق من الدولة ثم ارجع للشحن.",[[{"text":"🌍 تحقق من الدولة","callback_data":"wallet_country_verify"}],[{"text":"⬅ رجوع","callback_data":"menu_topup"}]]); return
         cur=user_currency(uid); save_state(uid,{"step":"binance_amount","currency":cur})
         prompt = (f"🟡 <b>Binance Pay</b>\nWallet currency: <b>{cur}</b>\n\nEnter the amount you want to add to your wallet in {cur}." if user_lang(uid) == "en" else f"🟡 <b>شحن عبر Binance</b>\nعملة محفظتك: <b>{cur}</b>\n\nاكتب المبلغ اللي عايز تشحنه في محفظتك بعملة {cur}.")
@@ -7453,7 +7453,7 @@ def handle_cb(uid, cid, mid, data):
         edit(cid,mid,egypt_topup_unavailable_text(),[[{"text":"⬅ رجوع","callback_data":"menu_topup"}]])
     elif data == "binance_deposit":
         user=get_user(uid)
-        if not user.get("wallet_country_verified") or user.get("wallet_currency") not in ("EGP","USD"):
+        if not has_verified_wallet_country(uid):
             edit(cid,mid,"🟡 <b>شحن عبر Binance</b>\nBinance متاح للجميع، لكن يجب التحقق من دولة الحساب أولًا لتحديد عملة المحفظة الصحيحة.",[[{"text":"🌍 تحقق من الدولة","callback_data":"wallet_country_verify"}],[{"text":"⬅ رجوع","callback_data":"menu_topup"}]]); return
         cfg=payment_cfg(); cur=user_currency(uid); save_state(uid,{"step":"binance_amount","currency":cur})
         edit(cid,mid,f"🟡 <b>شحن عبر Binance</b>\nعملة محفظتك: <b>{cur}</b>\n\n📷 أرسلت لك صورة QR الخاصة بالدفع بالأسفل. امسحها من تطبيق Binance وتأكد من ظهور الحساب HAMED_ANANY قبل التحويل.\n\nابعت مبلغ الإيداع بعملة {cur} بعد مراجعة تفاصيل الدفع داخل التطبيق.",[[{"text":"❌ إلغاء","callback_data":"wallet_cancel_flow","style":"danger"}]])
