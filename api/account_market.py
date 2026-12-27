@@ -934,6 +934,41 @@ def _admin_payouts(uid,cid):
     _send(cid,"💸 <b>طلبات سحب أرباح البائعين</b>",rows)
 
 
+def _admin_market_diagnostics(uid,cid):
+    if not _admin(uid):
+        _send(cid,"❌ غير مصرح.")
+        return
+    secret = str(os.environ.get("TOPREACH_ENCRYPTION_SECRET") or "").strip()
+    cron = str(os.environ.get("CRON_SECRET") or "").strip()
+    try:
+        from cryptography.fernet import Fernet as _Fernet
+        crypto_available = True
+    except Exception:
+        crypto_available = False
+    encryption_ok = encryption_ready()
+    settlement_ok = settlement_ready()
+    payouts_ok = payout_ready()
+    lines = [
+        "🧪 <b>فحص إعدادات سوق الحسابات</b>",
+        "",
+        f"🔐 TOPREACH_ENCRYPTION_SECRET موجود: <b>{'نعم' if secret else 'لا'}</b>",
+        f"📏 طول المفتاح 32 حرفًا أو أكثر: <b>{'نعم' if len(secret) >= 32 else 'لا'}</b>",
+        f"📦 مكتبة cryptography متاحة: <b>{'نعم' if crypto_available else 'لا'}</b>",
+        f"🔐 اختبار التشفير الفعلي: <b>{'ناجح' if encryption_ok else 'فاشل'}</b>",
+        "",
+        f"⏱️ CRON_SECRET موجود: <b>{'نعم' if cron else 'لا'}</b>",
+        f"⏱️ فحص التسوية: <b>{'جاهز' if settlement_ok else 'غير جاهز'}</b>",
+        "",
+        f"💸 ACCOUNT_MARKET_PAYOUTS_ENABLED: <b>{'مفعّل' if payouts_ok else 'غير مفعّل'}</b>",
+        "",
+        f"🌐 VERCEL_ENV: <code>{_esc(os.environ.get('VERCEL_ENV') or 'غير محدد')}</code>",
+        f"🌿 Git branch: <code>{_esc(os.environ.get('VERCEL_GIT_COMMIT_REF') or 'غير محدد')}</code>",
+        "",
+        "ℹ️ لم يتم عرض أي قيمة سرية."
+    ]
+    _send(cid,"\\n".join(lines),[[{"text":"⬅ إدارة السوق","callback_data":"market_admin"}]])
+
+
 def _admin_dashboard(uid,cid):
     pending=len(_set_members("listings:pending"))
     active=len(_set_members("listings:active"))
@@ -971,6 +1006,7 @@ def _admin_dashboard(uid,cid):
            [{"text":f"⚠️ النزاعات ({disputes})","callback_data":"market_admin_disputes"}],
            [{"text":f"💸 طلبات سحب الأرباح ({pending_payouts})","callback_data":"market_admin_payouts"}],
            [{"text":"⚙️ إعدادات السوق","callback_data":"market_admin_settings"}],
+           [{"text":"🧪 فحص إعدادات السوق","callback_data":"market_admin_diagnostics"}],
            [{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}]])
 
 def _market_store(uid,cid):
@@ -1297,6 +1333,8 @@ def handle_callback(uid,cid,mid,data):
     if data=="market_admin":
         if not _admin(uid): _edit(cid,mid,"غير مصرح."); return True
         _admin_dashboard(uid,cid); return True
+    if data=="market_admin_diagnostics":
+        _admin_market_diagnostics(uid,cid); return True
     if data=="market_admin_pending":
         if not _admin(uid): _edit(cid,mid,"غير مصرح."); return True
         _admin_pending(uid,cid); return True
