@@ -966,7 +966,7 @@ def _admin_market_diagnostics(uid,cid):
         "",
         "ℹ️ لم يتم عرض أي قيمة سرية."
     ]
-    _send(cid,"\\n".join(lines),[[{"text":"⬅ إدارة السوق","callback_data":"market_admin"}]])
+    _send(cid,"\n".join(lines),[[{"text":"⬅ إدارة السوق","callback_data":"market_admin"}]])
 
 
 def _admin_dashboard(uid,cid):
