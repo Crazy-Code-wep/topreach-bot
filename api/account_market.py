@@ -337,6 +337,21 @@ def handle_text(uid, cid, text, message_id=None):
         _clear_state(uid)
         _send(cid, "تم إلغاء العملية." if _lang(uid)=="ar" else "Operation cancelled.")
         return True
+    if step == "market_payout_amount":
+        try: amount=_money(value.replace(",",""))
+        except ValueError as exc: _send(cid,str(exc)); return True
+        state.update({"amount":str(amount),"step":"market_payout_details"}); _set_state(uid,state)
+        _send(cid,_t(uid,"ابعت بيانات استلام التحويل (طريقة الاستلام ورقم المحفظة أو الحساب). لا ترسل كلمة مرور أو رمز تحقق.","Send your payout details (payout method and wallet/account number). Never send a password or verification code."))
+        return True
+    if step == "market_payout_details":
+        if len(value)<8 or len(value)>500:
+            _send(cid,_t(uid,"بيانات الاستلام يجب أن تكون من 8 إلى 500 حرف.","Payout details must be 8 to 500 characters.")); return True
+        result=_payout_request(uid,state.get("amount"),value); _clear_state(uid)
+        if result.get("ok"):
+            _send(cid,_t(uid,f"✅ تم تسجيل طلب السحب #{_esc(result["payout"]["id"])} وحجز المبلغ من رصيد الأرباح. سيتم إشعارك بعد مراجعة الإدارة.",f"✅ Withdrawal request #{_esc(result["payout"]["id"])} was submitted and the amount reserved from earnings. You will be notified after admin review."))
+        else:
+            _send(cid,_t(uid,"❌ تعذر إنشاء طلب السحب. تأكد من كفاية رصيد الأرباح وحاول مرة أخرى.","❌ Could not create the withdrawal request. Check your earnings balance and try again."))
+        return True
     if step == "market_sell_price":
         try:
             price = _money(value.replace(",",""))
@@ -760,11 +775,154 @@ def release_due(limit=500):
                 pass
     return released
 
+
+def _payout_request(uid, amount, details):
+    currency = _currency(uid)
+    if currency not in ("EGP", "USD"):
+        return {"ok":False,"code":"invalid_currency"}
+    try:
+        amount = _money(amount)
+    except ValueError:
+        return {"ok":False,"code":"invalid_amount"}
+    details = str(details or "").strip()
+    if len(details) < 8 or len(details) > 500:
+        return {"ok":False,"code":"invalid_details"}
+    ident = str(_redis().incr(_key("payout_counter")))
+    now = _now()
+    row = {"id":ident,"seller_id":str(uid),"amount":_f2(amount),"currency":currency,
+           "details":details,"status":"pending","created_at":now,"updated_at":now,
+           "paid_at":None,"rejected_at":None}
+    script = """
+local raw=redis.call('GET',KEYS[1])
+if not raw then return cjson.encode({ok=false,code='user_missing'}) end
+local user=cjson.decode(raw)
+if tostring(user.id or '')~=ARGV[1] then return cjson.encode({ok=false,code='user_mismatch'}) end
+if type(user.earnings)~='table' then user.earnings={EGP=0,USD=0} end
+if type(user.earnings_held)~='table' then user.earnings_held={EGP=0,USD=0} end
+local currency=ARGV[2]
+local available=tonumber(user.earnings[currency] or 0)
+local held=tonumber(user.earnings_held[currency] or 0)
+local amount=tonumber(ARGV[3])
+if not available or available<0 or not held or held<0 or not amount or amount<=0 then return cjson.encode({ok=false,code='invalid_balance'}) end
+local ac=math.floor(available*100+0.5)
+local hc=math.floor(held*100+0.5)
+local mc=math.floor(amount*100+0.5)
+if ac<mc then return cjson.encode({ok=false,code='insufficient_earnings'}) end
+user.earnings[currency]=(ac-mc)/100
+user.earnings_held[currency]=(hc+mc)/100
+user._record_version=(tonumber(user._record_version or 0)+1)
+local payout=cjson.decode(ARGV[4])
+redis.call('SET',KEYS[1],cjson.encode(user))
+redis.call('SET',KEYS[2],cjson.encode(payout))
+redis.call('SADD',KEYS[3],payout.id)
+redis.call('SADD',KEYS[4],payout.id)
+redis.call('SET',KEYS[5],cjson.encode({event='seller_payout_reserve',payout_id=payout.id,seller_id=ARGV[1],amount=amount,currency=currency,status='pending',created_at=tonumber(ARGV[5])}))
+return cjson.encode({ok=true,payout=payout})
+"""
+    raw=_redis().eval(script,keys=[f"topreach:user:{uid}",_key("payout:"+ident),_key("payouts:pending"),_key("payouts:all"),_key("ledger:payout:"+ident+":reserve")],
+        args=[str(uid),currency,str(amount),json.dumps(row,ensure_ascii=False,separators=(",",":")),str(now)])
+    if isinstance(raw,bytes): raw=raw.decode("utf-8")
+    result=json.loads(raw) if isinstance(raw,str) else raw
+    if result.get("ok"):
+        try: _CTX.get("refresh_user",lambda x:None)(str(uid))
+        except Exception: pass
+        _notify("💸 طلب سحب أرباح جديد",f"رقم الطلب: <b>#{_esc(ident)}</b>\nالبائع: <code>{_esc(uid)}</code>\nالمبلغ: <b>{_cash_display(amount,currency)}</b>\nبيانات الاستلام: {_esc(details)}","market_admin_payouts")
+    return result
+
+def _decide_payout(ident, action, admin_id):
+    if action not in ("paid","rejected"):
+        return {"ok":False,"code":"invalid_action"}
+    row=_load(_key("payout:"+str(ident)))
+    if not row:
+        return {"ok":False,"code":"payout_missing"}
+    uid=str(row.get("seller_id") or "")
+    now=_now()
+    script = """
+local raw=redis.call('GET',KEYS[1])
+local user_raw=redis.call('GET',KEYS[2])
+if not raw or not user_raw then return cjson.encode({ok=false,code='record_missing'}) end
+local payout=cjson.decode(raw)
+local user=cjson.decode(user_raw)
+if payout.status~='pending' then return cjson.encode({ok=false,code='already_decided'}) end
+if tostring(user.id or '')~=ARGV[1] then return cjson.encode({ok=false,code='user_mismatch'}) end
+local currency=tostring(payout.currency or '')
+if currency~='EGP' and currency~='USD' then return cjson.encode({ok=false,code='invalid_currency'}) end
+if type(user.earnings)~='table' then user.earnings={EGP=0,USD=0} end
+if type(user.earnings_held)~='table' then user.earnings_held={EGP=0,USD=0} end
+local held=tonumber(user.earnings_held[currency] or 0)
+local available=tonumber(user.earnings[currency] or 0)
+local amount=tonumber(payout.amount)
+if not held or held<0 or not available or available<0 or not amount or amount<=0 then return cjson.encode({ok=false,code='invalid_balance'}) end
+local hc=math.floor(held*100+0.5)
+local ac=math.floor(available*100+0.5)
+local mc=math.floor(amount*100+0.5)
+if hc<mc then return cjson.encode({ok=false,code='held_balance_mismatch'}) end
+user.earnings_held[currency]=(hc-mc)/100
+if ARGV[2]=='rejected' then user.earnings[currency]=(ac+mc)/100 end
+user._record_version=(tonumber(user._record_version or 0)+1)
+payout.status=ARGV[2]
+payout.updated_at=tonumber(ARGV[4])
+payout.admin_id=ARGV[3]
+if ARGV[2]=='paid' then payout.paid_at=tonumber(ARGV[4]) else payout.rejected_at=tonumber(ARGV[4]) end
+redis.call('SET',KEYS[2],cjson.encode(user))
+redis.call('SET',KEYS[1],cjson.encode(payout))
+redis.call('SREM',KEYS[3],payout.id)
+redis.call('SET',KEYS[4],cjson.encode({event=ARGV[2]=='paid' and 'seller_payout_paid' or 'seller_payout_refund',payout_id=payout.id,seller_id=ARGV[1],amount=amount,currency=currency,status=ARGV[2],admin_id=ARGV[3],created_at=tonumber(ARGV[4])}))
+redis.call('SADD',KEYS[5],payout.id..':'..ARGV[2])
+return cjson.encode({ok=true,payout=payout})
+"""
+    raw=_redis().eval(script,keys=[_key("payout:"+str(ident)),f"topreach:user:{uid}",_key("payouts:pending"),_key("ledger:payout:"+str(ident)+":"+action),_key("ledger:all")],
+        args=[uid,action,str(admin_id),str(now)])
+    if isinstance(raw,bytes): raw=raw.decode("utf-8")
+    result=json.loads(raw) if isinstance(raw,str) else raw
+    if result.get("ok"):
+        try: _CTX.get("refresh_user",lambda x:None)(uid)
+        except Exception: pass
+        if action=="paid":
+            _send(uid,_t(uid,f"✅ تم تأكيد صرف طلب سحب الأرباح #{_esc(ident)} بقيمة {_cash_display(row['amount'],row['currency'])}.",f"✅ Payout request #{_esc(ident)} was marked paid: {_cash_display(row['amount'],row['currency'])}."))
+        else:
+            _send(uid,_t(uid,f"↩️ تم رفض طلب السحب #{_esc(ident)} وإرجاع المبلغ إلى رصيد أرباحك.",f"↩️ Payout request #{_esc(ident)} was rejected and the amount was returned to your earnings balance."))
+    return result
+
+def _seller_payouts(uid,cid):
+    try:
+        user=_user(uid)
+        ensure=_CTX.get("ensure_wallet_schema")
+        if ensure: ensure(user)
+        earnings=user.get("earnings") or {}
+        currency=_currency(uid)
+        available=float(earnings.get(currency,0) or 0)
+    except Exception:
+        currency=_currency(uid); available=0
+    rows=[[{"text":"💸 طلب سحب الأرباح" if _lang(uid)=="ar" else "💸 Request withdrawal","callback_data":"market_payout_start"}]]
+    own=[]
+    for ident in _set_members("payouts:all"):
+        row=_load(_key("payout:"+ident),{})
+        if str(row.get("seller_id"))==str(uid): own.append(row)
+    own=sorted(own,key=lambda x:int(x.get("created_at") or 0),reverse=True)[:15]
+    for row in own:
+        status={"pending":"⏳ قيد المراجعة","paid":"✅ تم الصرف","rejected":"↩️ مرفوض - تم رد المبلغ"}.get(row.get("status"),row.get("status"))
+        rows.append([{"text":f"#{row['id']} | {status} | {_cash_display(row['amount'],row['currency'])}","callback_data":"market_payout_view:"+str(row["id"])}])
+    rows.append([{"text":"⬅ رجوع","callback_data":"market_store"}])
+    _send(cid,_t(uid,f"💰 <b>أرباحك وسحب الرصيد</b>\nالرصيد المتاح للسحب: <b>{_cash_display(available,currency)}</b>\nالمبالغ قيد الطلب تظل محجوزة حتى قرار الإدارة.",f"💰 <b>Earnings & withdrawals</b>\nAvailable to withdraw: <b>{_cash_display(available,currency)}</b>\nRequested amounts remain held until an admin decision."),rows)
+
+def _admin_payouts(uid,cid):
+    if not _admin(uid): return
+    rows=[]
+    for ident in _set_members("payouts:pending")[:50]:
+        row=_load(_key("payout:"+ident),{})
+        if row and row.get("status")=="pending":
+            rows.append([{"text":f"#{ident} | {row.get('seller_id')} | {_cash_display(row.get('amount'),row.get('currency'))}","callback_data":"market_admin_payout:"+ident}])
+    rows.append([{"text":"⬅ إدارة السوق","callback_data":"market_admin"}])
+    _send(cid,"💸 <b>طلبات سحب أرباح البائعين</b>",rows)
+
+
 def _admin_dashboard(uid,cid):
     pending=len(_set_members("listings:pending"))
     active=len(_set_members("listings:active"))
     sold=len(_set_members("listings:sold"))
     disputes=len(_set_members("disputes:open"))
+    pending_payouts=len(_set_members("payouts:pending"))
     pending_orders=len(_set_members("orders:held"))
     rate=_commission()
     scope=_scope()
@@ -810,6 +968,7 @@ def _market_store(uid,cid):
         if count:
             rows.append([{"text":f"{p['emoji']} {p['name']} ({count})","callback_data":"market_browse:"+p["id"]}])
     rows.append([{"text":"🧾 مشترياتي","callback_data":"market_my_orders"}])
+    rows.append([{"text":"💰 أرباحي والسحب","callback_data":"market_payouts"}])
     rows.append([{"text":"⬅ القائمة الرئيسية" if _lang(uid)=="ar" else "⬅ Main menu","callback_data":"menu_home"}])
     _send(cid,"🛍 <b>متجر الحسابات</b>\n\nاختر المنصة لعرض الحسابات المتاحة." if _lang(uid)=="ar" else "🛍 <b>Account Marketplace</b>\n\nChoose a platform to browse available accounts.",rows)
 
@@ -883,6 +1042,7 @@ def _seller_listings(uid,cid):
     for row in own:
         status={"pending_review":"🕓 مراجعة","active":"🟢 للبيع","sold":"✅ مباع","rejected":"❌ مرفوض","removed":"⏹ متوقف"}.get(row.get("status"),row.get("status"))
         rows.append([{"text":f"#{row['id']} | {status}","callback_data":"market_my_view:"+str(row["id"])}])
+    rows.append([{"text":"💰 أرباحي والسحب","callback_data":"market_payouts"}])
     rows.append([{"text":"⬅ رجوع","callback_data":"menu_home"}])
     _send(cid,_t(uid,"📦 <b>حساباتي المعروضة</b>\nاختر عرضًا لمتابعة حالته:","📦 <b>My listings</b>\nChoose a listing to check its status:"),rows)
 
@@ -1044,6 +1204,27 @@ def handle_callback(uid,cid,mid,data):
         return True
     if data=="market_my_orders":
         _buyer_orders(uid,cid); return True
+    if data=="market_payouts":
+        _seller_payouts(uid,cid); return True
+    if data=="market_payout_start":
+        try:
+            user=_user(uid); ensure=_CTX.get("ensure_wallet_schema")
+            if ensure: ensure(user)
+            currency=_currency(uid); available=float((user.get("earnings") or {}).get(currency,0) or 0)
+        except Exception:
+            currency=_currency(uid); available=0
+        if available<=0:
+            _edit(cid,mid,_t(uid,"لا يوجد رصيد أرباح متاح للسحب حاليًا.","There is no available earnings balance to withdraw."),[[{"text":"⬅ أرباحي","callback_data":"market_payouts"}]])
+            return True
+        _set_state(uid,{"step":"market_payout_amount","currency":currency})
+        _edit(cid,mid,_t(uid,f"رصيد أرباحك المتاح: {_cash_display(available,currency)}\nابعت المبلغ الذي تريد سحبه، أو اكتب /cancel للإلغاء.",f"Available earnings: {_cash_display(available,currency)}\nSend the amount to withdraw, or /cancel to cancel."))
+        return True
+    if data.startswith("market_payout_view:"):
+        ident=data.split(":",1)[1]; row=_load(_key("payout:"+ident),{})
+        if not row or str(row.get("seller_id"))!=str(uid): _edit(cid,mid,"طلب السحب غير موجود."); return True
+        status={"pending":"قيد المراجعة","paid":"تم الصرف","rejected":"مرفوض وتم رد المبلغ"}.get(row.get("status"),row.get("status"))
+        _edit(cid,mid,f"💸 <b>طلب سحب #{_esc(ident)}</b>\nالمبلغ: {_cash_display(row["amount"],row["currency"])}\nالحالة: <b>{status}</b>\nبيانات الاستلام: {_esc(row["details"])}",[[{"text":"⬅ أرباحي","callback_data":"market_payouts"}]])
+        return True
     if data.startswith("market_buyer_order:"):
         ident=data.split(":",1)[1]; row=_order(ident)
         if not row or str(row.get("buyer_id"))!=str(uid):
@@ -1132,6 +1313,25 @@ def handle_callback(uid,cid,mid,data):
         row=result["listing"]
         _send(row["seller_id"],f"❌ تم رفض عرض الحساب #{_esc(ident)}. يمكنك مراجعة بيانات العرض وإرساله مرة أخرى.")
         _edit(cid,mid,"تم رفض العرض.",[[{"text":"⬅ مراجعة الحسابات","callback_data":"market_admin_pending"}]])
+        return True
+    if data=="market_admin_payouts":
+        if not _admin(uid): _edit(cid,mid,"غير مصرح."); return True
+        _admin_payouts(uid,cid); return True
+    if data.startswith("market_admin_payout:"):
+        if not _admin(uid): _edit(cid,mid,"غير مصرح."); return True
+        ident=data.split(":",1)[1]; row=_load(_key("payout:"+ident),{})
+        if not row: _edit(cid,mid,"طلب السحب غير موجود."); return True
+        body=f"💸 <b>طلب سحب أرباح #{_esc(ident)}</b>\nالبائع: <code>{_esc(row["seller_id"])}</code>\nالمبلغ: <b>{_cash_display(row["amount"],row["currency"])}</b>\nبيانات الاستلام: {_esc(row["details"])}\nالحالة: <b>{_esc(row["status"])}</b>\n\nأكد الصرف فقط بعد تحويل المبلغ فعليًا."
+        rows=[]
+        if row.get("status")=="pending":
+            rows.extend([[{"text":"✅ تم التحويل والصرف","callback_data":"market_admin_payout_paid:"+ident}],[{"text":"↩️ رفض وإرجاع الرصيد","callback_data":"market_admin_payout_reject:"+ident}]])
+        rows.append([{"text":"⬅ طلبات السحب","callback_data":"market_admin_payouts"}])
+        _edit(cid,mid,body,rows); return True
+    if data.startswith(("market_admin_payout_paid:","market_admin_payout_reject:")):
+        if not _admin(uid): _edit(cid,mid,"غير مصرح."); return True
+        ident=data.split(":",1)[1]; action="paid" if data.startswith("market_admin_payout_paid:") else "rejected"
+        result=_decide_payout(ident,action,uid)
+        _edit(cid,mid,"✅ تم تحديث حالة طلب السحب." if result.get("ok") else "⚠️ لم يتم التغيير. ربما تمت معالجة الطلب بالفعل أو يوجد خلل في الرصيد.",[[{"text":"⬅ طلبات السحب","callback_data":"market_admin_payouts"}]])
         return True
     if data=="market_admin_settings":
         _admin_settings(uid,cid); return True
