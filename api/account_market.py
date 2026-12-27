@@ -1223,7 +1223,9 @@ def handle_callback(uid,cid,mid,data):
         ident=data.split(":",1)[1]; row=_load(_key("payout:"+ident),{})
         if not row or str(row.get("seller_id"))!=str(uid): _edit(cid,mid,"طلب السحب غير موجود."); return True
         status={"pending":"قيد المراجعة","paid":"تم الصرف","rejected":"مرفوض وتم رد المبلغ"}.get(row.get("status"),row.get("status"))
-        _edit(cid,mid,f"💸 <b>طلب سحب #{_esc(ident)}</b>\nالمبلغ: {_cash_display(row["amount"],row["currency"])}\nالحالة: <b>{status}</b>\nبيانات الاستلام: {_esc(row["details"])}",[[{"text":"⬅ أرباحي","callback_data":"market_payouts"}]])
+        try: payout_details=_decrypt(row["details_enc"]).get("details","") if row.get("details_enc") else row.get("details","")
+        except Exception: payout_details="تعذر فك تشفير بيانات الاستلام."
+        _edit(cid,mid,f"💸 <b>طلب سحب #{_esc(ident)}</b>\nالمبلغ: {_cash_display(row['amount'],row['currency'])}\nالحالة: <b>{status}</b>\nبيانات الاستلام: {_esc(payout_details)}",[[{"text":"⬅ أرباحي","callback_data":"market_payouts"}]])
         return True
     if data.startswith("market_buyer_order:"):
         ident=data.split(":",1)[1]; row=_order(ident)
@@ -1321,7 +1323,9 @@ def handle_callback(uid,cid,mid,data):
         if not _admin(uid): _edit(cid,mid,"غير مصرح."); return True
         ident=data.split(":",1)[1]; row=_load(_key("payout:"+ident),{})
         if not row: _edit(cid,mid,"طلب السحب غير موجود."); return True
-        body=f"💸 <b>طلب سحب أرباح #{_esc(ident)}</b>\nالبائع: <code>{_esc(row["seller_id"])}</code>\nالمبلغ: <b>{_cash_display(row["amount"],row["currency"])}</b>\nبيانات الاستلام: {_esc(row["details"])}\nالحالة: <b>{_esc(row["status"])}</b>\n\nأكد الصرف فقط بعد تحويل المبلغ فعليًا."
+        try: payout_details=_decrypt(row["details_enc"]).get("details","") if row.get("details_enc") else row.get("details","")
+        except Exception: payout_details="تعذر فك تشفير بيانات الاستلام؛ لا تنفذ التحويل."
+        body=f"💸 <b>طلب سحب أرباح #{_esc(ident)}</b>\nالبائع: <code>{_esc(row['seller_id'])}</code>\nالمبلغ: <b>{_cash_display(row['amount'],row['currency'])}</b>\nبيانات الاستلام: {_esc(payout_details)}\nالحالة: <b>{_esc(row['status'])}</b>\n\nأكد الصرف فقط بعد تحويل المبلغ فعليًا."
         rows=[]
         if row.get("status")=="pending":
             rows.extend([[{"text":"✅ تم التحويل والصرف","callback_data":"market_admin_payout_paid:"+ident}],[{"text":"↩️ رفض وإرجاع الرصيد","callback_data":"market_admin_payout_reject:"+ident}]])
