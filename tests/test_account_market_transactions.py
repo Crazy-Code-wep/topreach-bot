@@ -1,0 +1,150 @@
+import json
+import os
+import unittest
+from html import escape
+
+try:
+    import redis
+except Exception:
+    redis = None
+
+from api import account_market
+
+
+class RedisAdapter:
+    def __init__(self, client):
+        self.client = client
+
+    def __getattr__(self, name):
+        return getattr(self.client, name)
+
+    def eval(self, script, keys=None, args=None):
+        keys = list(keys or [])
+        args = list(args or [])
+        return self.client.eval(script, len(keys), *(keys + args))
+
+
+@unittest.skipUnless(redis is not None and os.environ.get("TEST_REDIS_URL"), "TEST_REDIS_URL is required")
+class AccountMarketplaceAtomicTests(unittest.TestCase):
+    def setUp(self):
+        self.client = redis.Redis.from_url(os.environ["TEST_REDIS_URL"])
+        self.client.flushdb()
+        self.redis = RedisAdapter(self.client)
+        self.previous_secret = os.environ.get("TOPREACH_ENCRYPTION_SECRET")
+        os.environ["TOPREACH_ENCRYPTION_SECRET"] = "test-only-topreach-account-market-secret-2026"
+        account_market.configure_market(
+            redis=self.redis,
+            user_currency=lambda uid: "EGP",
+            currency_fx_rate=lambda: 54.0,
+            refresh_user=lambda uid: None,
+            send=lambda *args, **kwargs: None,
+            notify=lambda *args, **kwargs: None,
+            user_lang=lambda uid: "ar",
+            esc=escape,
+        )
+        self._put_user("buyer", "EGP", 1000.0)
+        self._put_user("seller", "EGP", 0.0)
+
+    def tearDown(self):
+        self.client.flushdb()
+        if self.previous_secret is None:
+            os.environ.pop("TOPREACH_ENCRYPTION_SECRET", None)
+        else:
+            os.environ["TOPREACH_ENCRYPTION_SECRET"] = self.previous_secret
+
+    def _put_user(self, uid, currency, available):
+        user = {
+            "id": uid,
+            "wallet_country_verified": True,
+            "wallet_currency": currency,
+            "wallet_schema_version": 1,
+            "wallets": {
+                "EGP": {"available": available if currency == "EGP" else 0.0, "held": 0.0},
+                "USD": {"available": available if currency == "USD" else 0.0, "held": 0.0},
+            },
+            "topup": available if currency == "EGP" else 0.0,
+            "held": 0.0,
+            "earnings": {"EGP": 0.0, "USD": 0.0},
+        }
+        self.client.set(f"topreach:user:{uid}", json.dumps(user))
+
+    def _put_listing(self, price=100.0, currency="EGP"):
+        listing = {
+            "id": "1",
+            "seller_id": "seller",
+            "platform": "facebook",
+            "platform_name": "Facebook",
+            "price": price,
+            "currency": currency,
+            "description": "A tested account with a clear description.",
+            "credentials_enc": account_market._encrypt({"username": "seller@example.test", "password": "secret"}),
+            "status": "active",
+            "created_at": 1,
+            "updated_at": 1,
+            "buyer_data_disclosed": False,
+        }
+        self.client.set(account_market._key("listing:1"), json.dumps(listing))
+        self.client.sadd(account_market._key("listings:all"), "1")
+        self.client.sadd(account_market._key("listings:active"), "1")
+
+    def _get_user(self, uid):
+        return json.loads(self.client.get(f"topreach:user:{uid}"))
+
+    def test_purchase_reserves_wallet_and_listing_atomically(self):
+        self._put_listing()
+        result = account_market.create_purchase("buyer", "1")
+        self.assertTrue(result["ok"], result)
+        buyer = self._get_user("buyer")
+        listing = account_market._listing("1")
+        self.assertEqual(buyer["wallets"]["EGP"]["available"], 900.0)
+        self.assertEqual(buyer["wallets"]["EGP"]["held"], 100.0)
+        self.assertEqual(listing["status"], "sold")
+        second = account_market.create_purchase("buyer", "1")
+        self.assertFalse(second["ok"])
+        self.assertEqual(second["code"], "listing_unavailable")
+
+    def test_release_moves_held_amount_to_seller_earnings_once(self):
+        self._put_listing()
+        result = account_market.create_purchase("buyer", "1")
+        order_id = result["order"]["id"]
+        settled = account_market._release_or_refund(order_id, "release", admin_id="admin")
+        self.assertTrue(settled["ok"], settled)
+        buyer = self._get_user("buyer")
+        seller = self._get_user("seller")
+        self.assertEqual(buyer["wallets"]["EGP"]["held"], 0.0)
+        self.assertEqual(seller["earnings"]["EGP"], 90.0)
+        self.assertEqual(int(self.client.get(account_market._key("platform_commission_cents:EGP"))), 1000)
+        duplicate = account_market._release_or_refund(order_id, "release", admin_id="admin")
+        self.assertFalse(duplicate["ok"])
+        self.assertEqual(duplicate["code"], "already_settled")
+        self.assertEqual(self._get_user("seller")["earnings"]["EGP"], 90.0)
+
+    def test_refund_restores_buyer_and_does_not_restock_disclosed_listing(self):
+        self._put_listing()
+        result = account_market.create_purchase("buyer", "1")
+        order_id = result["order"]["id"]
+        refunded = account_market._release_or_refund(order_id, "refund", admin_id="admin", reason="buyer_protected")
+        self.assertTrue(refunded["ok"], refunded)
+        buyer = self._get_user("buyer")
+        seller = self._get_user("seller")
+        self.assertEqual(buyer["wallets"]["EGP"]["available"], 1000.0)
+        self.assertEqual(buyer["wallets"]["EGP"]["held"], 0.0)
+        self.assertEqual(seller["earnings"]["EGP"], 0.0)
+        self.assertEqual(account_market._listing("1")["status"], "sold")
+        self.assertFalse(self.client.exists(account_market._key("platform_commission_cents:EGP")))
+
+    def test_dispute_blocks_automatic_release(self):
+        self._put_listing()
+        result = account_market.create_purchase("buyer", "1")
+        order_id = result["order"]["id"]
+        dispute = account_market.submit_dispute("buyer", order_id, "The account credentials did not work.")
+        self.assertTrue(dispute["ok"], dispute)
+        order = account_market._order(order_id)
+        self.assertEqual(order["escrow_status"], "disputed")
+        blocked = account_market._release_or_refund(order_id, "release")
+        self.assertFalse(blocked["ok"])
+        self.assertEqual(blocked["code"], "dispute_open")
+
+
+if __name__ == "__main__":
+    unittest.main()
