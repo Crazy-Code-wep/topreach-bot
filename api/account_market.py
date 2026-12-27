@@ -492,17 +492,17 @@ if ARGV[1]=='release' then
  local buyer_available=tonumber(bb.available or 0)
  local buyer_amount=tonumber(ARGV[8])
  if not buyer_held or not buyer_available or not buyer_amount or buyer_held+0.000001<buyer_amount then return cjson.encode({ok=false,code='held_balance_mismatch'}) end
- bb.held=math.floor(math.max(0,buyer_held-buyer_amount)*100+0.5)/100
- buyer.topup=math.floor((tonumber(buyer.wallets.EGP.available or 0)*100)+0.5)/100
- buyer.held=math.floor((tonumber(buyer.wallets.EGP.held or 0)*100)+0.5)/100
- buyer._record_version=(tonumber(buyer._record_version or 0)+1)
- redis.call('SET',KEYS[2],cjson.encode(buyer))
  local sb=seller.earnings
  if type(sb)~='table' then sb={EGP=0,USD=0} end
  local sc=ARGV[6]
  local current=tonumber(sb[sc] or 0)
  local net=tonumber(ARGV[9])
  if not current or not net or net<0 then return cjson.encode({ok=false,code='invalid_seller_earnings'}) end
+ bb.held=math.floor(math.max(0,buyer_held-buyer_amount)*100+0.5)/100
+ buyer.topup=math.floor((tonumber(buyer.wallets.EGP.available or 0)*100)+0.5)/100
+ buyer.held=math.floor((tonumber(buyer.wallets.EGP.held or 0)*100)+0.5)/100
+ buyer._record_version=(tonumber(buyer._record_version or 0)+1)
+ redis.call('SET',KEYS[2],cjson.encode(buyer))
  sb[sc]=math.floor((current+net)*100+0.5)/100
  seller.earnings=sb
  seller.account_market_earnings=seller.account_market_earnings or {EGP=0,USD=0}
