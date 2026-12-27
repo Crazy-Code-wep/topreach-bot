@@ -790,6 +790,20 @@ def ensure_wallet_schema(user):
                 if bucket[field] != normalized:
                     bucket[field] = normalized
                     changed = True
+        for field in ("earnings", "earnings_held"):
+            balances = user.get(field)
+            if not isinstance(balances, dict):
+                user[field] = {"EGP": 0.0, "USD": 0.0}
+                changed = True
+                continue
+            for currency in ("EGP", "USD"):
+                try: value = float(balances.get(currency, 0) or 0)
+                except (TypeError, ValueError): raise ValueError("Earnings balance is not numeric.")
+                if value < 0 or value != value or value in (float("inf"), float("-inf")):
+                    raise ValueError("Earnings balance is invalid; financial operation refused.")
+                if balances.get(currency) != round(value, 2):
+                    balances[currency] = round(value, 2)
+                    changed = True
         return changed
     try:
         legacy_available = max(0.0, float(user.get("topup", 0) or 0))
@@ -801,6 +815,8 @@ def ensure_wallet_schema(user):
         "EGP": {"available": round(legacy_available, 2), "held": round(legacy_held, 2)},
         "USD": {"available": 0.0, "held": 0.0},
     }
+    user["earnings"] = {"EGP": 0.0, "USD": 0.0}
+    user["earnings_held"] = {"EGP": 0.0, "USD": 0.0}
     user["wallet_schema_version"] = 1
     user["wallet_currency"] = "EGP"
     user["wallet_country_verified"] = False
@@ -811,6 +827,13 @@ def wallet_balance(user, currency="EGP", bucket="available"):
         raise ValueError("Unsupported wallet currency or bucket")
     ensure_wallet_schema(user)
     return round(float(user["wallets"][currency][bucket] or 0), 2)
+
+def earnings_balance(user, currency="EGP", bucket="available"):
+    if currency not in ("EGP", "USD") or bucket not in ("available", "held"):
+        raise ValueError("Unsupported earnings currency or bucket")
+    ensure_wallet_schema(user)
+    field = "earnings" if bucket == "available" else "earnings_held"
+    return round(float(user[field].get(currency, 0) or 0), 2)
 
 def wallet_sync_legacy_fields(user):
     # Compatibility fields are a read-only mirror of the EGP ledger.
@@ -974,6 +997,7 @@ if previous then
      or tostring(prior.link or '') ~= tostring(requested.link or '')
      or tostring(prior.qty or '') ~= tostring(requested.qty or '')
      or tostring(prior.wallet_currency or '') ~= tostring(requested.wallet_currency or '')
+     or tostring(prior.wallet_bucket or 'topup') ~= tostring(requested.wallet_bucket or 'topup')
      or math.abs((tonumber(prior.wallet_total) or 0) - (tonumber(requested.wallet_total) or 0)) > 0.000001
      or tostring(prior.comments or '') ~= tostring(requested.comments or '') then
     return cjson.encode({ok=false, code='idempotency_conflict'})
@@ -1018,13 +1042,21 @@ if tonumber(user.wallet_schema_version or 0) < 1 or type(user.wallets) ~= 'table
 end
 if type(user.wallets.EGP) ~= 'table' then user.wallets.EGP = {available=0,held=0} end
 if type(user.wallets.USD) ~= 'table' then user.wallets.USD = {available=0,held=0} end
-local available = tonumber(user.wallets[currency].available)
-local held = tonumber(user.wallets[currency].held or 0)
+local wallet_bucket = tostring(order.wallet_bucket or 'topup')
+if wallet_bucket ~= 'topup' and wallet_bucket ~= 'earnings' then return cjson.encode({ok=false,code='invalid_wallet_bucket'}) end
+local available_map, held_map = user.wallets[currency], user.wallets[currency]
+if wallet_bucket == 'earnings' then
+  if type(user.earnings) ~= 'table' then user.earnings={EGP=0,USD=0} end
+  if type(user.earnings_held) ~= 'table' then user.earnings_held={EGP=0,USD=0} end
+  available_map, held_map = user.earnings, user.earnings_held
+end
+local available = tonumber(available_map.available or available_map[currency])
+local held = tonumber(held_map.held or held_map[currency] or 0)
 if not available or not held or available < 0 or held < 0 or available ~= available or held ~= held then
   return cjson.encode({ok=false, code='invalid_wallet_balance'})
 end
 if available + 0.000001 < amount then
-  return cjson.encode({ok=false, code='insufficient_funds', available=available})
+  return cjson.encode({ok=false, code='insufficient_funds', available=available, wallet_bucket=wallet_bucket})
 end
 local pending_raw = redis.call('GET', KEYS[2])
 local all_raw = redis.call('GET', KEYS[3])
@@ -1033,10 +1065,14 @@ local all = all_raw and cjson.decode(all_raw) or {}
 if type(pending) ~= 'table' or type(all) ~= 'table' then return cjson.encode({ok=false, code='invalid_order_lists'}) end
 local no = redis.call('INCR', KEYS[4])
 order.no = no
-user.wallets[currency].available = math.floor((available - amount) * 100 + 0.5) / 100
-local held = tonumber(user.wallets[currency].held)
-if not held or held < 0 or held ~= held then return cjson.encode({ok=false,code='invalid_wallet_balance'}) end
-user.wallets[currency].held = math.floor((held + amount) * 100 + 0.5) / 100
+order.wallet_bucket = wallet_bucket
+if wallet_bucket == 'topup' then
+  user.wallets[currency].available = math.floor((available - amount) * 100 + 0.5) / 100
+  user.wallets[currency].held = math.floor((held + amount) * 100 + 0.5) / 100
+else
+  user.earnings[currency] = math.floor((available - amount) * 100 + 0.5) / 100
+  user.earnings_held[currency] = math.floor((held + amount) * 100 + 0.5) / 100
+end
 user.topup = math.floor((tonumber(user.wallets.EGP.available or 0) or 0) * 100 + 0.5) / 100
 user.held = math.floor((tonumber(user.wallets.EGP.held or 0) or 0) * 100 + 0.5) / 100
 user._record_version = (tonumber(user._record_version or 0) or 0) + 1
@@ -1045,7 +1081,7 @@ table.insert(all, order)
 redis.call('SET', KEYS[1], cjson.encode(user))
 redis.call('SET', KEYS[2], cjson.encode(pending))
 redis.call('SET', KEYS[3], cjson.encode(all))
-local result = {ok=true, order=order, available=user.wallets[currency].available, held=user.wallets[currency].held}
+local result = {ok=true, order=order, available=available_map[currency] or available_map.available, held=held_map[currency] or held_map.held, wallet_bucket=wallet_bucket}
 redis.call('SET', KEYS[5], cjson.encode(result))
 return cjson.encode(result)
 '''
@@ -1106,6 +1142,7 @@ for _, item in ipairs(pending) do
 end
 if not pending_target or tostring(pending_target.uid or '') ~= ARGV[2]
    or tostring(pending_target.wallet_currency or 'EGP') ~= tostring(target.wallet_currency or 'EGP')
+   or tostring(pending_target.wallet_bucket or 'topup') ~= tostring(target.wallet_bucket or 'topup')
    or math.abs((tonumber(pending_target.wallet_total or pending_target.total) or 0) - (tonumber(target.wallet_total or target.total) or 0)) > 0.000001
    or tostring(pending_target.status or '') ~= tostring(target.status or '') then
   return cjson.encode({ok=false,code='order_records_mismatch'})
@@ -1143,16 +1180,31 @@ if tonumber(user.wallet_schema_version or 0) < 1 or type(user.wallets) ~= 'table
 end
 if type(user.wallets.EGP) ~= 'table' then user.wallets.EGP = {available=0,held=0} end
 if type(user.wallets.USD) ~= 'table' then user.wallets.USD = {available=0,held=0} end
-local held = tonumber(user.wallets[currency].held)
-local available = tonumber(user.wallets[currency].available)
+local wallet_bucket = tostring(target.wallet_bucket or 'topup')
+if wallet_bucket ~= 'topup' and wallet_bucket ~= 'earnings' then return cjson.encode({ok=false,code='invalid_wallet_bucket'}) end
+local available_map, held_map = user.wallets[currency], user.wallets[currency]
+if wallet_bucket == 'earnings' then
+  if type(user.earnings) ~= 'table' then user.earnings={EGP=0,USD=0} end
+  if type(user.earnings_held) ~= 'table' then user.earnings_held={EGP=0,USD=0} end
+  available_map, held_map = user.earnings, user.earnings_held
+end
+local held = tonumber(held_map.held or held_map[currency] or 0)
+local available = tonumber(available_map.available or available_map[currency] or 0)
 if not held or not available or held < 0 or available < 0 or held ~= held or available ~= available then
   return cjson.encode({ok=false,code='invalid_wallet_balance'})
 end
 if held + 0.000001 < amount then return cjson.encode({ok=false,code='insufficient_held_balance',held=held,required=amount}) end
-user.wallets[currency].held = math.floor(math.max(0, held - amount) * 100 + 0.5) / 100
+if wallet_bucket == 'topup' then
+  user.wallets[currency].held = math.floor(math.max(0, held - amount) * 100 + 0.5) / 100
+else
+  user.earnings_held[currency] = math.floor(math.max(0, held - amount) * 100 + 0.5) / 100
+end
 if action ~= 'completed' then
-  local available = tonumber(user.wallets[currency].available or 0) or 0
-  user.wallets[currency].available = math.floor((available + amount) * 100 + 0.5) / 100
+  if wallet_bucket == 'topup' then
+    user.wallets[currency].available = math.floor((available + amount) * 100 + 0.5) / 100
+  else
+    user.earnings[currency] = math.floor((available + amount) * 100 + 0.5) / 100
+  end
   target.profit = 0
   target.refunded_at = tonumber(ARGV[4])
   target.refund_reason = ARGV[5]
@@ -1161,7 +1213,7 @@ if action ~= 'completed' then
   for _, summary in ipairs(user.orders) do
     if tostring(summary.no) == ARGV[1] then summary.status='refunded'; summary.refund_reason=ARGV[5]; found=true; break end
   end
-  if not found then table.insert(user.orders, {name=target.name,total=amount,status='refunded',no=target.no,currency=currency,refund_reason=ARGV[5]}) end
+  if not found then table.insert(user.orders, {name=target.name,total=amount,status='refunded',no=target.no,currency=currency,wallet_bucket=wallet_bucket,refund_reason=ARGV[5]}) end
 else
   local cost = tonumber(ARGV[6])
   if not cost or cost < 0 then return cjson.encode({ok=false,code='invalid_actual_cost'}) end
@@ -7392,7 +7444,35 @@ def handle_cb(uid, cid, mid, data):
         edit(cid, mid, f"اكتب مبلغ الشحن بالجنيه المصري (من 5 إلى 10,000 جنيه) عبر {label}.\nالمبلغ لازم يكون رقمًا صحيحًا بدون كسور.", [[{"text": "❌ إلغاء", "callback_data": "wallet_cancel_flow","style":"danger"}]])
     elif data == "confirm_order":
         st = get_state(uid)
-        if st.get("step") != "order_confirm": edit(cid, mid, "الطلب انتهى."); return
+        if st.get("step") not in ("order_confirm", "order_payment_source"): edit(cid, mid, "الطلب انتهى."); return
+        s = next((x for x in get_services() if x["id"] == st["sid"]), None)
+        if not s or s.get("hidden"): edit(cid, mid, "الخدمة مش موجودة."); return
+        if not has_verified_wallet_country(uid):
+            edit(cid, mid, "🌍 لازم نتحقق من دولة حسابك الأول علشان نحدد عملة المحفظة والسعر الصحيح.", [[{"text":"🌍 تحقق من الدولة","callback_data":"wallet_country_verify"}]])
+            return
+        cur = user_currency(uid)
+        total, wallet_total, _unit_price = order_amounts(s, st["qty"], cur, api=False)
+        user = get_user(uid)
+        ensure_wallet_schema(user)
+        topup_available = wallet_balance(user, cur, "available")
+        earnings_available = earnings_balance(user, cur, "available")
+        rows = []
+        if topup_available + 0.000001 >= wallet_total:
+            rows.append([{"text":f"💳 الدفع من رصيد الشحن — {wallet_money(topup_available, cur)}","callback_data":"confirm_order_wallet:topup"}])
+        if earnings_available + 0.000001 >= wallet_total:
+            rows.append([{"text":f"💸 الدفع من الأرباح — {wallet_money(earnings_available, cur)}","callback_data":"confirm_order_wallet:earnings"}])
+        if not rows:
+            edit(cid, mid, f"❌ لا يوجد رصيد كافٍ في أي من المحفظتين.\nالمطلوب: {wallet_money(wallet_total, cur)}\nرصيد الشحن: {wallet_money(topup_available, cur)}\nرصيد الأرباح: {wallet_money(earnings_available, cur)}")
+            return
+        rows.append([{"text":"❌ إلغاء","callback_data":"cancel_order"}])
+        save_state(uid, {**st, "step":"order_payment_source"})
+        edit(cid, mid, f"💳 <b>اختر المحفظة للدفع</b>\n\nالخدمة: {esc(s.get('name'))}\nالمبلغ المطلوب: <b>{esc(wallet_money(wallet_total, cur))}</b>\n\nسيتم الخصم من المحفظة المختارة فقط.", rows)
+        return
+    elif data.startswith("confirm_order_wallet:"):
+        st = get_state(uid)
+        if st.get("step") != "order_payment_source": edit(cid, mid, "انتهت جلسة اختيار المحفظة. افتح الطلب مرة أخرى."); return
+        wallet_bucket = data.split(":",1)[1]
+        if wallet_bucket not in ("topup","earnings"): edit(cid,mid,"اختيار محفظة غير صالح."); return
         s = next((x for x in get_services() if x["id"] == st["sid"]), None)
         if not s or s.get("hidden"): edit(cid, mid, "الخدمة مش موجودة."); return
         if not has_verified_wallet_country(uid):
@@ -7401,7 +7481,7 @@ def handle_cb(uid, cid, mid, data):
         cur = user_currency(uid)
         total, wallet_total, _unit_price = order_amounts(s, st["qty"], cur, api=False)
         ord_obj = {"uid": uid, "sid": st["sid"], "name": s["name"], "link": st["link"], "qty": st["qty"], "total": total,
-            **({"comments": st.get("comments", "")} if service_provider_kind(s) == "custom_comments" else {}), "estimated_cost": round(float(s.get("cost", 0)) * st["qty"] / 1000, 2), "actual_cost": None, "profit": None, "supplier": s.get("supplier", "manual"), "supplier_service_id": s.get("supplier_service_id", ""), "api_enabled": False, "supplier_order_id": "", "status": "pending", "currency": cur, "wallet_currency": cur, "wallet_total": wallet_total}
+            **({"comments": st.get("comments", "")} if service_provider_kind(s) == "custom_comments" else {}), "estimated_cost": round(float(s.get("cost", 0)) * st["qty"] / 1000, 2), "actual_cost": None, "profit": None, "supplier": s.get("supplier", "manual"), "supplier_service_id": s.get("supplier_service_id", ""), "api_enabled": False, "supplier_order_id": "", "status": "pending", "currency": cur, "wallet_currency": cur, "wallet_total": wallet_total, "wallet_bucket": wallet_bucket}
         created = create_order_atomic(uid, ord_obj, mid)
         if not created.get("ok"):
             if created.get("code") == "insufficient_funds":
@@ -7792,8 +7872,9 @@ def handle_text(uid, cid, text, message_id=None):
     if text in ("👤 حسابي", "حسابي", "👤 My Account", "My Account"):
         u = get_user(uid); cur = user_currency(uid)
         market_earnings = u.get("earnings", {}) if isinstance(u.get("earnings"), dict) else {}
-        earnings_line = f"\n💸 أرباح سوق الحسابات المحررة: {float(market_earnings.get('EGP', 0) or 0):.2f} EGP | {float(market_earnings.get('USD', 0) or 0):.2f} USD"
-        send(cid, f"👤 <b>حسابك</b>\n🆔 <code>{esc(uid)}</code>\n💱 العملة: {cur}\n💰 <b>رصيدك:</b> {esc(wallet_money(wallet_balance(u, cur, 'available'), cur))}{earnings_line}\n\nتقدر تشتري بيه أي خدمة من خدمات التزويد", [[{"text":"🔌 قسم API","callback_data":"menu_api"}], [{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]]); return
+        earnings_line = wallet_money(float(market_earnings.get(cur, 0) or 0), cur)
+        topup_line = wallet_money(wallet_balance(u, cur, 'available'), cur)
+        send(cid, f"👤 <b>حسابك</b>\n🆔 <code>{esc(uid)}</code>\n💱 العملة: {cur}\n\n💳 <b>رصيد الشحن:</b> {esc(topup_line)}\n💸 <b>رصيد الأرباح:</b> {esc(earnings_line)}\n\nاختر المحفظة المناسبة عند شراء خدمة أو حساب.", [[{"text":"🔌 قسم API","callback_data":"menu_api"}], [{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]]); return
     if text in ("📋 طلباتي", "طلباتي", "📋 My Orders", "My Orders"):
         u = get_user(uid); po = [x for x in get_list("topreach:pending_orders") if str(x.get("uid")) == str(uid)]
         txt = ""
