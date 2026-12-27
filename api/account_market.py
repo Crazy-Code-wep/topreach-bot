@@ -727,7 +727,8 @@ def _browse(uid,cid,platform):
         rows.append([{"text":label,"callback_data":"market_view:"+str(ident)}])
     rows=rows[:40]
     rows.append([{"text":"⬅ متجر الحسابات","callback_data":"market_store"}])
-    _send(cid,f"🛍 <b>{_esc(platform)}</b>\nاختر حسابًا لعرض التفاصيل:",rows)
+    platform_name=next((p["name"] for p in _platforms() if p["id"]==platform),platform)
+    _send(cid,f"🛍 <b>{_esc(platform_name)}</b>\nاختر حسابًا لعرض التفاصيل:",rows)
 
 def _view_listing(uid,cid,ident):
     row=_listing(ident)
@@ -777,7 +778,7 @@ def _admin_listing(uid,cid,mid,ident):
         secret="\n".join(f"• <b>{_esc(k)}</b>: <code>{_esc(v)}</code>" for k,v in credentials.items())
     except Exception:
         secret="❌ تعذر فك تشفير بيانات الدخول. لا توافق على هذا العرض."
-    body=(f"📋 <b>مراجعة عرض الحساب #{ident}</b>\n\nالمنصة: {_esc(row['platform'])}\nالسعر: {_cash_display(row['price'],row['currency'])}\nالبائع: <code>{_esc(row['seller_id'])}</code>\nالوصف: {_esc(row['description'])}\n\n🔐 <b>بيانات الدخول السرية (للأدمن فقط)</b>\n{secret}")
+    body=(f"📋 <b>مراجعة عرض الحساب #{ident}</b>\n\nالمنصة: {_esc(row.get('platform_name') or row['platform'])}\nالسعر: {_cash_display(row['price'],row['currency'])}\nالبائع: <code>{_esc(row['seller_id'])}</code>\nالوصف: {_esc(row['description'])}\n\n🔐 <b>بيانات الدخول السرية (للأدمن فقط)</b>\n{secret}")
     rows=[]
     if row.get("status")=="pending_review":
         rows.extend([[{"text":"✅ موافقة ونشر","callback_data":"market_admin_approve:"+str(ident)}],
@@ -884,7 +885,7 @@ def handle_callback(uid,cid,mid,data):
         if not row or str(row.get("seller_id"))!=str(uid):
             _edit(cid,mid,"العرض غير موجود."); return True
         status={"pending_review":"قيد المراجعة","active":"معروض للبيع","sold":"تم البيع","rejected":"مرفوض","removed":"متوقف"}.get(row.get("status"),row.get("status"))
-        body=f"📦 <b>عرض #{ident}</b>\nالمنصة: {_esc(row['platform'])}\nالسعر: {_cash_display(row['price'],row['currency'])}\nالحالة: <b>{status}</b>\n\n{_esc(row['description'])}"
+        body=f"📦 <b>عرض #{ident}</b>\nالمنصة: {_esc(row.get('platform_name') or row['platform'])}\nالسعر: {_cash_display(row['price'],row['currency'])}\nالحالة: <b>{status}</b>\n\n{_esc(row['description'])}"
         rows=[]
         if row.get("status") in ("active","pending_review","rejected"):
             rows.append([{"text":"✏️ تعديل السعر","callback_data":"market_edit_price:"+ident}])
@@ -972,7 +973,7 @@ def handle_callback(uid,cid,mid,data):
         rows=[]
         for ident in _set_members("listings:active")[:40]:
             row=_listing(ident)
-            if row: rows.append([{"text":f"#{ident} | {row.get('platform')} | {row.get('price')} {row.get('currency')}","callback_data":"market_admin_review:"+ident}])
+            if row: rows.append([{"text":f"#{ident} | {row.get('platform_name') or row.get('platform')} | {row.get('price')} {row.get('currency')}","callback_data":"market_admin_review:"+ident}])
         rows.append([{"text":"⬅ إدارة السوق","callback_data":"market_admin"}])
         _send(cid,"🛍 الحسابات المعروضة حاليًا:",rows); return True
     if data=="market_admin_orders":
