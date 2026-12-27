@@ -483,6 +483,18 @@ if ARGV[1]=='release' then
  if order.escrow_status=='disputed' and ARGV[4]~='admin' then return cjson.encode({ok=false,code='dispute_open'}) end
  if tonumber(ARGV[7])<tonumber(order.escrow_until or 0) and ARGV[4]~='admin' then return cjson.encode({ok=false,code='escrow_not_due'}) end
  if not seller then return cjson.encode({ok=false,code='seller_missing'}) end
+ local bc=ARGV[5]
+ local bb=buyer.wallets and buyer.wallets[bc]
+ if type(bb)~='table' then return cjson.encode({ok=false,code='buyer_wallet_missing'}) end
+ local buyer_held=tonumber(bb.held or 0)
+ local buyer_available=tonumber(bb.available or 0)
+ local buyer_amount=tonumber(ARGV[8])
+ if not buyer_held or not buyer_available or not buyer_amount or buyer_held+0.000001<buyer_amount then return cjson.encode({ok=false,code='held_balance_mismatch'}) end
+ bb.held=math.floor(math.max(0,buyer_held-buyer_amount)*100+0.5)/100
+ buyer.topup=math.floor((tonumber(buyer.wallets.EGP.available or 0)*100)+0.5)/100
+ buyer.held=math.floor((tonumber(buyer.wallets.EGP.held or 0)*100)+0.5)/100
+ buyer._record_version=(tonumber(buyer._record_version or 0)+1)
+ redis.call('SET',KEYS[2],cjson.encode(buyer))
  local sb=seller.earnings
  if type(sb)~='table' then sb={EGP=0,USD=0} end
  local sc=ARGV[6]
@@ -910,7 +922,7 @@ def handle_callback(uid,cid,mid,data):
         return True
     return True
 
-def handle_text(uid,cid,text,message_id=None):
+def handle_text_edits(uid,cid,text,message_id=None):
     state=_state(uid)
     step=state.get("step")
     if step=="market_edit_price":
@@ -933,7 +945,7 @@ def handle_text(uid,cid,text,message_id=None):
         _save(_key("listing:"+str(row["id"])),row)
         _redis().srem(_key("listings:active"),str(row["id"])); _redis().sadd(_key("listings:pending"),str(row["id"]))
         _clear_state(uid); _send(cid,"تم تحديث الوصف وإعادة العرض للمراجعة."); return True
-    return False
+    return handle_text_edits(uid,cid,text,message_id)
 
 def register_routes(app):
     @app.route("/account-market-escrow-release", methods=["GET"])
