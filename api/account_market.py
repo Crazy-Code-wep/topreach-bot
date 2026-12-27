@@ -292,7 +292,7 @@ def start_sell(uid, cid):
         _send(cid, reason, kb)
         return
     rows = [[{"text":f"{p['emoji']} {p['name']}","callback_data":"market_platform:"+p["id"]}] for p in _platforms()]
-    rows.append([{"text":"❌ إلغاء" if _lang(uid)=="en" else "❌ إلغاء","callback_data":"market_cancel"}])
+    rows.append([{"text":"❌ Cancel" if _lang(uid)=="en" else "❌ إلغاء","callback_data":"market_cancel"}])
     _set_state(uid, {"step":"sell_platform","created_at":_now()})
     _send(cid, _t(uid,"اختر المنصة التي تريد عرض الحساب عليها:","Choose the platform for the account you want to sell:"), rows)
 
@@ -314,6 +314,8 @@ def _new_listing(uid, state):
     _send(uid, (f"✅ Your listing #{ident} was submitted for admin review. It will not appear in the store until approved." if _lang(uid)=="en" else f"✅ تم إرسال حسابك للمراجعة بنجاح.\n\nكود العرض: <b>#{ident}</b>\nلن يظهر في المتجر إلا بعد موافقة الإدارة."))
 
 def handle_text(uid, cid, text, message_id=None):
+    if not _private_chat(uid,cid):
+        return False
     state = _state(uid)
     step = state.get("step")
     if not step or not str(step).startswith("market_"):
@@ -379,7 +381,7 @@ def handle_text(uid, cid, text, message_id=None):
         result = submit_dispute(uid, order_id, value)
         _clear_state(uid)
         if result.get("ok"):
-            _send(cid, "⚠️ تم تسجيل البلاغ وإيقاف التسوية التلقائية لحين مراجعة الإدارة.")
+            _send(cid, _t(uid,"⚠️ تم تسجيل البلاغ وإيقاف التسوية التلقائية لحين مراجعة الإدارة.","⚠️ Your dispute was submitted and automatic settlement is paused pending admin review."))
             _notify("⚠️ بلاغ جديد في سوق الحسابات", f"رقم الطلب: <b>#{_esc(order_id)}</b>\nالمشتري: <code>{_esc(uid)}</code>\nالبلاغ: {_esc(value)}","market_admin")
         else:
             _send(cid, _t(uid,"تعذر تسجيل البلاغ: ","Could not submit the dispute: ") + _esc(result.get("code")))
@@ -881,7 +883,7 @@ def handle_callback(uid,cid,mid,data):
         platform=next((p for p in _platforms() if p["id"]==ident),None)
         if not platform: _edit(cid,mid,"المنصة غير متاحة."); return True
         _set_state(uid,{"step":"market_sell_price","platform":platform["id"],"platform_name":platform["name"],"started_at":_now()})
-        _edit(cid,mid,"ابعت السعر الذي تريد بيع الحساب به، بعملة محفظتك.")
+        _edit(cid,mid,_t(uid,"ابعت السعر الذي تريد بيع الحساب به، بعملة محفظتك.","Send the asking price in your wallet currency."))
         return True
     if data=="market_sell_submit":
         state=_state(uid)
