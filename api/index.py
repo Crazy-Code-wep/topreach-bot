@@ -5806,19 +5806,19 @@ def handle(upd):
                 except Exception:
                     cryptography_available = False
                 diag = (
-                    "🔎 <b>TopReach Account Market Diagnostics</b>\\n\\n"
-                    + "Encryption secret present: <code>" + ("YES" if encryption_secret else "NO") + "</code>\\n"
-                    + "Encryption secret length: <code>" + str(len(encryption_secret)) + "</code>\\n"
-                    + "Cryptography package available: <code>" + ("YES" if cryptography_available else "NO") + "</code>\\n"
-                    + "Encryption check: <code>" + ("READY" if account_market.encryption_ready() else "NOT READY") + "</code>\\n"
-                    + "CRON_SECRET present: <code>" + ("YES" if cron_secret else "NO") + "</code>\\n"
-                    + "Settlement check: <code>" + ("READY" if account_market.settlement_ready() else "NOT READY") + "</code>\\n"
-                    + "Payout setting recognized: <code>" + ("YES" if payouts_value in ("1", "true", "yes") else "NO") + "</code>\\n"
-                    + "Payout check: <code>" + ("READY" if account_market.payout_ready() else "NOT READY") + "</code>\\n\\n"
-                    + "VERCEL_ENV: <code>" + esc(os.environ.get("VERCEL_ENV") or "unset") + "</code>\\n"
-                    + "VERCEL_URL: <code>" + esc(os.environ.get("VERCEL_URL") or "unset") + "</code>\\n"
-                    + "GIT_COMMIT: <code>" + esc((os.environ.get("VERCEL_GIT_COMMIT_SHA") or "unset")[:12]) + "</code>\\n"
-                    + "GIT_BRANCH: <code>" + esc(os.environ.get("VERCEL_GIT_COMMIT_REF") or "unset") + "</code>\\n\\n"
+                    "🔎 <b>TopReach Account Market Diagnostics</b>\n\n"
+                    + "Encryption secret present: <code>" + ("YES" if encryption_secret else "NO") + "</code>\n"
+                    + "Encryption secret length: <code>" + str(len(encryption_secret)) + "</code>\n"
+                    + "Cryptography package available: <code>" + ("YES" if cryptography_available else "NO") + "</code>\n"
+                    + "Encryption check: <code>" + ("READY" if account_market.encryption_ready() else "NOT READY") + "</code>\n"
+                    + "CRON_SECRET present: <code>" + ("YES" if cron_secret else "NO") + "</code>\n"
+                    + "Settlement check: <code>" + ("READY" if account_market.settlement_ready() else "NOT READY") + "</code>\n"
+                    + "Payout setting recognized: <code>" + ("YES" if payouts_value in ("1", "true", "yes") else "NO") + "</code>\n"
+                    + "Payout check: <code>" + ("READY" if account_market.payout_ready() else "NOT READY") + "</code>\n\n"
+                    + "VERCEL_ENV: <code>" + esc(os.environ.get("VERCEL_ENV") or "unset") + "</code>\n"
+                    + "VERCEL_URL: <code>" + esc(os.environ.get("VERCEL_URL") or "unset") + "</code>\n"
+                    + "GIT_COMMIT: <code>" + esc((os.environ.get("VERCEL_GIT_COMMIT_SHA") or "unset")[:12]) + "</code>\n"
+                    + "GIT_BRANCH: <code>" + esc(os.environ.get("VERCEL_GIT_COMMIT_REF") or "unset") + "</code>\n\n"
                     + "لم يتم عرض أي قيمة سرية أو تعديل أي إعداد."
                 )
                 send(cid, diag)
