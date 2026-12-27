@@ -2544,6 +2544,11 @@ def submit_smmxserver_order_after_approval(order):
         except Exception as update_exc:
             print("[SUPPLIER_SUBMISSION_STATE_ERROR] {} {}".format(no, type(update_exc).__name__), flush=True)
         print("[SUPPLIER_APPROVAL_SUBMISSION_UNCERTAIN] {} {}".format(no, type(exc).__name__), flush=True)
+        notify_admin_event(
+            "⚠️ تعذر تأكيد إرسال طلب التزويد للمزود",
+            f"رقم الطلب: <b>#{esc(no)}</b>\nالعميل: <code>{esc(uid)}</code>\nالخدمة: {esc(order.get('name') or '')}\nالسبب: <code>{esc(str(exc)[:300])}</code>\nالرصيد ما زال محجوزًا؛ راجع حالة الطلب قبل إعادة المحاولة.",
+            "admin_orders",
+        )
         return {"ok": False, "code": "submission_uncertain", "error": str(exc)[:240]}
 
 
@@ -7611,10 +7616,18 @@ def handle_cb(uid, cid, mid, data):
                 except Exception as update_exc:
                     print("[SUPPLIER_SUBMISSION_STATE_ERROR] {} {}".format(no, type(update_exc).__name__), flush=True)
                 send(cid,f"⏳ تم استلام طلبك #{no}، لكن تعذر تأكيد بدء التنفيذ حاليًا. طلبك قيد المراجعة، ورصيدك ما زال محجوزًا لحين تحديث الحالة.")
-                send(ADMIN_ID,f"⚠️ تعذر تأكيد إرسال الطلب #{no} عبر API.\nالسبب: {esc(str(e)[:300])}\nراجع الطلب في لوحة الأدمن وحالة المورد قبل إعادة الإرسال.")
+                notify_admin_event(
+                    "⚠️ تعذر تأكيد إرسال طلب التزويد للمزود",
+                    f"رقم الطلب: <b>#{esc(no)}</b>\nالعميل: <code>{esc(uid)}</code>\nالخدمة: {esc(provider_display_name(s, user_lang(uid)))}\nالكمية: {esc(st.get('qty'))}\nالسبب: <code>{esc(str(e)[:300])}</code>\nالرصيد ما زال محجوزًا؛ تحقق من حالة الطلب لدى المزود قبل إعادة الإرسال.",
+                    "admin_orders",
+                )
         else:
             if s.get("supplier") == "smmxserver" and service_provider_kind(s) == "unsupported":
-                send(ADMIN_ID, f"⚠️ الخدمة #{esc(s.get('supplier_service_id'))} من نوع {esc(s.get('provider_type'))} غير مدعومة تلقائيًا ببيانات Add Order المتاحة. الطلب محفوظ للتنفيذ اليدوي.")
+                notify_admin_event(
+                    "⚠️ طلب تزويد يحتاج تنفيذًا يدويًا",
+                    f"رقم الطلب: <b>#{esc(no)}</b>\nالعميل: <code>{esc(uid)}</code>\nالخدمة: {esc(provider_display_name(s, user_lang(uid)))}\nكود خدمة المورد: <code>{esc(s.get('supplier_service_id'))}</code>\nنوع الخدمة: <code>{esc(s.get('provider_type'))}</code>",
+                    "admin_orders",
+                )
             # Centralized notify_admin_event() above sends the actionable new-order alert.
     elif data == "cancel_order": clear_state(uid); edit(cid, mid, "❌ اتلغى الطلب.")
 def ai_support_reply(uid, cid, user_text):
@@ -7901,7 +7914,11 @@ def handle_text(uid, cid, text, message_id=None):
             send(cid,f"✅ تم التحقق من تحويل Binance وإضافة {tobj['amount']:.2f} {tobj['currency']} إلى محفظتك.\nرقم الشحن: #{tobj['no']}")
         else:
             send(cid,"⏳ تم التحقق من التحويل وتسجيله، لكن تعذر تحديث المحفظة تلقائيًا. لم نكرر العملية؛ تم إرسالها للمراجعة الإدارية.")
-            send(ADMIN_ID,"⚠️ <b>Binance verified; credit needs review</b>\n"+fmt_full_topup(tobj),[[{"text":"فتح طلبات الشحن","callback_data":"admin_topup"}]])
+            notify_admin_event(
+                "⚠️ تم التحقق من تحويل Binance لكن تعذر إضافة الرصيد تلقائيًا",
+                fmt_full_topup(tobj) + "\nلم يتم تكرار الإضافة؛ يلزم مراجعة الطلب يدويًا.",
+                "admin_topup",
+            )
         return
     if get_state(uid).get("step") == "ai_support":
         ai_support_reply(uid, cid, text)
