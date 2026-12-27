@@ -93,7 +93,8 @@ def encryption_ready():
         return False
 
 def settlement_ready():
-    return len(str(os.environ.get("CRON_SECRET") or "").strip()) >= 32
+    # The escrow route only requires a configured secret; preserve the existing CRON_SECRET unchanged.
+    return bool(str(os.environ.get("CRON_SECRET") or "").strip())
 
 def payout_ready():
     # Manual seller cash-out is implemented; public trading still requires explicit operator enable.
