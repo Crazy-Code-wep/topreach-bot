@@ -829,8 +829,19 @@ def ensure_wallet_schema(user):
             normalized[currency] = round(value, 2)
         user[field] = normalized
     user["wallet_schema_version"] = 1
-    user["wallet_currency"] = "EGP"
-    user["wallet_country_verified"] = False
+    # Wallet schema migration must never erase a previously completed country
+    # verification. Legacy balances remain in the EGP ledger, while the
+    # verified country/currency identity is preserved independently.
+    country_verified = bool(user.get("wallet_country_verified"))
+    country = str(user.get("wallet_country") or "").strip().upper()
+    currency = str(user.get("wallet_currency") or "").strip().upper()
+    if country_verified and country and currency in ("EGP", "USD"):
+        user["wallet_country_verified"] = True
+        user["wallet_country"] = country
+        user["wallet_currency"] = currency
+    else:
+        user["wallet_country_verified"] = False
+        user["wallet_currency"] = "EGP"
     return True
 
 def wallet_balance(user, currency="EGP", bucket="available"):
