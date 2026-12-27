@@ -3336,8 +3336,6 @@ def wallet_topup_methods(uid):
     rows=[[{"text":"🟡 Binance","callback_data":"binance_deposit","style":"primary"}]]
     if is_verified_egyptian(uid):
         rows.append([{"text":"💳 Electronic Wallet" if en else "💳 محفظة إلكترونية","callback_data":"sha7nawy_start","style":"primary"}])
-    else:
-        rows.append([{"text":"🌍 Verify country" if en else "🌍 تحقق من دولة الحساب","callback_data":"wallet_country_verify","style":"primary"}])
     rows.append([{"text":"❌ Cancel" if en else "❌ إلغاء","callback_data":"wallet_cancel_flow","style":"danger"}])
     return rows
 
@@ -6065,10 +6063,9 @@ def handle_cb(uid, cid, mid, data):
         tg("sendMessage", {"chat_id":cid,"text":"🌍 اضغط لفتح التحقق التلقائي، وسيتم تحديد الدولة بمجرد فتح الصفحة.","reply_markup":{"inline_keyboard":[[{"text":"فتح التحقق","web_app":{"url":WALLET_COUNTRY_APP_URL}}]]}})
         return
     if data == "wallet_country_verify":
-        if not WALLET_COUNTRY_APP_URL.startswith("https://"):
-            edit(cid, mid, "⚠️ التحقق التلقائي لم يُفعّل بعد. يلزم ضبط رابط Mini App الآمن في إعدادات النشر.", [[{"text":"⬅ رجوع","callback_data":"menu_topup"}]])
-            return
-        edit(cid, mid, "🌍 <b>التحقق من دولة الحساب</b>\nاضغط الزر لفتح صفحة التحقق الآمنة.", [[{"text":"🌍 تحقق من الدولة","web_app":{"url":WALLET_COUNTRY_APP_URL}}], [{"text":"⬅ رجوع","callback_data":"menu_topup"}]])
+        # Retain compatibility with old inline keyboards without reopening verification.
+        body, keyboard = wallet_topup_screen(uid)
+        edit(cid, mid, body, wallet_topup_methods(uid))
         return
     if data == "ai_support_end":
         clear_state(uid)
