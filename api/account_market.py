@@ -867,7 +867,7 @@ def handle_callback(uid,cid,mid,data):
     if not str(data).startswith("market_"):
         return False
     if (str(data).startswith("market_admin") or str(data) in ("market_sell","market_my_listings","market_my_orders")
-        or str(data).startswith(("market_my_view:","market_buyer_order:","market_edit_","market_remove:","market_buy:","market_buy_confirm:","market_dispute:"))):
+        or str(data)=="market_sell_submit" or str(data).startswith(("market_platform:","market_my_view:","market_buyer_order:","market_edit_","market_remove:","market_buy:","market_buy_confirm:","market_dispute:"))):
         if not _private_chat(uid,cid):
             _edit(cid,mid,_t(uid,"🔒 هذه العملية متاحة في المحادثة الخاصة مع البوت فقط.","🔒 This action is available only in your private chat with the bot."))
             return True
