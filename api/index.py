@@ -718,11 +718,13 @@ def user_currency(uid):
 
 def is_verified_egyptian(uid):
     user = get_user(str(uid))
-    return bool(user.get("wallet_country_verified") and str(user.get("wallet_country") or "").upper() == "EG" and user.get("wallet_currency") == "EGP")
+    # Use the saved country/currency result; a stale boolean must not force
+    # users to repeat country confirmation after an older wallet migration.
+    return bool(str(user.get("wallet_country") or "").upper() == "EG" and user.get("wallet_currency") == "EGP")
 
 def has_verified_wallet_country(uid):
     user = get_user(str(uid))
-    return bool(user.get("wallet_country_verified") and user.get("wallet_country") and user.get("wallet_currency") in ("EGP", "USD"))
+    return bool(user.get("wallet_country") and user.get("wallet_currency") in ("EGP", "USD"))
 
 def egypt_topup_unavailable_text():
     return "وسائل Vodafone Cash وEtisalat Cash متاحة للحسابات المصرية بعد التحقق من الدولة. افتح إعداد الدولة أولًا؛ لن نعرض وسائل دفع محلية لحساب غير موثّق."
@@ -5755,14 +5757,6 @@ def handle(upd):
         if not check_rate(uid, 0.15):
             tg("answerCallbackQuery", {"callback_query_id": q["id"], "text": "لحظة واحدة وجرب تاني", "show_alert": False})
             return
-        if not is_admin(uid) and not has_verified_wallet_country(uid):
-            pending = {"type":"callback","cid":int(cid),"mid":int(mid),"data":str(data)[:180]}
-            udata = get_user(uid)
-            udata["wallet_country_pending_action"] = pending
-            save_user(udata)
-            tg("answerCallbackQuery", {"callback_query_id": q["id"], "text": "Confirm your country once to continue." if user_lang(uid) == "en" else "أكد الدولة مرة واحدة للمتابعة", "show_alert":False})
-            edit(cid, mid, "🌍 <b>One-time country confirmation required</b>\nTap below to open secure verification. Your request will continue automatically after confirmation." if user_lang(uid) == "en" else "🌍 <b>تأكيد الدولة مطلوب مرة واحدة</b>\nاضغط الزر لفتح نافذة التأكيد. بعد النجاح هنكمل طلبك تلقائيًا.", [[{"text":"🌍 Verify country and continue" if user_lang(uid) == "en" else "🌍 تأكيد الدولة والمتابعة","callback_data":"wallet_country_verify"}]])
-            return
         tg("answerCallbackQuery", {"callback_query_id": q["id"]})
         handle_cb(uid, cid, mid, data); return
     if "message" in upd:
@@ -5988,11 +5982,6 @@ def handle(upd):
             clear_state(uid)
             if can_admin(uid): admin_panel(cid)
             else: send(cid, "❌ انت مش أدمن.")
-        elif text in BOTTOM_TEXTS and not is_admin(uid) and not has_verified_wallet_country(uid):
-            udata = get_user(uid)
-            udata["wallet_country_pending_action"] = {"type":"text","cid":int(cid),"text":str(text)[:180]}
-            save_user(udata)
-            tg("sendMessage", {"chat_id":cid,"text":"🌍 <b>تأكيد الدولة مطلوب مرة واحدة</b>\\nاضغط الزر لفتح نافذة التأكيد. بعد النجاح هنكمل طلبك تلقائيًا.","parse_mode":"HTML","reply_markup":{"inline_keyboard":[[{"text":"🌍 تأكيد الدولة والمتابعة","web_app":{"url":WALLET_COUNTRY_APP_URL}}]]}})
         else: handle_text(uid, cid, text, m.get("message_id"))
 def admin_panel(cid):
     clear_state(cid)
@@ -6086,11 +6075,6 @@ def handle_cb(uid, cid, mid, data):
             edit(cid, mid, "⚠️ التحقق التلقائي لم يُفعّل بعد. يلزم ضبط رابط Mini App الآمن في إعدادات النشر.", [[{"text":"⬅ رجوع","callback_data":"menu_topup"}]])
             return
         edit(cid, mid, "🌍 <b>التحقق من دولة الحساب</b>\nاضغط الزر لفتح صفحة التحقق الآمنة.", [[{"text":"🌍 تحقق من الدولة","web_app":{"url":WALLET_COUNTRY_APP_URL}}], [{"text":"⬅ رجوع","callback_data":"menu_topup"}]])
-        return
-    if (not is_admin(uid) and not has_verified_wallet_country(uid)
-            and (data in ("menu_home", "menu_services", "menu_shop", "menu_api", "usrsearch_start")
-                 or data.startswith(("plats_page:", "platp:", "plat:", "sub:", "sub_page:", "subk:", "subp:", "serv:", "servp:", "buy:", "usrsearch_", "api_")))):
-        edit(cid, mid, "🌍 Complete secure verification once to set your account country and wallet currency." if user_lang(uid) == "en" else "🌍 افتح التحقق الآمن مرة واحدة لتحديد دولة حسابك وعملة المحفظة تلقائيًا.", [[{"text":"🌍 Verify country" if user_lang(uid) == "en" else "🌍 تحديد الدولة تلقائيًا","callback_data":"wallet_country_verify"}], [{"text":"⬅ Main menu" if user_lang(uid) == "en" else "⬅ القائمة الرئيسية","callback_data":"menu_topup"}]])
         return
     if data == "ai_support_end":
         clear_state(uid)
@@ -7769,10 +7753,6 @@ def handle_text(uid, cid, text, message_id=None):
         "🛍 متجر الحسابات", "➕ بيع حساب", "📦 حساباتي المعروضة", "💸 أرباحي والسحب",
         "🛍 Account Market", "➕ Sell Account", "📦 My Listings", "💸 Earnings & withdrawals",
     )
-    if not is_admin(uid) and not has_verified_wallet_country(uid) and text in restricted_wallet_menus:
-        clear_state(uid)
-        send(cid, "🌍 لازم نتحقق من دولة حسابك الأول قبل عرض الخدمات أو الرصيد أو استخدام API، علشان نحدد العملة الصحيحة.", [[{"text":"🌍 تحقق من دولة الحساب","callback_data":"wallet_country_verify"}]])
-        return
     if text.startswith("/") or text in BOTTOM_TEXTS:
         clear_state(uid)
         if text.startswith("/admin"):
