@@ -423,7 +423,8 @@ def submit_dispute(uid, order_id, reason):
 local order_raw=redis.call('GET',KEYS[1])
 if not order_raw then return 0 end
 local order=cjson.decode(order_raw)
-if tostring(order.buyer_id or '')~=ARGV[1] or order.escrow_status~='held' or order.dispute_id or tonumber(order.escrow_until or 0)<=tonumber(ARGV[4]) then return 0 end
+local has_dispute=(order.dispute_id~=nil and order.dispute_id~=cjson.null)
+if tostring(order.buyer_id or '')~=ARGV[1] or order.escrow_status~='held' or has_dispute or tonumber(order.escrow_until or 0)<=tonumber(ARGV[4]) then return 0 end
 order.escrow_status='disputed'
 order.dispute_id=ARGV[2]
 redis.call('SET',KEYS[1],cjson.encode(order))
