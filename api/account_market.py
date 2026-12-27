@@ -381,7 +381,7 @@ def handle_text(uid, cid, text, message_id=None):
             return True
         state.update({"description":value,"step":"market_sell_credentials"})
         _set_state(uid,state)
-        _send(cid, _t(uid,"🔐 ابعت بيانات الدخول في رسالة واحدة بصيغة JSON، مثل:\n<code>{\"username\":\"...\",\"password\":\"...\",\"recovery_email\":\"...\",\"two_factor\":\"...\"}</code>\n\nتقدر تضيف حقولًا أخرى حسب نوع الحساب. سيتم تشفير الرسالة فور استلامها ومحاولة حذف رسالتك من المحادثة.","🔐 Send the login details in one JSON message, for example:\n<code>{\"username\":\"...\",\"password\":\"...\",\"recovery_email\":\"...\",\"two_factor\":\"...\"}</code>\n\nAdd any fields required for this platform. The details are encrypted immediately and your message will be deleted where Telegram permits."))
+        _send(cid, _t(uid,"🔐 ابعت بيانات الدخول في رسالة واحدة بشكل عادي، من غير JSON أو أي أكواد.\n\nمثال:\nاسم المستخدم: example@email.com\nكلمة المرور: ********\nبريد الاسترداد: example2@email.com\nرمز التحقق: إن وجد\n\nاكتب البيانات المتاحة لنوع حسابك فقط. سيتم تشفير رسالتك فور استلامها ومحاولة حذفها من المحادثة.","🔐 Send the account login details in one normal message. No JSON or code is needed.\n\nExample:\nUsername: example@email.com\nPassword: ********\nRecovery email: example2@email.com\nTwo-factor code: if applicable\n\nInclude only the details relevant to your account. Your message is encrypted immediately and deletion is attempted."))
         return True
     if step == "market_sell_credentials":
         try:
@@ -392,16 +392,16 @@ def handle_text(uid, cid, text, message_id=None):
         if len(value) > 2500:
             _send(cid, _t(uid,"بيانات الدخول طويلة جدًا. الحد الأقصى 2500 حرف.","Login details are too long. Maximum length is 2500 characters."))
             return True
-        try:
-            credentials = json.loads(value)
-            if not isinstance(credentials, dict) or not credentials:
-                raise ValueError()
-            if not any(str(k).strip().lower() in ("password","pass","كلمة المرور") for k in credentials):
-                raise ValueError()
-            encrypted = _encrypt(credentials)
-        except Exception:
-            _send(cid, _t(uid,"❌ صيغة البيانات غير صحيحة. ابعت كائن JSON صالحًا ويحتوي على كلمة المرور.","❌ Invalid format. Send valid JSON containing a password field."))
+        if not value.strip():
+            _send(cid, _t(uid,"❌ الرسالة فاضية. ابعت بيانات الدخول في رسالة عادية.","❌ The message is empty. Send the login details in a normal message."))
             return True
+        # Accept ordinary human-written text; retain JSON compatibility for older clients.
+        try:
+            parsed = json.loads(value)
+            credentials = parsed if isinstance(parsed, dict) and parsed else {"بيانات الدخول": value.strip()}
+        except Exception:
+            credentials = {"بيانات الدخول": value.strip()}
+        encrypted = _encrypt(credentials)
         state.update({"credentials_enc":encrypted,"step":"market_sell_confirm"})
         _set_state(uid,state)
         platform = next((p["name"] for p in _platforms() if p["id"]==state.get("platform")),state.get("platform"))
