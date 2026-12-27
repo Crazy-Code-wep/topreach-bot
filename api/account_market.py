@@ -1,0 +1,956 @@
+"""TopReach internal account marketplace.
+
+All marketplace records are namespaced separately from the SMM catalog.
+Financial state transitions are performed inside Redis Lua scripts.
+"""
+import os, json, time, re, hashlib, base64
+from decimal import Decimal, ROUND_HALF_UP, InvalidOperation
+
+_CTX = {}
+PREFIX = "topreach:account_market:"
+DEFAULT_PLATFORMS = [
+    {"id":"facebook","name":"Facebook","emoji":"📘"},
+    {"id":"instagram","name":"Instagram","emoji":"📸"},
+    {"id":"tiktok","name":"TikTok","emoji":"🎵"},
+    {"id":"telegram","name":"Telegram","emoji":"✈️"},
+    {"id":"gmail","name":"Gmail","emoji":"📧"},
+]
+
+def configure_market(**kwargs):
+    _CTX.update(kwargs)
+
+def _redis():
+    r = _CTX.get("redis")
+    if not r:
+        raise RuntimeError("Redis is unavailable.")
+    return r
+
+def _key(name):
+    return PREFIX + name
+
+def _load(key, default=None):
+    raw = _redis().get(key)
+    if raw is None:
+        return default
+    if isinstance(raw, bytes):
+        raw = raw.decode("utf-8")
+    try:
+        return json.loads(raw)
+    except Exception:
+        raise RuntimeError("Marketplace record is corrupted.")
+
+def _save(key, value):
+    raw = json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    _redis().set(key, raw)
+    check = _redis().get(key)
+    if isinstance(check, bytes):
+        check = check.decode("utf-8")
+    if check != raw:
+        raise RuntimeError("Marketplace persistence verification failed.")
+
+def _now():
+    return int(time.time())
+
+def _money(value):
+    try:
+        amount = Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValueError("المبلغ غير صالح.")
+    if not amount.is_finite() or amount <= 0 or amount > Decimal("100000000"):
+        raise ValueError("المبلغ يجب أن يكون أكبر من صفر وضمن الحد المسموح.")
+    return amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+def _f2(value):
+    return float(Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+def _encryption():
+    secret = str(os.environ.get("TOPREACH_ENCRYPTION_SECRET") or "").strip()
+    if len(secret) < 32:
+        raise RuntimeError("TOPREACH_ENCRYPTION_SECRET is missing or too short.")
+    try:
+        from cryptography.fernet import Fernet
+    except Exception as exc:
+        raise RuntimeError("Encryption dependency is unavailable.") from exc
+    key = base64.urlsafe_b64encode(hashlib.sha256(secret.encode("utf-8")).digest())
+    return Fernet(key)
+
+def _encrypt(value):
+    raw = json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    return _encryption().encrypt(raw).decode("ascii")
+
+def _decrypt(value):
+    raw = _encryption().decrypt(str(value).encode("ascii"))
+    return json.loads(raw.decode("utf-8"))
+
+def encryption_ready():
+    try:
+        _encryption()
+        return True
+    except Exception:
+        return False
+
+def _send(cid, text, kb=None):
+    return _CTX["send"](cid, text, kb)
+
+def _edit(cid, mid, text, kb=None):
+    return _CTX["edit"](cid, mid, text, kb)
+
+def _notify(title, details, callback="market_admin"):
+    fn = _CTX.get("notify")
+    if fn:
+        return fn(title, details, callback)
+    return False
+
+def _lang(uid):
+    return "en" if _CTX.get("user_lang", lambda x:"ar")(str(uid)) == "en" else "ar"
+
+def _esc(value):
+    return _CTX.get("esc", lambda x:str(x))(value)
+
+def _user(uid):
+    return _CTX["get_user"](str(uid))
+
+def _currency(uid):
+    return _CTX["user_currency"](str(uid))
+
+def _admin(uid):
+    return bool(_CTX.get("is_admin", lambda x:False)(str(uid)))
+
+def _can_admin(uid):
+    return bool(_CTX.get("can_admin", lambda x:False)(str(uid)))
+
+def _verified_egyptian(uid):
+    return bool(_CTX.get("is_verified_egyptian", lambda x:False)(str(uid)))
+
+def _fx():
+    rate = Decimal(str(_CTX.get("currency_fx_rate", lambda:0)() or 0))
+    if not rate.is_finite() or rate <= 0:
+        raise ValueError("سعر صرف USD/EGP غير متاح حاليًا.")
+    return rate
+
+def _platforms():
+    custom = _load(_key("settings"), {})
+    rows = custom.get("platforms") if isinstance(custom, dict) else None
+    rows = rows if isinstance(rows, list) and rows else DEFAULT_PLATFORMS
+    valid = []
+    seen = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        ident = re.sub(r"[^a-z0-9_-]", "", str(row.get("id") or "").lower())[:30]
+        name = str(row.get("name") or "").strip()[:40]
+        if ident and name and ident not in seen:
+            valid.append({"id":ident,"name":name,"emoji":str(row.get("emoji") or "📦")[:8]})
+            seen.add(ident)
+    return valid or DEFAULT_PLATFORMS
+
+def _scope():
+    settings = _load(_key("settings"), {})
+    value = str(settings.get("seller_scope") or "egypt_only")
+    return value if value in ("egypt_only","all") else "egypt_only"
+
+def _commission():
+    settings = _load(_key("settings"), {})
+    try:
+        rate = Decimal(str(settings.get("commission_rate", "10")))
+    except Exception:
+        rate = Decimal("10")
+    if not rate.is_finite() or rate < 0 or rate > 50:
+        return Decimal("10")
+    return rate
+
+def _state(uid):
+    return _load(_key("state:" + str(uid)), {}) or {}
+
+def _set_state(uid, state):
+    _save(_key("state:" + str(uid)), state)
+
+def _clear_state(uid):
+    _redis().delete(_key("state:" + str(uid)))
+
+def _listing(ident):
+    return _load(_key("listing:" + str(ident)))
+
+def _order(ident):
+    return _load(_key("order:" + str(ident)))
+
+def _set_members(name):
+    values = _redis().smembers(_key(name)) or []
+    return [v.decode("utf-8") if isinstance(v, bytes) else str(v) for v in values]
+
+def _cash_display(amount, currency):
+    return f"{_f2(amount):.2f} {currency}"
+
+def _seller_allowed(uid):
+    if not _CTX.get("has_verified_wallet_country", lambda x:False)(str(uid)):
+        return False, "🌍 أكّد دولة حسابك أولًا لتحديد عملة المحفظة." if _lang(uid)=="ar" else "🌍 Verify your country first to set your wallet currency."
+    if _scope() == "egypt_only" and not _verified_egyptian(uid):
+        return False, "⛔ البيع متاح حاليًا للمستخدمين المصريين المؤكدين فقط." if _lang(uid)=="ar" else "⛔ Selling is currently limited to verified Egyptian users."
+    return True, ""
+
+def start_sell(uid, cid):
+    if not encryption_ready():
+        _send(cid, "⚠️ سوق الحسابات غير مفعّل بعد. يلزم إعداد مفتاح التشفير الآمن في Vercel قبل استقبال بيانات الحسابات.")
+        return
+    allowed, reason = _seller_allowed(uid)
+    if not allowed:
+        _send(cid, reason)
+        return
+    rows = [[{"text":f"{p['emoji']} {p['name']}","callback_data":"market_platform:"+p["id"]}] for p in _platforms()]
+    rows.append([{"text":"❌ إلغاء" if _lang(uid)=="en" else "❌ إلغاء","callback_data":"market_cancel"}])
+    _set_state(uid, {"step":"sell_platform","created_at":_now()})
+    _send(cid, "Choose the account platform:" if _lang(uid)=="en" else "اختر المنصة التي تريد عرض الحساب عليها:", rows)
+
+def _new_listing(uid, state):
+    ident = str(_redis().incr(_key("listing_counter")))
+    listing = {
+        "id":ident, "seller_id":str(uid), "platform":state["platform"],
+        "price":_f2(state["price"]), "currency":str(state["currency"]),
+        "description":str(state["description"])[:1000],
+        "credentials_enc":str(state["credentials_enc"]),
+        "status":"pending_review", "created_at":_now(), "updated_at":_now(),
+        "buyer_data_disclosed":False,
+    }
+    _save(_key("listing:"+ident), listing)
+    _redis().sadd(_key("listings:all"), ident)
+    _redis().sadd(_key("listings:pending"), ident)
+    _clear_state(uid)
+    _notify("🛍 عرض حساب جديد للمراجعة", f"كود العرض: <b>#{ident}</b>\nالمنصة: <b>{_esc(listing['platform'])}</b>\nالسعر: <b>{_cash_display(listing['price'],listing['currency'])}</b>\nالبائع: <code>{_esc(uid)}</code>", "market_admin")
+    _send(uid, (f"✅ Your listing #{ident} was submitted for admin review. It will not appear in the store until approved." if _lang(uid)=="en" else f"✅ تم إرسال حسابك للمراجعة بنجاح.\n\nكود العرض: <b>#{ident}</b>\nلن يظهر في المتجر إلا بعد موافقة الإدارة."))
+
+def handle_text(uid, cid, text, message_id=None):
+    state = _state(uid)
+    step = state.get("step")
+    if not step or not str(step).startswith("market_"):
+        return False
+    allowed, reason = _seller_allowed(uid) if step.startswith("market_sell_") else (True, "")
+    if not allowed:
+        _clear_state(uid)
+        _send(cid, reason)
+        return True
+    value = str(text or "").strip()
+    if value.lower() in ("/cancel", "cancel", "إلغاء"):
+        _clear_state(uid)
+        _send(cid, "تم إلغاء العملية." if _lang(uid)=="ar" else "Operation cancelled.")
+        return True
+    if step == "market_sell_price":
+        try:
+            price = _money(value.replace(",",""))
+        except ValueError as exc:
+            _send(cid, str(exc))
+            return True
+        state.update({"price":str(price),"currency":_currency(uid),"step":"market_sell_description"})
+        _set_state(uid,state)
+        _send(cid, "اكتب وصفًا واضحًا للحساب. ممنوع كتابة كلمة المرور أو بيانات الدخول هنا." if _lang(uid)=="ar" else "Write a clear public description. Do not include passwords or login credentials.")
+        return True
+    if step == "market_sell_description":
+        if len(value) < 10 or len(value) > 1000:
+            _send(cid, "الوصف يجب أن يكون من 10 إلى 1000 حرف.")
+            return True
+        state.update({"description":value,"step":"market_sell_credentials"})
+        _set_state(uid,state)
+        _send(cid, "🔐 ابعت بيانات الدخول في رسالة واحدة بصيغة JSON، مثل:\n<code>{\"username\":\"...\",\"password\":\"...\",\"recovery_email\":\"...\",\"two_factor\":\"...\"}</code>\n\nتقدر تضيف حقولًا أخرى حسب نوع الحساب. سيتم تشفير الرسالة فور استلامها وحذف رسالتك من المحادثة.")
+        return True
+    if step == "market_sell_credentials":
+        if len(value) > 6000:
+            _send(cid, "بيانات الدخول طويلة جدًا. الحد الأقصى 6000 حرف.")
+            return True
+        try:
+            credentials = json.loads(value)
+            if not isinstance(credentials, dict) or not credentials:
+                raise ValueError()
+            if not any(str(k).strip().lower() in ("password","pass","كلمة المرور") for k in credentials):
+                raise ValueError()
+            encrypted = _encrypt(credentials)
+        except Exception:
+            _send(cid, "❌ صيغة البيانات غير صحيحة. ابعت كائن JSON صالحًا ويحتوي على كلمة المرور.")
+            return True
+        try:
+            if message_id:
+                _CTX["tg"]("deleteMessage", {"chat_id":cid,"message_id":int(message_id)})
+        except Exception:
+            pass
+        state.update({"credentials_enc":encrypted,"step":"market_sell_confirm"})
+        _set_state(uid,state)
+        platform = next((p["name"] for p in _platforms() if p["id"]==state.get("platform")),state.get("platform"))
+        _send(cid, f"📋 <b>مراجعة العرض</b>\n\nالمنصة: <b>{_esc(platform)}</b>\nالسعر: <b>{_cash_display(state['price'],state['currency'])}</b>\nالوصف: {_esc(state['description'])}\n\n🔒 بيانات الدخول محفوظة مشفرة ولن تظهر في بطاقة المتجر.\nهل تؤكد إرسال العرض للمراجعة؟",
+              [[{"text":"✅ تأكيد الإرسال","callback_data":"market_sell_submit"}],[{"text":"❌ إلغاء","callback_data":"market_cancel"}]])
+        return True
+    if step == "market_dispute_reason":
+        if len(value) < 5 or len(value) > 1200:
+            _send(cid, "اشرح المشكلة في 5 إلى 1200 حرف.")
+            return True
+        order_id = str(state.get("order_id") or "")
+        result = submit_dispute(uid, order_id, value)
+        _clear_state(uid)
+        if result.get("ok"):
+            _send(cid, "⚠️ تم تسجيل البلاغ وإيقاف التسوية التلقائية لحين مراجعة الإدارة.")
+            _notify("⚠️ بلاغ جديد في سوق الحسابات", f"رقم الطلب: <b>#{_esc(order_id)}</b>\nالمشتري: <code>{_esc(uid)}</code>\nالبلاغ: {_esc(value)}","market_admin")
+        else:
+            _send(cid, "تعذر تسجيل البلاغ: " + _esc(result.get("code")))
+        return True
+    if step == "market_admin_commission":
+        if not _admin(uid):
+            _clear_state(uid); _send(cid,"غير مصرح."); return True
+        try:
+            rate = Decimal(value.replace("%",""))
+            if not rate.is_finite() or rate < 0 or rate > 50:
+                raise ValueError()
+        except Exception:
+            _send(cid,"أدخل نسبة من 0 إلى 50.")
+            return True
+        settings = _load(_key("settings"),{})
+        settings["commission_rate"] = str(rate)
+        settings["commission_updated_at"] = _now()
+        settings["commission_updated_by"] = str(uid)
+        _save(_key("settings"),settings)
+        _clear_state(uid)
+        _send(cid,f"✅ تم حفظ عمولة السوق: {rate}%")
+        return True
+    if step == "market_admin_platform":
+        if not _admin(uid):
+            _clear_state(uid); _send(cid,"غير مصرح."); return True
+        name=value[:40]
+        if not name:
+            _send(cid,"اسم المنصة غير صالح."); return True
+        ident=re.sub(r"[^a-z0-9_-]","",name.lower().replace(" ","_"))[:30]
+        if not ident:
+            _send(cid,"استخدم اسمًا إنجليزيًا قصيرًا للمنصة."); return True
+        rows=_platforms()
+        if any(p["id"]==ident for p in rows):
+            _send(cid,"المنصة موجودة بالفعل."); return True
+        rows.append({"id":ident,"name":name,"emoji":"📦"})
+        settings=_load(_key("settings"),{})
+        settings["platforms"]=rows
+        _save(_key("settings"),settings)
+        _clear_state(uid)
+        _send(cid,"✅ تمت إضافة المنصة.")
+        return True
+    return False
+
+def submit_dispute(uid, order_id, reason):
+    order = _order(order_id)
+    if not order or str(order.get("buyer_id")) != str(uid):
+        return {"ok":False,"code":"order_not_found"}
+    if order.get("escrow_status") != "held" or order.get("dispute_id"):
+        return {"ok":False,"code":"not_disputable"}
+    dispute_id = str(_redis().incr(_key("dispute_counter")))
+    dispute = {"id":dispute_id,"order_id":str(order_id),"buyer_id":str(uid),"reason":str(reason)[:1200],
+               "status":"open","created_at":_now()}
+    script = """
+local order_raw=redis.call('GET',KEYS[1])
+if not order_raw then return 0 end
+local order=cjson.decode(order_raw)
+if tostring(order.buyer_id or '')~=ARGV[1] or order.escrow_status~='held' or order.dispute_id then return 0 end
+order.escrow_status='disputed'
+order.dispute_id=ARGV[2]
+redis.call('SET',KEYS[1],cjson.encode(order))
+redis.call('SET',KEYS[2],ARGV[3])
+redis.call('SADD',KEYS[3],ARGV[2])
+return 1
+"""
+    ok = _redis().eval(script, keys=[_key("order:"+str(order_id)),_key("dispute:"+dispute_id),_key("disputes:open")],
+                       args=[str(uid),dispute_id,json.dumps(dispute,ensure_ascii=False,separators=(",",":"))])
+    return {"ok":bool(int(ok or 0)),"dispute_id":dispute_id if int(ok or 0) else None}
+
+def create_purchase(uid, listing_id):
+    if not encryption_ready():
+        return {"ok":False,"code":"encryption_unavailable"}
+    listing = _listing(listing_id)
+    if not listing or listing.get("status") != "active":
+        return {"ok":False,"code":"listing_unavailable"}
+    if str(listing.get("seller_id")) == str(uid):
+        return {"ok":False,"code":"self_purchase"}
+    buyer_currency = _currency(uid)
+    seller_currency = str(listing.get("currency") or "")
+    if buyer_currency not in ("EGP","USD") or seller_currency not in ("EGP","USD"):
+        return {"ok":False,"code":"invalid_currency"}
+    try:
+        seller_amount = _money(listing.get("price"))
+        fx_rate = _fx()
+        if buyer_currency == seller_currency:
+            buyer_amount = seller_amount
+            saved_fx = Decimal("1")
+        elif buyer_currency == "EGP":
+            buyer_amount = (seller_amount * fx_rate).quantize(Decimal("0.01"),rounding=ROUND_HALF_UP)
+            saved_fx = fx_rate
+        else:
+            buyer_amount = (seller_amount / fx_rate).quantize(Decimal("0.01"),rounding=ROUND_HALF_UP)
+            saved_fx = fx_rate
+        commission_rate = _commission()
+        commission = (seller_amount * commission_rate / Decimal("100")).quantize(Decimal("0.01"),rounding=ROUND_HALF_UP)
+        seller_net = seller_amount - commission
+        if buyer_amount <= 0 or seller_net < 0:
+            return {"ok":False,"code":"invalid_amount"}
+        # Verify decryption before any wallet reservation.
+        _decrypt(listing.get("credentials_enc"))
+    except Exception:
+        return {"ok":False,"code":"secure_data_unavailable"}
+    order_id = str(_redis().incr(_key("order_counter")))
+    now = _now()
+    order = {
+        "id":order_id,"listing_id":str(listing_id),"buyer_id":str(uid),"seller_id":str(listing["seller_id"]),
+        "gross_amount":_f2(seller_amount),"buyer_amount":_f2(buyer_amount),"buyer_currency":buyer_currency,
+        "seller_currency":seller_currency,"fx_rate":str(saved_fx),"fx_date":now,
+        "commission_rate":str(commission_rate),"commission_amount":_f2(commission),
+        "seller_net_amount":_f2(seller_net),"status":"paid_held","escrow_status":"held",
+        "escrow_until":now+86400,"created_at":now,"released_at":None,"refunded_at":None,
+        "credentials_delivered":False,"dispute_id":None,
+    }
+    order_json=json.dumps(order,ensure_ascii=False,separators=(",",":"),allow_nan=False)
+    script = r"""
+local user_raw=redis.call('GET',KEYS[1])
+local listing_raw=redis.call('GET',KEYS[2])
+if not user_raw or not listing_raw then return cjson.encode({ok=false,code='record_missing'}) end
+local user=cjson.decode(user_raw)
+local listing=cjson.decode(listing_raw)
+if listing.status~='active' then return cjson.encode({ok=false,code='listing_unavailable'}) end
+if tostring(listing.seller_id or '')==ARGV[1] then return cjson.encode({ok=false,code='self_purchase'}) end
+local order=cjson.decode(ARGV[2])
+if tostring(user.id or '')~=ARGV[1] then return cjson.encode({ok=false,code='user_mismatch'}) end
+if user.wallet_country_verified~=true or tostring(user.wallet_currency or '')~=ARGV[3] then return cjson.encode({ok=false,code='wallet_country_or_currency_unverified'}) end
+if tonumber(user.wallet_schema_version or 0)<1 or type(user.wallets)~='table' then return cjson.encode({ok=false,code='wallet_schema_missing'}) end
+local currency=ARGV[3]
+if currency~='EGP' and currency~='USD' then return cjson.encode({ok=false,code='invalid_currency'}) end
+local bucket=user.wallets[currency]
+if type(bucket)~='table' then return cjson.encode({ok=false,code='wallet_bucket_missing'}) end
+local available=tonumber(bucket.available)
+local held=tonumber(bucket.held or 0)
+local amount=tonumber(order.buyer_amount)
+if not available or not held or not amount or amount<=0 or available+0.000001<amount then
+ return cjson.encode({ok=false,code='insufficient_funds',available=available or 0})
+end
+bucket.available=math.floor((available-amount)*100+0.5)/100
+bucket.held=math.floor((held+amount)*100+0.5)/100
+user.topup=math.floor((tonumber(user.wallets.EGP.available or 0)*100)+0.5)/100
+user.held=math.floor((tonumber(user.wallets.EGP.held or 0)*100)+0.5)/100
+user._record_version=(tonumber(user._record_version or 0)+1)
+listing.status='sold'
+listing.sold_at=tonumber(ARGV[4])
+listing.order_id=order.id
+listing.buyer_data_disclosed=true
+order.listing_platform=listing.platform
+redis.call('SET',KEYS[1],cjson.encode(user))
+redis.call('SET',KEYS[2],cjson.encode(listing))
+redis.call('SET',KEYS[3],cjson.encode(order))
+redis.call('SREM',KEYS[4],listing.id)
+redis.call('SADD',KEYS[5],listing.id)
+redis.call('SADD',KEYS[6],order.id)
+redis.call('SADD',KEYS[7],order.id)
+redis.call('SET',KEYS[8],cjson.encode({order_id=order.id,buyer_reserve=order.buyer_amount,buyer_currency=order.buyer_currency,status='held',created_at=tonumber(ARGV[4])}))
+return cjson.encode({ok=true,order=order,available=bucket.available,held=bucket.held})
+"""
+    raw = _redis().eval(script,
+        keys=[f"topreach:user:{uid}",_key("listing:"+str(listing_id)),_key("order:"+order_id),
+              _key("listings:active"),_key("listings:sold"),_key("orders:all"),_key("orders:held"),_key("ledger:"+order_id)],
+        args=[str(uid),order_json,buyer_currency,str(now)])
+    if isinstance(raw,bytes): raw=raw.decode("utf-8")
+    result=json.loads(raw) if isinstance(raw,str) else raw
+    if not result.get("ok"):
+        return result
+    try:
+        _CTX["refresh_user"](str(uid))
+    except Exception:
+        pass
+    return result
+
+def _release_or_refund(order_id, action, admin_id=None, reason=None):
+    order = _order(order_id)
+    if not order:
+        return {"ok":False,"code":"order_not_found"}
+    if action not in ("release","refund"):
+        return {"ok":False,"code":"invalid_action"}
+    buyer_id=str(order["buyer_id"])
+    seller_id=str(order["seller_id"])
+    buyer_currency=str(order["buyer_currency"])
+    seller_currency=str(order["seller_currency"])
+    buyer_amount=_f2(order["buyer_amount"])
+    seller_net=_f2(order["seller_net_amount"])
+    commission=_f2(order["commission_amount"])
+    now=_now()
+    seller_key=f"topreach:user:{seller_id}"
+    buyer_key=f"topreach:user:{buyer_id}"
+    script = r"""
+local order_raw=redis.call('GET',KEYS[1])
+local buyer_raw=redis.call('GET',KEYS[2])
+local seller_raw=redis.call('GET',KEYS[3])
+if not order_raw or not buyer_raw then return cjson.encode({ok=false,code='record_missing'}) end
+local order=cjson.decode(order_raw)
+local buyer=cjson.decode(buyer_raw)
+local seller=seller_raw and cjson.decode(seller_raw) or nil
+if order.escrow_status~='held' and order.escrow_status~='disputed' then return cjson.encode({ok=false,code='already_settled'}) end
+if ARGV[1]=='release' then
+ if order.escrow_status=='disputed' and ARGV[4]~='admin' then return cjson.encode({ok=false,code='dispute_open'}) end
+ if tonumber(ARGV[7])<tonumber(order.escrow_until or 0) and ARGV[4]~='admin' then return cjson.encode({ok=false,code='escrow_not_due'}) end
+ if not seller then return cjson.encode({ok=false,code='seller_missing'}) end
+ local sb=seller.earnings
+ if type(sb)~='table' then sb={EGP=0,USD=0} end
+ local sc=ARGV[6]
+ local current=tonumber(sb[sc] or 0)
+ local net=tonumber(ARGV[9])
+ if not current or not net or net<0 then return cjson.encode({ok=false,code='invalid_seller_earnings'}) end
+ sb[sc]=math.floor((current+net)*100+0.5)/100
+ seller.earnings=sb
+ seller.account_market_earnings=seller.account_market_earnings or {EGP=0,USD=0}
+ seller.account_market_earnings[sc]=math.floor((tonumber(seller.account_market_earnings[sc] or 0)+net)*100+0.5)/100
+ seller._record_version=(tonumber(seller._record_version or 0)+1)
+ order.escrow_status='released'
+ order.status='released'
+ order.released_at=tonumber(ARGV[7])
+ redis.call('SET',KEYS[3],cjson.encode(seller))
+ redis.call('INCRBY',KEYS[6],math.floor(tonumber(ARGV[10])*100+0.5))
+ redis.call('SET',KEYS[7],cjson.encode({order_id=order.id,buyer_reserve=order.buyer_amount,buyer_currency=order.buyer_currency,seller_net=order.seller_net_amount,seller_currency=order.seller_currency,commission=order.commission_amount,status='released',released_at=tonumber(ARGV[7])}))
+elseif ARGV[1]=='refund' then
+ local bc=ARGV[5]
+ local bucket=buyer.wallets and buyer.wallets[bc]
+ if type(bucket)~='table' then return cjson.encode({ok=false,code='buyer_wallet_missing'}) end
+ local held=tonumber(bucket.held or 0)
+ local available=tonumber(bucket.available or 0)
+ local amount=tonumber(ARGV[8])
+ if not held or not available or held+0.000001<amount then return cjson.encode({ok=false,code='held_balance_mismatch'}) end
+ bucket.held=math.floor(math.max(0,held-amount)*100+0.5)/100
+ bucket.available=math.floor((available+amount)*100+0.5)/100
+ buyer.topup=math.floor((tonumber(buyer.wallets.EGP.available or 0)*100)+0.5)/100
+ buyer.held=math.floor((tonumber(buyer.wallets.EGP.held or 0)*100)+0.5)/100
+ buyer._record_version=(tonumber(buyer._record_version or 0)+1)
+ order.escrow_status='refunded'
+ order.status='refunded'
+ order.refunded_at=tonumber(ARGV[7])
+ order.refund_reason=ARGV[3]
+ redis.call('SET',KEYS[2],cjson.encode(buyer))
+ redis.call('SET',KEYS[7],cjson.encode({order_id=order.id,buyer_refund=order.buyer_amount,buyer_currency=order.buyer_currency,status='refunded',refunded_at=tonumber(ARGV[7])}))
+else
+ return cjson.encode({ok=false,code='invalid_action'})
+end
+order.admin_decision_by=ARGV[2]
+order.admin_decision_reason=ARGV[3]
+redis.call('SET',KEYS[1],cjson.encode(order))
+redis.call('SREM',KEYS[4],order.id)
+redis.call('SREM',KEYS[5],order.id)
+return cjson.encode({ok=true,order=order})
+"""
+    platform_key=_key("platform_commission_cents:"+seller_currency)
+    raw=_redis().eval(script,
+        keys=[_key("order:"+str(order_id)),buyer_key,seller_key,_key("orders:held"),_key("orders:disputed"),platform_key,_key("ledger:"+str(order_id))],
+        args=[action,str(admin_id or ""),str(reason or ""),("admin" if admin_id else "cron"),buyer_currency,seller_currency,str(now),str(buyer_amount),str(seller_net),str(commission)])
+    if isinstance(raw,bytes): raw=raw.decode("utf-8")
+    result=json.loads(raw) if isinstance(raw,str) else raw
+    if result.get("ok"):
+        try:
+            _CTX["refresh_user"](buyer_id)
+            _CTX["refresh_user"](seller_id)
+        except Exception:
+            pass
+    return result
+
+def release_due(limit=100):
+    released=[]
+    for order_id in _set_members("orders:held")[:max(1,min(int(limit),500))]:
+        order=_order(order_id)
+        if not order or order.get("escrow_status")!="held":
+            continue
+        if int(order.get("escrow_until") or 0)>_now():
+            continue
+        result=_release_or_refund(order_id,"release")
+        if result.get("ok"):
+            released.append(order_id)
+            _notify("✅ تم تحرير أرباح بائع من سوق الحسابات",f"رقم الطلب: <b>#{_esc(order_id)}</b>\nصافي مستحق البائع: <b>{_cash_display(order['seller_net_amount'],order['seller_currency'])}</b>","market_admin")
+    return released
+
+def _admin_dashboard(uid,cid):
+    pending=len(_set_members("listings:pending"))
+    active=len(_set_members("listings:active"))
+    sold=len(_set_members("listings:sold"))
+    disputes=len(_set_members("disputes:open"))
+    rate=_commission()
+    settings=_load(_key("settings"),{})
+    scope=_scope()
+    _send(cid,f"🛍 <b>إدارة سوق الحسابات</b>\n\n🕓 قيد المراجعة: {pending}\n🟢 معروض للبيع: {active}\n✅ مباع: {sold}\n⚠️ نزاعات مفتوحة: {disputes}\n\nعمولة المنصة: <b>{rate}%</b>\nنطاق البيع: <b>{'المصريون فقط' if scope=='egypt_only' else 'كل الدول المؤكدة'}</b>",
+          [[{"text":f"📋 مراجعة الحسابات ({pending})","callback_data":"market_admin_pending"}],
+           [{"text":"🛍 الحسابات المعروضة","callback_data":"market_admin_active"}],
+           [{"text":"🧾 طلبات الشراء","callback_data":"market_admin_orders"}],
+           [{"text":f"⚠️ النزاعات ({disputes})","callback_data":"market_admin_disputes"}],
+           [{"text":"⚙️ إعدادات السوق","callback_data":"market_admin_settings"}],
+           [{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}]])
+
+def _market_store(uid,cid):
+    active=_set_members("listings:active")
+    grouped={}
+    for ident in active:
+        row=_listing(ident)
+        if row and row.get("status")=="active":
+            grouped[row.get("platform","other")]=grouped.get(row.get("platform","other"),0)+1
+    rows=[]
+    for p in _platforms():
+        count=grouped.get(p["id"],0)
+        if count:
+            rows.append([{"text":f"{p['emoji']} {p['name']} ({count})","callback_data":"market_browse:"+p["id"]}])
+    rows.append([{"text":"⬅ القائمة الرئيسية" if _lang(uid)=="ar" else "⬅ Main menu","callback_data":"menu_home"}])
+    _send(cid,"🛍 <b>متجر الحسابات</b>\n\nاختر المنصة لعرض الحسابات المتاحة." if _lang(uid)=="ar" else "🛍 <b>Account Marketplace</b>\n\nChoose a platform to browse available accounts.",rows)
+
+def _browse(uid,cid,platform):
+    rows=[]
+    for ident in _set_members("listings:active"):
+        row=_listing(ident)
+        if not row or row.get("status")!="active" or row.get("platform")!=platform:
+            continue
+        try:
+            buyer_cur=_currency(uid)
+            seller_cur=row["currency"]
+            if buyer_cur==seller_cur:
+                shown=Decimal(str(row["price"]))
+            else:
+                rate=_fx()
+                shown=Decimal(str(row["price"]))*rate if buyer_cur=="EGP" else Decimal(str(row["price"]))/rate
+            label=f"#{ident} • {_f2(shown):.2f} {buyer_cur}"
+        except Exception:
+            label=f"#{ident} • {_f2(row['price']):.2f} {seller_cur}"
+        rows.append([{"text":label,"callback_data":"market_view:"+str(ident)}])
+    rows=rows[:40]
+    rows.append([{"text":"⬅ متجر الحسابات","callback_data":"market_store"}])
+    _send(cid,f"🛍 <b>{_esc(platform)}</b>\nاختر حسابًا لعرض التفاصيل:",rows)
+
+def _view_listing(uid,cid,ident):
+    row=_listing(ident)
+    if not row or row.get("status")!="active":
+        _send(cid,"الحساب لم يعد متاحًا للبيع.")
+        return
+    buyer_cur=_currency(uid)
+    seller_cur=row["currency"]
+    try:
+        if buyer_cur==seller_cur: shown=Decimal(str(row["price"]))
+        else:
+            rate=_fx()
+            shown=Decimal(str(row["price"]))*rate if buyer_cur=="EGP" else Decimal(str(row["price"]))/rate
+        amount=_f2(shown)
+    except Exception:
+        _send(cid,"⚠️ سعر الصرف غير متاح حاليًا.")
+        return
+    body=(f"🛍 <b>{_esc(row['platform'])}</b>\nكود الحساب: <code>#{_esc(ident)}</code>\n\n{_esc(row['description'])}\n\n💰 السعر: <b>{_cash_display(amount,buyer_cur)}</b>\n\n🔒 بيانات البائع سرية، وسيتم تسليم بيانات الحساب بعد إتمام الشراء.")
+    _send(cid,body,[[{"text":"🛒 شراء الحساب","callback_data":"market_buy:"+str(ident)}],
+                     [{"text":"⬅ رجوع","callback_data":"market_browse:"+str(row['platform'])}]])
+
+def _seller_listings(uid,cid):
+    ids=_set_members("listings:all")
+    own=[]
+    for ident in ids:
+        row=_listing(ident)
+        if row and str(row.get("seller_id"))==str(uid):
+            own.append(row)
+    own=sorted(own,key=lambda x:int(x.get("created_at") or 0),reverse=True)[:30]
+    rows=[]
+    for row in own:
+        status={"pending_review":"🕓 مراجعة","active":"🟢 للبيع","sold":"✅ مباع","rejected":"❌ مرفوض","removed":"⏹ متوقف"}.get(row.get("status"),row.get("status"))
+        rows.append([{"text":f"#{row['id']} | {status}","callback_data":"market_my_view:"+str(row["id"])}])
+    rows.append([{"text":"⬅ رجوع","callback_data":"menu_home"}])
+    _send(cid,"📦 <b>حساباتي المعروضة</b>\nاختر عرضًا لمتابعة حالته:",rows)
+
+def _admin_listing(uid,cid,mid,ident):
+    if not _admin(uid):
+        _edit(cid,mid,"❌ هذه الشاشة متاحة للأدمن الرئيسي فقط.")
+        return
+    row=_listing(ident)
+    if not row:
+        _edit(cid,mid,"العرض غير موجود.")
+        return
+    try:
+        credentials=_decrypt(row["credentials_enc"])
+        secret="\n".join(f"• <b>{_esc(k)}</b>: <code>{_esc(v)}</code>" for k,v in credentials.items())
+    except Exception:
+        secret="❌ تعذر فك تشفير بيانات الدخول. لا توافق على هذا العرض."
+    body=(f"📋 <b>مراجعة عرض الحساب #{ident}</b>\n\nالمنصة: {_esc(row['platform'])}\nالسعر: {_cash_display(row['price'],row['currency'])}\nالبائع: <code>{_esc(row['seller_id'])}</code>\nالوصف: {_esc(row['description'])}\n\n🔐 <b>بيانات الدخول السرية (للأدمن فقط)</b>\n{secret}")
+    rows=[]
+    if row.get("status")=="pending_review":
+        rows.extend([[{"text":"✅ موافقة ونشر","callback_data":"market_admin_approve:"+str(ident)}],
+                     [{"text":"❌ رفض العرض","callback_data":"market_admin_reject:"+str(ident)}]])
+    rows.append([{"text":"⬅ رجوع","callback_data":"market_admin_pending"}])
+    _edit(cid,mid,body,rows)
+
+def _admin_pending(uid,cid):
+    if not _admin(uid): return
+    rows=[]
+    for ident in _set_members("listings:pending")[:40]:
+        row=_listing(ident)
+        if row and row.get("status")=="pending_review":
+            rows.append([{"text":f"#{ident} | {row.get('platform')} | {_f2(row.get('price')):.2f} {row.get('currency')}","callback_data":"market_admin_review:"+ident}])
+    rows.append([{"text":"⬅ إدارة السوق","callback_data":"market_admin"}])
+    _send(cid,"📋 <b>الحسابات المنتظرة للمراجعة</b>",rows)
+
+def _admin_settings(uid,cid):
+    if not _admin(uid): return
+    scope=_scope()
+    _send(cid,f"⚙️ <b>إعدادات سوق الحسابات</b>\n\nالعمولة الحالية: {_commission()}%\nنطاق البيع: {'المصريون فقط' if scope=='egypt_only' else 'كل الدول المؤكدة'}",
+          [[{"text":"✏️ تعديل العمولة","callback_data":"market_admin_set_commission"}],
+           [{"text":"🌍 السماح لكل الدول" if scope=="egypt_only" else "🇪🇬 المصريون فقط","callback_data":"market_admin_toggle_scope"}],
+           [{"text":"➕ إضافة منصة","callback_data":"market_admin_add_platform"}],
+           [{"text":"⬅ إدارة السوق","callback_data":"market_admin"}]])
+
+def handle_callback(uid,cid,mid,data):
+    if not str(data).startswith("market_"):
+        return False
+    if data=="market_cancel":
+        _clear_state(uid); _edit(cid,mid,"تم إلغاء العملية.",[[{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]]); return True
+    if data.startswith("market_platform:"):
+        allowed,reason=_seller_allowed(uid)
+        if not allowed: _edit(cid,mid,reason); return True
+        ident=data.split(":",1)[1]
+        platform=next((p for p in _platforms() if p["id"]==ident),None)
+        if not platform: _edit(cid,mid,"المنصة غير متاحة."); return True
+        _set_state(uid,{"step":"market_sell_price","platform":platform["id"],"platform_name":platform["name"],"started_at":_now()})
+        _edit(cid,mid,"ابعت السعر الذي تريد بيع الحساب به، بعملة محفظتك.")
+        return True
+    if data=="market_sell_submit":
+        state=_state(uid)
+        if state.get("step")!="market_sell_confirm" or not state.get("credentials_enc"):
+            _edit(cid,mid,"انتهت جلسة إضافة الحساب. ابدأ من جديد."); return True
+        allowed,reason=_seller_allowed(uid)
+        if not allowed: _clear_state(uid); _edit(cid,mid,reason); return True
+        try:
+            _new_listing(uid,state)
+            _edit(cid,mid,"✅ تم إرسال العرض للمراجعة.")
+        except Exception:
+            _edit(cid,mid,"⚠️ تعذر حفظ العرض بأمان. لم يتم نشره. حاول مرة أخرى.")
+        return True
+    if data=="market_store":
+        _market_store(uid,cid); return True
+    if data.startswith("market_browse:"):
+        _browse(uid,cid,data.split(":",1)[1]); return True
+    if data.startswith("market_view:"):
+        _view_listing(uid,cid,data.split(":",1)[1]); return True
+    if data.startswith("market_buy:"):
+        ident=data.split(":",1)[1]
+        row=_listing(ident)
+        if not row or row.get("status")!="active":
+            _edit(cid,mid,"الحساب لم يعد متاحًا."); return True
+        if str(row.get("seller_id"))==str(uid):
+            _edit(cid,mid,"لا يمكنك شراء حسابك الخاص."); return True
+        _edit(cid,mid,f"تأكيد شراء الحساب <b>#{_esc(ident)}</b>؟\nسيتم حجز المبلغ من محفظتك وتسليم بيانات الحساب في محادثتك الخاصة.\nتبدأ فترة الحماية لمدة 24 ساعة بعد الشراء.",
+              [[{"text":"✅ تأكيد الشراء","callback_data":"market_buy_confirm:"+ident}],
+               [{"text":"❌ إلغاء","callback_data":"market_view:"+ident}]])
+        return True
+    if data.startswith("market_buy_confirm:"):
+        ident=data.split(":",1)[1]
+        result=create_purchase(uid,ident)
+        if not result.get("ok"):
+            messages={"insufficient_funds":"رصيدك المتاح غير كافٍ.","listing_unavailable":"الحساب تم بيعه أو لم يعد متاحًا.","self_purchase":"لا يمكنك شراء حسابك الخاص.","secure_data_unavailable":"تعذر التحقق من بيانات الحساب المشفرة؛ لم يتم خصم أي رصيد.","wallet_country_or_currency_unverified":"أكد دولة حسابك أولًا."}
+            _edit(cid,mid,"❌ "+messages.get(result.get("code"),"تعذر إتمام الشراء. لم يتم خصم أي رصيد."))
+            return True
+        order=result["order"]
+        listing=_listing(ident)
+        try:
+            credentials=_decrypt(listing["credentials_enc"])
+            lines="\n".join(f"<b>{_esc(k)}</b>: <code>{_esc(v)}</code>" for k,v in credentials.items())
+            response=_CTX["tg"]("sendMessage",{"chat_id":str(uid),"text":f"✅ <b>تم شراء الحساب #{_esc(ident)}</b>\nرقم الطلب: <b>#{_esc(order['id'])}</b>\n\n🔐 <b>بيانات الحساب</b>\n{lines}\n\n⚠️ غيّر كلمة المرور وبيانات الاسترداد فورًا، وتأكد من تأمين الحساب.\nفترة حماية المشتري تنتهي بعد 24 ساعة.\n\nإذا واجهت مشكلة، استخدم زر الإبلاغ أدناه.","parse_mode":"HTML","reply_markup":{"inline_keyboard":[[{"text":"⚠️ الإبلاغ عن مشكلة","callback_data":"market_dispute:"+str(order["id"])}]]}})
+            payload=response.json() if response is not None else {}
+            delivered=bool(response is not None and response.status_code==200 and payload.get("ok"))
+            if delivered:
+                order["credentials_delivered"]=True
+                _save(_key("order:"+str(order["id"])),order)
+            else:
+                _notify("⚠️ تعذر تسليم بيانات حساب بعد حجز المبلغ",f"طلب الحساب: <b>#{_esc(order['id'])}</b>\nالمشتري: <code>{_esc(uid)}</code>\nيلزم إعادة محاولة التسليم من الإدارة.","market_admin_orders")
+        except Exception:
+            _notify("⚠️ فشل تسليم بيانات حساب بعد حجز المبلغ",f"طلب الحساب: <b>#{_esc(order['id'])}</b>\nالمشتري: <code>{_esc(uid)}</code>\nالمبلغ ما زال محجوزًا.","market_admin_orders")
+        _edit(cid,mid,"✅ تم الشراء وحجز المبلغ. أرسلت بيانات الحساب في رسالة خاصة، وتبدأ فترة الحماية لمدة 24 ساعة.")
+        _notify("🛍 عملية شراء جديدة في سوق الحسابات",f"رقم الطلب: <b>#{_esc(order['id'])}</b>\nالعرض: <b>#{_esc(ident)}</b>\nالمشتري: <code>{_esc(uid)}</code>\nالبائع: <code>{_esc(order['seller_id'])}</code>\nالمبلغ المحجوز: <b>{_cash_display(order['buyer_amount'],order['buyer_currency'])}</b>","market_admin_orders")
+        _send(order["seller_id"],f"🎉 تم بيع حسابك #{_esc(ident)}. صافي مستحقاتك بعد عمولة المنصة: {_cash_display(order['seller_net_amount'],order['seller_currency'])}. سيتم تحريرها بعد انتهاء فترة الحماية.")
+        return True
+    if data=="market_my_listings":
+        _seller_listings(uid,cid); return True
+    if data.startswith("market_my_view:"):
+        ident=data.split(":",1)[1]; row=_listing(ident)
+        if not row or str(row.get("seller_id"))!=str(uid):
+            _edit(cid,mid,"العرض غير موجود."); return True
+        status={"pending_review":"قيد المراجعة","active":"معروض للبيع","sold":"تم البيع","rejected":"مرفوض","removed":"متوقف"}.get(row.get("status"),row.get("status"))
+        body=f"📦 <b>عرض #{ident}</b>\nالمنصة: {_esc(row['platform'])}\nالسعر: {_cash_display(row['price'],row['currency'])}\nالحالة: <b>{status}</b>\n\n{_esc(row['description'])}"
+        rows=[]
+        if row.get("status") in ("active","pending_review","rejected"):
+            rows.append([{"text":"✏️ تعديل السعر","callback_data":"market_edit_price:"+ident}])
+            rows.append([{"text":"✏️ تعديل الوصف","callback_data":"market_edit_desc:"+ident}])
+            rows.append([{"text":"🗑 حذف العرض","callback_data":"market_remove:"+ident}])
+        rows.append([{"text":"⬅ حساباتي","callback_data":"market_my_listings"}])
+        _edit(cid,mid,body,rows); return True
+    if data.startswith(("market_edit_price:","market_edit_desc:")):
+        ident=data.split(":",1)[1]; row=_listing(ident)
+        if not row or str(row.get("seller_id"))!=str(uid) or row.get("status") not in ("active","pending_review","rejected"):
+            _edit(cid,mid,"لا يمكن تعديل هذا العرض."); return True
+        field="price" if data.startswith("market_edit_price:") else "description"
+        _set_state(uid,{"step":"market_edit_"+field,"listing_id":ident})
+        _edit(cid,mid,"ابعت السعر الجديد:" if field=="price" else "ابعت الوصف الجديد:")
+        return True
+    if data.startswith("market_remove:"):
+        ident=data.split(":",1)[1]; row=_listing(ident)
+        if not row or str(row.get("seller_id"))!=str(uid) or row.get("status") not in ("active","pending_review","rejected"):
+            _edit(cid,mid,"لا يمكن حذف هذا العرض."); return True
+        row["status"]="removed"; row["updated_at"]=_now(); _save(_key("listing:"+ident),row)
+        _redis().srem(_key("listings:active"),ident); _redis().srem(_key("listings:pending"),ident)
+        _edit(cid,mid,"✅ تم إيقاف العرض مع الاحتفاظ بالسجل."); return True
+    if data=="market_dispute":
+        _edit(cid,mid,"استخدم زر الإبلاغ الموجود في تفاصيل طلب الشراء."); return True
+    if data.startswith("market_dispute:"):
+        ident=data.split(":",1)[1]; order=_order(ident)
+        if not order or str(order.get("buyer_id"))!=str(uid) or order.get("escrow_status")!="held":
+            _edit(cid,mid,"لا يمكن فتح بلاغ لهذا الطلب."); return True
+        _set_state(uid,{"step":"market_dispute_reason","order_id":ident})
+        _edit(cid,mid,"اشرح المشكلة التي واجهتك في الحساب (من 5 إلى 1200 حرف).")
+        return True
+    if data=="market_admin":
+        if not _admin(uid): _edit(cid,mid,"غير مصرح."); return True
+        _admin_dashboard(uid,cid); return True
+    if data=="market_admin_pending":
+        if not _admin(uid): _edit(cid,mid,"غير مصرح."); return True
+        _admin_pending(uid,cid); return True
+    if data.startswith("market_admin_review:"):
+        _admin_listing(uid,cid,mid,data.split(":",1)[1]); return True
+    if data.startswith("market_admin_approve:"):
+        if not _admin(uid): _edit(cid,mid,"غير مصرح."); return True
+        ident=data.split(":",1)[1]; row=_listing(ident)
+        if not row or row.get("status")!="pending_review":
+            _edit(cid,mid,"العرض لم يعد قيد المراجعة."); return True
+        try: _decrypt(row["credentials_enc"])
+        except Exception: _edit(cid,mid,"❌ بيانات الدخول غير قابلة لفك التشفير. لا يمكن الموافقة."); return True
+        row["status"]="active"; row["approved_at"]=_now(); row["updated_at"]=_now()
+        _save(_key("listing:"+ident),row)
+        _redis().srem(_key("listings:pending"),ident); _redis().sadd(_key("listings:active"),ident)
+        _send(row["seller_id"],f"✅ تمت الموافقة على حسابك #{_esc(ident)} وأصبح ظاهرًا في متجر الحسابات.")
+        _edit(cid,mid,"✅ تمت الموافقة ونشر الحساب.",[[{"text":"⬅ مراجعة الحسابات","callback_data":"market_admin_pending"}]])
+        return True
+    if data.startswith("market_admin_reject:"):
+        if not _admin(uid): _edit(cid,mid,"غير مصرح."); return True
+        ident=data.split(":",1)[1]; row=_listing(ident)
+        if not row or row.get("status")!="pending_review": _edit(cid,mid,"العرض لم يعد قيد المراجعة."); return True
+        row["status"]="rejected"; row["rejected_at"]=_now(); row["updated_at"]=_now()
+        _save(_key("listing:"+ident),row); _redis().srem(_key("listings:pending"),ident)
+        _send(row["seller_id"],f"❌ تم رفض عرض الحساب #{_esc(ident)}. يمكنك مراجعة بيانات العرض وإرساله مرة أخرى.")
+        _edit(cid,mid,"تم رفض العرض.",[[{"text":"⬅ مراجعة الحسابات","callback_data":"market_admin_pending"}]])
+        return True
+    if data=="market_admin_settings":
+        _admin_settings(uid,cid); return True
+    if data=="market_admin_set_commission":
+        if not _admin(uid): _edit(cid,mid,"غير مصرح."); return True
+        _set_state(uid,{"step":"market_admin_commission"})
+        _edit(cid,mid,"ابعت نسبة العمولة الجديدة من 0 إلى 50%.")
+        return True
+    if data=="market_admin_toggle_scope":
+        if not _admin(uid): _edit(cid,mid,"غير مصرح."); return True
+        settings=_load(_key("settings"),{})
+        settings["seller_scope"]="all" if _scope()=="egypt_only" else "egypt_only"
+        settings["scope_updated_at"]=_now(); settings["scope_updated_by"]=str(uid)
+        _save(_key("settings"),settings)
+        _admin_settings(uid,cid); return True
+    if data=="market_admin_add_platform":
+        if not _admin(uid): _edit(cid,mid,"غير مصرح."); return True
+        _set_state(uid,{"step":"market_admin_platform"})
+        _edit(cid,mid,"ابعت اسم المنصة الجديدة بالإنجليزية.")
+        return True
+    if data=="market_admin_active":
+        if not _admin(uid): _edit(cid,mid,"غير مصرح."); return True
+        rows=[]
+        for ident in _set_members("listings:active")[:40]:
+            row=_listing(ident)
+            if row: rows.append([{"text":f"#{ident} | {row.get('platform')} | {row.get('price')} {row.get('currency')}","callback_data":"market_admin_review:"+ident}])
+        rows.append([{"text":"⬅ إدارة السوق","callback_data":"market_admin"}])
+        _send(cid,"🛍 الحسابات المعروضة حاليًا:",rows); return True
+    if data=="market_admin_orders":
+        if not _admin(uid): _edit(cid,mid,"غير مصرح."); return True
+        rows=[]
+        for ident in _set_members("orders:all")[-40:][::-1]:
+            row=_order(ident)
+            if row: rows.append([{"text":f"طلب #{ident} | {row.get('status')} | {row.get('buyer_amount')} {row.get('buyer_currency')}","callback_data":"market_admin_order:"+ident}])
+        rows.append([{"text":"⬅ إدارة السوق","callback_data":"market_admin"}])
+        _send(cid,"🧾 <b>طلبات شراء الحسابات</b>",rows); return True
+    if data.startswith("market_admin_order:"):
+        if not _admin(uid): _edit(cid,mid,"غير مصرح."); return True
+        ident=data.split(":",1)[1]; row=_order(ident)
+        if not row: _edit(cid,mid,"الطلب غير موجود."); return True
+        body=(f"🧾 <b>طلب حساب #{ident}</b>\nالعرض: #{_esc(row['listing_id'])}\nالمشتري: <code>{_esc(row['buyer_id'])}</code>\nالبائع: <code>{_esc(row['seller_id'])}</code>\nالمبلغ المحجوز: {_cash_display(row['buyer_amount'],row['buyer_currency'])}\nصافي البائع: {_cash_display(row['seller_net_amount'],row['seller_currency'])}\nالعمولة: {_cash_display(row['commission_amount'],row['seller_currency'])}\nحالة الحجز: {row['escrow_status']}\nينتهي: {time.strftime('%Y-%m-%d %H:%M:%S',time.gmtime(row['escrow_until']))} UTC\nتسليم البيانات: {'تم' if row.get('credentials_delivered') else 'لم يتم'}")
+        _edit(cid,mid,body,[[{"text":"⬅ طلبات الشراء","callback_data":"market_admin_orders"}]]); return True
+    if data=="market_admin_disputes":
+        if not _admin(uid): _edit(cid,mid,"غير مصرح."); return True
+        rows=[]
+        for ident in _set_members("disputes:open")[:40]:
+            dispute=_load(_key("dispute:"+ident),{})
+            if dispute: rows.append([{"text":f"بلاغ #{ident} | طلب #{dispute.get('order_id')}","callback_data":"market_admin_dispute:"+ident}])
+        rows.append([{"text":"⬅ إدارة السوق","callback_data":"market_admin"}])
+        _send(cid,"⚠️ <b>النزاعات المفتوحة</b>",rows); return True
+    if data.startswith("market_admin_dispute:"):
+        if not _admin(uid): _edit(cid,mid,"غير مصرح."); return True
+        ident=data.split(":",1)[1]; dispute=_load(_key("dispute:"+ident),{})
+        if not dispute: _edit(cid,mid,"البلاغ غير موجود."); return True
+        order=_order(dispute.get("order_id"))
+        body=f"⚠️ <b>بلاغ #{ident}</b>\nطلب: #{_esc(dispute.get('order_id'))}\nالمشتري: <code>{_esc(dispute.get('buyer_id'))}</code>\n\n{_esc(dispute.get('reason'))}"
+        _edit(cid,mid,body,[[{"text":"✅ رفض البلاغ وتحرير الأرباح","callback_data":"market_admin_resolve_release:"+ident}],
+                             [{"text":"↩️ رد المبلغ للمشتري","callback_data":"market_admin_resolve_refund:"+ident}],
+                             [{"text":"⬅ النزاعات","callback_data":"market_admin_disputes"}]])
+        return True
+    if data.startswith(("market_admin_resolve_release:","market_admin_resolve_refund:")):
+        if not _admin(uid): _edit(cid,mid,"غير مصرح."); return True
+        ident=data.split(":",1)[1]; dispute=_load(_key("dispute:"+ident),{})
+        if not dispute or dispute.get("status")!="open": _edit(cid,mid,"البلاغ تمت معالجته بالفعل."); return True
+        action="release" if data.startswith("market_admin_resolve_release:") else "refund"
+        order_id=str(dispute["order_id"])
+        if action=="release":
+            order=_order(order_id)
+            if order and _now()<int(order.get("escrow_until") or 0):
+                # Keep the original protection deadline; the scheduler will release later.
+                order["escrow_status"]="held"; order["dispute_id"]=None
+                _save(_key("order:"+order_id),order)
+                result={"ok":True,"resumed":True}
+            else:
+                result=_release_or_refund(order_id,"release",admin_id=uid,reason="admin_resolved_no_refund")
+        else:
+            result=_release_or_refund(order_id,"refund",admin_id=uid,reason="admin_refund")
+        if result.get("ok"):
+            dispute["status"]="resolved_release" if action=="release" else "resolved_refund"
+            dispute["admin_id"]=str(uid); dispute["resolved_at"]=_now()
+            _save(_key("dispute:"+ident),dispute); _redis().srem(_key("disputes:open"),ident)
+            _edit(cid,mid,"✅ تمت معالجة البلاغ.",[[{"text":"⬅ النزاعات","callback_data":"market_admin_disputes"}]])
+            _notify("تم اتخاذ قرار في نزاع سوق الحسابات",f"البلاغ: #{_esc(ident)}\nالطلب: #{_esc(order_id)}\nالقرار: {action}","market_admin")
+        else:
+            _edit(cid,mid,"⚠️ تعذر تنفيذ القرار المالي. لم يتم تحرير أو رد أي مبلغ.")
+        return True
+    return True
+
+def handle_text(uid,cid,text,message_id=None):
+    state=_state(uid)
+    step=state.get("step")
+    if step=="market_edit_price":
+        try: price=_money(str(text).replace(",",""))
+        except Exception as exc: _send(cid,str(exc)); return True
+        row=_listing(state.get("listing_id"))
+        if not row or str(row.get("seller_id"))!=str(uid) or row.get("status") not in ("active","pending_review","rejected"):
+            _clear_state(uid); _send(cid,"لا يمكن تعديل هذا العرض."); return True
+        row["price"]=_f2(price); row["status"]="pending_review"; row["updated_at"]=_now()
+        _save(_key("listing:"+str(row["id"])),row)
+        _redis().srem(_key("listings:active"),str(row["id"])); _redis().sadd(_key("listings:pending"),str(row["id"]))
+        _clear_state(uid); _send(cid,"تم تحديث السعر وإعادة العرض للمراجعة."); return True
+    if step=="market_edit_description":
+        value=str(text).strip()
+        if len(value)<10 or len(value)>1000: _send(cid,"الوصف يجب أن يكون من 10 إلى 1000 حرف."); return True
+        row=_listing(state.get("listing_id"))
+        if not row or str(row.get("seller_id"))!=str(uid) or row.get("status") not in ("active","pending_review","rejected"):
+            _clear_state(uid); _send(cid,"لا يمكن تعديل هذا العرض."); return True
+        row["description"]=value; row["status"]="pending_review"; row["updated_at"]=_now()
+        _save(_key("listing:"+str(row["id"])),row)
+        _redis().srem(_key("listings:active"),str(row["id"])); _redis().sadd(_key("listings:pending"),str(row["id"]))
+        _clear_state(uid); _send(cid,"تم تحديث الوصف وإعادة العرض للمراجعة."); return True
+    return False
+
+def register_routes(app):
+    @app.route("/account-market-escrow-release", methods=["GET"])
+    def account_market_escrow_release():
+        secret=str(os.environ.get("CRON_SECRET") or "").strip()
+        auth=str(_CTX.get("request_authorization", lambda:"")() or "")
+        if not secret:
+            from flask import jsonify
+            return jsonify({"ok":False,"error":"CRON_SECRET_not_configured"}),503
+        if auth != "Bearer "+secret:
+            from flask import jsonify
+            return jsonify({"ok":False,"error":"unauthorized"}),401
+        try:
+            released=release_due()
+            from flask import jsonify
+            return jsonify({"ok":True,"released":released,"count":len(released)})
+        except Exception as exc:
+            print("[ACCOUNT_MARKET_ESCROW_CRON] "+type(exc).__name__,flush=True)
+            from flask import jsonify
+            return jsonify({"ok":False,"error":"settlement_failed"}),503
