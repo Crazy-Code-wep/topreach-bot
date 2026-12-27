@@ -268,6 +268,9 @@ def _set_members(name):
 def _cash_display(amount, currency):
     return f"{_f2(amount):.2f} {currency}"
 
+def _private_chat(uid,cid):
+    return str(uid)==str(cid)
+
 def _seller_allowed(uid):
     if not _CTX.get("has_verified_wallet_country", lambda x:False)(str(uid)):
         return False, "🌍 أكّد دولة حسابك أولًا لتحديد عملة المحفظة." if _lang(uid)=="ar" else "🌍 Verify your country first to set your wallet currency."
@@ -276,6 +279,9 @@ def _seller_allowed(uid):
     return True, ""
 
 def start_sell(uid, cid):
+    if not _private_chat(uid,cid):
+        _send(cid,_t(uid,"🔒 إضافة الحسابات للبيع متاحة من المحادثة الخاصة مع البوت فقط.","🔒 Account listings can only be submitted in your private chat with the bot."))
+        return
     if not encryption_ready() or not settlement_ready():
         missing = "TOPREACH_ENCRYPTION_SECRET" if not encryption_ready() else "CRON_SECRET"
         _send(cid, _t(uid, f"⚠️ سوق الحسابات غير جاهز لاستقبال العروض. يلزم إعداد المتغير {missing} في Vercel أولًا.", f"⚠️ The account marketplace is not ready yet. Configure {missing} in Vercel before submitting accounts."))
@@ -860,6 +866,11 @@ def _admin_settings(uid,cid):
 def handle_callback(uid,cid,mid,data):
     if not str(data).startswith("market_"):
         return False
+    if (str(data).startswith("market_admin") or str(data) in ("market_sell","market_my_listings","market_my_orders")
+        or str(data).startswith(("market_my_view:","market_buyer_order:","market_edit_","market_remove:","market_buy:","market_buy_confirm:","market_dispute:"))):
+        if not _private_chat(uid,cid):
+            _edit(cid,mid,_t(uid,"🔒 هذه العملية متاحة في المحادثة الخاصة مع البوت فقط.","🔒 This action is available only in your private chat with the bot."))
+            return True
     if data=="market_cancel":
         _clear_state(uid); _edit(cid,mid,"تم إلغاء العملية.",[[{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]]); return True
     if data.startswith("market_platform:"):
