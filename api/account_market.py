@@ -376,7 +376,7 @@ def handle_text(uid, cid, text, message_id=None):
             _send(cid, "⚠️ تم تسجيل البلاغ وإيقاف التسوية التلقائية لحين مراجعة الإدارة.")
             _notify("⚠️ بلاغ جديد في سوق الحسابات", f"رقم الطلب: <b>#{_esc(order_id)}</b>\nالمشتري: <code>{_esc(uid)}</code>\nالبلاغ: {_esc(value)}","market_admin")
         else:
-            _send(cid, "تعذر تسجيل البلاغ: " + _esc(result.get("code")))
+            _send(cid, _t(uid,"تعذر تسجيل البلاغ: ","Could not submit the dispute: ") + _esc(result.get("code")))
         return True
     if step == "market_admin_commission":
         if not _admin(uid):
@@ -679,11 +679,11 @@ return cjson.encode({ok=true,order=order})
             pass
         try:
             if action == "release":
-                _send(buyer_id, f"✅ انتهت فترة حماية طلب الحساب #{_esc(order_id)} وتم تحرير مستحقات البائع.")
-                _send(seller_id, f"💰 تم تحرير صافي أرباحك من طلب الحساب #{_esc(order_id)}: {_cash_display(seller_net,seller_currency)}.")
+                _send(buyer_id, _t(buyer_id,f"✅ انتهت فترة حماية طلب الحساب #{_esc(order_id)} وتم تحرير مستحقات البائع.",f"✅ The 24-hour protection period for order #{_esc(order_id)} has ended and the seller's earnings were released."))
+                _send(seller_id, _t(seller_id,f"💰 تم تحرير صافي أرباحك من طلب الحساب #{_esc(order_id)}: {_cash_display(seller_net,seller_currency)}.",f"💰 Your net earnings for account order #{_esc(order_id)} were released: {_cash_display(seller_net,seller_currency)}."))
             else:
-                _send(buyer_id, f"↩️ تم رد مبلغ طلب الحساب #{_esc(order_id)} إلى محفظتك.")
-                _send(seller_id, f"⚠️ تم رد مبلغ طلب الحساب #{_esc(order_id)} للمشتري بعد مراجعة الإدارة. لم تُضف أرباح لهذه العملية.")
+                _send(buyer_id, _t(buyer_id,f"↩️ تم رد مبلغ طلب الحساب #{_esc(order_id)} إلى محفظتك.",f"↩️ The amount for account order #{_esc(order_id)} was refunded to your wallet."))
+                _send(seller_id, _t(seller_id,f"⚠️ تم رد مبلغ طلب الحساب #{_esc(order_id)} للمشتري بعد مراجعة الإدارة. لم تُضف أرباح لهذه العملية.",f"⚠️ The buyer was refunded for account order #{_esc(order_id)} after admin review. No earnings were added for this sale."))
         except Exception:
             pass
     return result
@@ -943,7 +943,8 @@ def handle_callback(uid,cid,mid,data):
         ident=data.split(":",1)[1]; row=_order(ident)
         if not row or str(row.get("buyer_id"))!=str(uid):
             _edit(cid,mid,"الطلب غير موجود."); return True
-        body=f"🧾 <b>طلب الحساب #{ident}</b>\nالمبلغ: {_cash_display(row['buyer_amount'],row['buyer_currency'])}\nحالة الحجز: {row['escrow_status']}\nوقت انتهاء الحماية: {time.strftime('%Y-%m-%d %H:%M:%S',time.gmtime(row['escrow_until']))} UTC"
+        body=_t(uid,f"🧾 <b>طلب الحساب #{ident}</b>\nالمبلغ: {_cash_display(row['buyer_amount'],row['buyer_currency'])}\nحالة الحجز: {row['escrow_status']}\nوقت انتهاء الحماية: {time.strftime('%Y-%m-%d %H:%M:%S',time.gmtime(row['escrow_until']))} UTC",
+                     f"🧾 <b>Account order #{ident}</b>\nAmount: {_cash_display(row['buyer_amount'],row['buyer_currency'])}\nEscrow status: {row['escrow_status']}\nProtection ends: {time.strftime('%Y-%m-%d %H:%M:%S',time.gmtime(row['escrow_until']))} UTC")
         rows=[]
         if row.get("escrow_status")=="held" and _now()<int(row.get("escrow_until") or 0):
             rows.append([{"text":"⚠️ الإبلاغ عن مشكلة","callback_data":"market_dispute:"+ident}])
