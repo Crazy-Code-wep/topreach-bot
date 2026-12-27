@@ -5792,6 +5792,37 @@ def handle(upd):
             else:
                 send(cid,"وصلت الصورة. لرفع إثبات Binance، ابدأ طلب الشحن أولًا من زر شحن الرصيد.")
             return
+        if text.strip() == "/marketcheck":
+            if not is_admin(uid):
+                send(cid, "❌ الأمر ده متاح للأدمن الرئيسي فقط.")
+            else:
+                # Admin-only marketplace diagnostics. Never expose secret values.
+                encryption_secret = str(os.environ.get("TOPREACH_ENCRYPTION_SECRET") or "").strip()
+                cron_secret = str(os.environ.get("CRON_SECRET") or "").strip()
+                payouts_value = str(os.environ.get("ACCOUNT_MARKET_PAYOUTS_ENABLED") or "").strip().lower()
+                try:
+                    import importlib.util
+                    cryptography_available = importlib.util.find_spec("cryptography") is not None
+                except Exception:
+                    cryptography_available = False
+                diag = (
+                    "🔎 <b>TopReach Account Market Diagnostics</b>\\n\\n"
+                    + "Encryption secret present: <code>" + ("YES" if encryption_secret else "NO") + "</code>\\n"
+                    + "Encryption secret length: <code>" + str(len(encryption_secret)) + "</code>\\n"
+                    + "Cryptography package available: <code>" + ("YES" if cryptography_available else "NO") + "</code>\\n"
+                    + "Encryption check: <code>" + ("READY" if account_market.encryption_ready() else "NOT READY") + "</code>\\n"
+                    + "CRON_SECRET present: <code>" + ("YES" if cron_secret else "NO") + "</code>\\n"
+                    + "Settlement check: <code>" + ("READY" if account_market.settlement_ready() else "NOT READY") + "</code>\\n"
+                    + "Payout setting recognized: <code>" + ("YES" if payouts_value in ("1", "true", "yes") else "NO") + "</code>\\n"
+                    + "Payout check: <code>" + ("READY" if account_market.payout_ready() else "NOT READY") + "</code>\\n\\n"
+                    + "VERCEL_ENV: <code>" + esc(os.environ.get("VERCEL_ENV") or "unset") + "</code>\\n"
+                    + "VERCEL_URL: <code>" + esc(os.environ.get("VERCEL_URL") or "unset") + "</code>\\n"
+                    + "GIT_COMMIT: <code>" + esc((os.environ.get("VERCEL_GIT_COMMIT_SHA") or "unset")[:12]) + "</code>\\n"
+                    + "GIT_BRANCH: <code>" + esc(os.environ.get("VERCEL_GIT_COMMIT_REF") or "unset") + "</code>\\n\\n"
+                    + "لم يتم عرض أي قيمة سرية أو تعديل أي إعداد."
+                )
+                send(cid, diag)
+            return
         if text.strip() == "/netcheck":
             if not is_admin(uid):
                 send(cid, "❌ الأمر ده متاح للأدمن الرئيسي فقط.")
