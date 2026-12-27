@@ -95,6 +95,12 @@ def _send(cid, text, kb=None):
 def _edit(cid, mid, text, kb=None):
     return _CTX["edit"](cid, mid, text, kb)
 
+def _edit_raw(cid, mid, text, kb=None):
+    data={"chat_id":cid,"message_id":mid,"text":text,"parse_mode":"HTML","_skip_localization":True}
+    if kb is not None:
+        data["reply_markup"]={"inline_keyboard":kb}
+    return _CTX["tg"]("editMessageText",data)
+
 def _notify(title, details, callback="market_admin"):
     fn = _CTX.get("notify")
     if fn:
@@ -163,7 +169,13 @@ def _state(uid):
     return _load(_key("state:" + str(uid)), {}) or {}
 
 def _set_state(uid, state):
-    _save(_key("state:" + str(uid)), state)
+    raw = json.dumps(state, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    _redis().set(_key("state:" + str(uid)), raw, ex=86400)
+    check = _redis().get(_key("state:" + str(uid)))
+    if isinstance(check, bytes):
+        check = check.decode("utf-8")
+    if check != raw:
+        raise RuntimeError("Marketplace state persistence verification failed.")
 
 def _clear_state(uid):
     _redis().delete(_key("state:" + str(uid)))
@@ -695,7 +707,7 @@ def _admin_listing(uid,cid,mid,ident):
         rows.extend([[{"text":"✅ موافقة ونشر","callback_data":"market_admin_approve:"+str(ident)}],
                      [{"text":"❌ رفض العرض","callback_data":"market_admin_reject:"+str(ident)}]])
     rows.append([{"text":"⬅ رجوع","callback_data":"market_admin_pending"}])
-    _edit(cid,mid,body,rows)
+    _edit_raw(cid,mid,body,rows)
 
 def _admin_pending(uid,cid):
     if not _admin(uid): return
