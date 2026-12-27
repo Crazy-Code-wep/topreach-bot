@@ -347,9 +347,10 @@ order.dispute_id=ARGV[2]
 redis.call('SET',KEYS[1],cjson.encode(order))
 redis.call('SET',KEYS[2],ARGV[3])
 redis.call('SADD',KEYS[3],ARGV[2])
+redis.call('SADD',KEYS[4],order.id)
 return 1
 """
-    ok = _redis().eval(script, keys=[_key("order:"+str(order_id)),_key("dispute:"+dispute_id),_key("disputes:open")],
+    ok = _redis().eval(script, keys=[_key("order:"+str(order_id)),_key("dispute:"+dispute_id),_key("disputes:open"),_key("orders:disputed")],
                        args=[str(uid),dispute_id,json.dumps(dispute,ensure_ascii=False,separators=(",",":"))])
     return {"ok":bool(int(ok or 0)),"dispute_id":dispute_id if int(ok or 0) else None}
 
@@ -408,6 +409,7 @@ if listing.status~='active' then return cjson.encode({ok=false,code='listing_una
 if tostring(listing.seller_id or '')==ARGV[1] then return cjson.encode({ok=false,code='self_purchase'}) end
 local order=cjson.decode(ARGV[2])
 if tostring(user.id or '')~=ARGV[1] then return cjson.encode({ok=false,code='user_mismatch'}) end
+if tostring(listing.seller_id or '')~=tostring(order.seller_id or '') or tostring(listing.currency or '')~=tostring(order.seller_currency or '') or math.abs((tonumber(listing.price) or 0)-(tonumber(order.gross_amount) or 0))>0.000001 then return cjson.encode({ok=false,code='listing_changed'}) end
 if user.wallet_country_verified~=true or tostring(user.wallet_currency or '')~=ARGV[3] then return cjson.encode({ok=false,code='wallet_country_or_currency_unverified'}) end
 if tonumber(user.wallet_schema_version or 0)<1 or type(user.wallets)~='table' then return cjson.encode({ok=false,code='wallet_schema_missing'}) end
 local currency=ARGV[3]
@@ -553,11 +555,17 @@ return cjson.encode({ok=true,order=order})
             _CTX["refresh_user"](seller_id)
         except Exception:
             pass
+        if action == "release":
+            _send(buyer_id, f"✅ انتهت فترة حماية طلب الحساب #{_esc(order_id)} وتم تحرير مستحقات البائع.")
+            _send(seller_id, f"💰 تم تحرير صافي أرباحك من طلب الحساب #{_esc(order_id)}: {_cash_display(seller_net,seller_currency)}.")
+        else:
+            _send(buyer_id, f"↩️ تم رد مبلغ طلب الحساب #{_esc(order_id)} إلى محفظتك.")
+            _send(seller_id, f"⚠️ تم رد مبلغ طلب الحساب #{_esc(order_id)} للمشتري بعد مراجعة الإدارة. لم تُضف أرباح لهذه العملية.")
     return result
 
-def release_due(limit=100):
+def release_due(limit=500):
     released=[]
-    for order_id in _set_members("orders:held")[:max(1,min(int(limit),500))]:
+    for order_id in _set_members("orders:held"):
         order=_order(order_id)
         if not order or order.get("escrow_status")!="held":
             continue
@@ -723,6 +731,8 @@ def handle_callback(uid,cid,mid,data):
         except Exception:
             _edit(cid,mid,"⚠️ تعذر حفظ العرض بأمان. لم يتم نشره. حاول مرة أخرى.")
         return True
+    if data=="market_sell":
+        start_sell(uid,cid); return True
     if data=="market_store":
         _market_store(uid,cid); return True
     if data.startswith("market_browse:"):
@@ -875,7 +885,28 @@ def handle_callback(uid,cid,mid,data):
         ident=data.split(":",1)[1]; row=_order(ident)
         if not row: _edit(cid,mid,"الطلب غير موجود."); return True
         body=(f"🧾 <b>طلب حساب #{ident}</b>\nالعرض: #{_esc(row['listing_id'])}\nالمشتري: <code>{_esc(row['buyer_id'])}</code>\nالبائع: <code>{_esc(row['seller_id'])}</code>\nالمبلغ المحجوز: {_cash_display(row['buyer_amount'],row['buyer_currency'])}\nصافي البائع: {_cash_display(row['seller_net_amount'],row['seller_currency'])}\nالعمولة: {_cash_display(row['commission_amount'],row['seller_currency'])}\nحالة الحجز: {row['escrow_status']}\nينتهي: {time.strftime('%Y-%m-%d %H:%M:%S',time.gmtime(row['escrow_until']))} UTC\nتسليم البيانات: {'تم' if row.get('credentials_delivered') else 'لم يتم'}")
-        _edit(cid,mid,body,[[{"text":"⬅ طلبات الشراء","callback_data":"market_admin_orders"}]]); return True
+        rows=[[{"text":"⬅ طلبات الشراء","callback_data":"market_admin_orders"}]]
+        if not row.get("credentials_delivered"):
+            rows.insert(0,[{"text":"🔐 إعادة إرسال بيانات الحساب للمشتري","callback_data":"market_admin_retry_delivery:"+ident}])
+        _edit(cid,mid,body,rows); return True
+    if data.startswith("market_admin_retry_delivery:"):
+        if not _admin(uid): _edit(cid,mid,"غير مصرح."); return True
+        ident=data.split(":",1)[1]; order=_order(ident); listing=_listing(order.get("listing_id")) if order else None
+        if not order or not listing or str(order.get("buyer_id"))=="":
+            _edit(cid,mid,"تعذر العثور على الطلب أو العرض."); return True
+        try:
+            credentials=_decrypt(listing["credentials_enc"])
+            lines="\n".join(f"<b>{_esc(k)}</b>: <code>{_esc(v)}</code>" for k,v in credentials.items())
+            response=_CTX["tg"]("sendMessage",{"chat_id":str(order["buyer_id"]),"text":f"🔐 <b>بيانات الحساب للطلب #{_esc(ident)}</b>\n{lines}\n\nغيّر كلمة المرور وبيانات الاسترداد فورًا.","parse_mode":"HTML","_skip_localization":True})
+            payload=response.json() if response is not None else {}
+            if not (response is not None and response.status_code==200 and payload.get("ok")):
+                raise RuntimeError("Telegram delivery failed")
+            order["credentials_delivered"]=True; order["credentials_redelivered_at"]=_now()
+            _save(_key("order:"+ident),order)
+            _edit(cid,mid,"✅ تم إرسال بيانات الحساب للمشتري بنجاح.",[[{"text":"⬅ الطلب","callback_data":"market_admin_order:"+ident}]])
+        except Exception:
+            _edit(cid,mid,"❌ فشل إعادة إرسال البيانات. لم يتغير الحجز المالي.",[[{"text":"⬅ الطلب","callback_data":"market_admin_order:"+ident}]])
+        return True
     if data=="market_admin_disputes":
         if not _admin(uid): _edit(cid,mid,"غير مصرح."); return True
         rows=[]
@@ -914,7 +945,7 @@ def handle_callback(uid,cid,mid,data):
         if result.get("ok"):
             dispute["status"]="resolved_release" if action=="release" else "resolved_refund"
             dispute["admin_id"]=str(uid); dispute["resolved_at"]=_now()
-            _save(_key("dispute:"+ident),dispute); _redis().srem(_key("disputes:open"),ident)
+            _save(_key("dispute:"+ident),dispute); _redis().srem(_key("disputes:open"),ident); _redis().srem(_key("orders:disputed"),order_id)
             _edit(cid,mid,"✅ تمت معالجة البلاغ.",[[{"text":"⬅ النزاعات","callback_data":"market_admin_disputes"}]])
             _notify("تم اتخاذ قرار في نزاع سوق الحسابات",f"البلاغ: #{_esc(ident)}\nالطلب: #{_esc(order_id)}\nالقرار: {action}","market_admin")
         else:
