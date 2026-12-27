@@ -956,6 +956,7 @@ def _admin_dashboard(uid,cid):
            [{"text":f"✅ الحسابات المباعة ({sold})","callback_data":"market_admin_sold"}],
            [{"text":"🧾 طلبات الشراء","callback_data":"market_admin_orders"}],
            [{"text":f"⚠️ النزاعات ({disputes})","callback_data":"market_admin_disputes"}],
+           [{"text":f"💸 طلبات سحب الأرباح ({pending_payouts})","callback_data":"market_admin_payouts"}],
            [{"text":"⚙️ إعدادات السوق","callback_data":"market_admin_settings"}],
            [{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}]])
 
