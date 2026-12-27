@@ -503,7 +503,7 @@ local order=cjson.decode(ARGV[2])
 if tostring(user.id or '')~=ARGV[1] then return cjson.encode({ok=false,code='user_mismatch'}) end
 if tostring(listing.seller_id or '')~=tostring(order.seller_id or '') or tostring(listing.currency or '')~=tostring(order.seller_currency or '') or math.abs((tonumber(listing.price) or 0)-(tonumber(order.gross_amount) or 0))>0.000001 then return cjson.encode({ok=false,code='listing_changed'}) end
 if user.wallet_country_verified~=true or tostring(user.wallet_currency or '')~=ARGV[3] then return cjson.encode({ok=false,code='wallet_country_or_currency_unverified'}) end
-if tonumber(user.wallet_schema_version or 0)<1 or type(user.wallets)~='table' then return cjson.encode({ok=false,code='wallet_schema_missing'}) end
+if tonumber(user.wallet_schema_version or 0)<1 or type(user.wallets)~='table' or type(user.wallets.EGP)~='table' then return cjson.encode({ok=false,code='wallet_schema_missing'}) end
 local currency=ARGV[3]
 if currency~='EGP' and currency~='USD' then return cjson.encode({ok=false,code='invalid_currency'}) end
 local bucket=user.wallets[currency]
@@ -628,6 +628,7 @@ if ARGV[1]=='release' then
  redis.call('SET',KEYS[7],cjson.encode({event='escrow_release',order_id=order.id,buyer_id=order.buyer_id,seller_id=order.seller_id,buyer_reserve_released=order.buyer_amount,buyer_currency=order.buyer_currency,seller_net=order.seller_net_amount,seller_currency=order.seller_currency,commission=order.commission_amount,commission_currency=order.seller_currency,status='released',created_at=tonumber(ARGV[7])}))
  redis.call('SADD',KEYS[9],order.id..':release')
 elseif ARGV[1]=='refund' then
+ if type(buyer.wallets)~='table' or type(buyer.wallets.EGP)~='table' then return cjson.encode({ok=false,code='buyer_wallet_corrupt'}) end
  local bc=ARGV[5]
  local bucket=buyer.wallets and buyer.wallets[bc]
  if type(bucket)~='table' then return cjson.encode({ok=false,code='buyer_wallet_missing'}) end
