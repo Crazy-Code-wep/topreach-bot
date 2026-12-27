@@ -346,7 +346,7 @@ def handle_text(uid, cid, text, message_id=None):
     if step == "market_payout_details":
         if len(value)<8 or len(value)>500:
             _send(cid,_t(uid,"بيانات الاستلام يجب أن تكون من 8 إلى 500 حرف.","Payout details must be 8 to 500 characters.")); return True
-        result=_payout_request(uid,state.get("amount"),value); _clear_state(uid)
+        result=_payout_request(uid,state.get("amount"),value,state.get("currency")); _clear_state(uid)
         if result.get("ok"):
             _send(cid,_t(uid,f"✅ تم تسجيل طلب السحب #{_esc(result["payout"]["id"])} وحجز المبلغ من رصيد الأرباح. سيتم إشعارك بعد مراجعة الإدارة.",f"✅ Withdrawal request #{_esc(result["payout"]["id"])} was submitted and the amount reserved from earnings. You will be notified after admin review."))
         else:
@@ -776,10 +776,12 @@ def release_due(limit=500):
     return released
 
 
-def _payout_request(uid, amount, details):
+def _payout_request(uid, amount, details, requested_currency=None):
     if not encryption_ready():
         return {"ok":False,"code":"encryption_unavailable"}
     currency = _currency(uid)
+    if requested_currency and str(requested_currency) != currency:
+        return {"ok":False,"code":"currency_changed"}
     if currency not in ("EGP", "USD"):
         return {"ok":False,"code":"invalid_currency"}
     try:
@@ -1325,12 +1327,17 @@ def handle_callback(uid,cid,mid,data):
         if not _admin(uid): _edit(cid,mid,"غير مصرح."); return True
         ident=data.split(":",1)[1]; row=_load(_key("payout:"+ident),{})
         if not row: _edit(cid,mid,"طلب السحب غير موجود."); return True
+        payout_details_ok=True
         try: payout_details=_decrypt(row["details_enc"]).get("details","") if row.get("details_enc") else row.get("details","")
-        except Exception: payout_details="تعذر فك تشفير بيانات الاستلام؛ لا تنفذ التحويل."
+        except Exception:
+            payout_details_ok=False
+            payout_details="تعذر فك تشفير بيانات الاستلام؛ لا تنفذ التحويل."
         body=f"💸 <b>طلب سحب أرباح #{_esc(ident)}</b>\nالبائع: <code>{_esc(row['seller_id'])}</code>\nالمبلغ: <b>{_cash_display(row['amount'],row['currency'])}</b>\nبيانات الاستلام: {_esc(payout_details)}\nالحالة: <b>{_esc(row['status'])}</b>\n\nأكد الصرف فقط بعد تحويل المبلغ فعليًا."
         rows=[]
         if row.get("status")=="pending":
-            rows.extend([[{"text":"✅ تم التحويل والصرف","callback_data":"market_admin_payout_paid:"+ident}],[{"text":"↩️ رفض وإرجاع الرصيد","callback_data":"market_admin_payout_reject:"+ident}]])
+            if payout_details_ok:
+                rows.append([{"text":"✅ تم التحويل والصرف","callback_data":"market_admin_payout_paid:"+ident}])
+            rows.append([{"text":"↩️ رفض وإرجاع الرصيد","callback_data":"market_admin_payout_reject:"+ident}])
         rows.append([{"text":"⬅ طلبات السحب","callback_data":"market_admin_payouts"}])
         _edit(cid,mid,body,rows); return True
     if data.startswith(("market_admin_payout_paid:","market_admin_payout_reject:")):
