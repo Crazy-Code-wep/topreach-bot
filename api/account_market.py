@@ -725,6 +725,7 @@ def _admin_dashboard(uid,cid):
     security_state=("جاهز" if encryption_ready() else "مفتاح التشفير غير مضبوط")
     scheduler_state=("جاهز" if settlement_ready() else "CRON_SECRET غير مضبوط")
     sales={"EGP":Decimal("0"),"USD":Decimal("0")}
+    settled_sales={"EGP":Decimal("0"),"USD":Decimal("0")}
     commissions={"EGP":Decimal("0"),"USD":Decimal("0")}
     seller_nets={"EGP":Decimal("0"),"USD":Decimal("0")}
     released=0
@@ -733,12 +734,14 @@ def _admin_dashboard(uid,cid):
         if not order:
             continue
         currency=str(order.get("seller_currency") or "")
-        if currency in sales and order.get("status")=="released":
+        if currency in sales and order.get("status") in ("paid_held","released"):
             sales[currency]+=Decimal(str(order.get("gross_amount") or 0))
+        if currency in settled_sales and order.get("status")=="released":
+            settled_sales[currency]+=Decimal(str(order.get("gross_amount") or 0))
             commissions[currency]+=Decimal(str(order.get("commission_amount") or 0))
             seller_nets[currency]+=Decimal(str(order.get("seller_net_amount") or 0))
             released+=1
-    _send(cid,f"🛍 <b>إدارة سوق الحسابات</b>\n\n🕓 قيد المراجعة: {pending}\n🟢 معروض للبيع: {active}\n✅ مباع: {sold}\n⚠️ نزاعات مفتوحة: {disputes}\n⏳ طلبات بانتظار التسوية: {pending_orders}\n\n💰 المبيعات المسوّاة: {released}\nEGP: {_f2(sales['EGP']):.2f} | عمولة: {_f2(commissions['EGP']):.2f} | صافي البائعين: {_f2(seller_nets['EGP']):.2f}\nUSD: {_f2(sales['USD']):.2f} | عمولة: {_f2(commissions['USD']):.2f} | صافي البائعين: {_f2(seller_nets['USD']):.2f}\n\n🔐 التشفير: <b>{security_state}</b>\n⏱️ التسوية المجدولة: <b>{scheduler_state}</b>\n⚠️ سحب أرباح البائعين: يحتاج ربط مسار سحب؛ لا يوجد سحب نقدي حاليًا في TopReach.\n\nعمولة المنصة: <b>{rate}%</b>\nنطاق البيع: <b>{'المصريون فقط' if scope=='egypt_only' else 'كل الدول المؤكدة'}</b>",
+    _send(cid,f"🛍 <b>إدارة سوق الحسابات</b>\n\n🕓 قيد المراجعة: {pending}\n🟢 معروض للبيع: {active}\n✅ مباع: {sold}\n⚠️ نزاعات مفتوحة: {disputes}\n⏳ طلبات بانتظار التسوية: {pending_orders}\n\n💰 إجمالي المبيعات: EGP {_f2(sales['EGP']):.2f} | USD {_f2(sales['USD']):.2f}\nالمبيعات المسوّاة: {released}\nEGP المسوّى: {_f2(settled_sales['EGP']):.2f} | عمولة: {_f2(commissions['EGP']):.2f} | صافي البائعين: {_f2(seller_nets['EGP']):.2f}\nUSD المسوّى: {_f2(settled_sales['USD']):.2f} | عمولة: {_f2(commissions['USD']):.2f} | صافي البائعين: {_f2(seller_nets['USD']):.2f}\n\n🔐 التشفير: <b>{security_state}</b>\n⏱️ التسوية المجدولة: <b>{scheduler_state}</b>\n⚠️ سحب أرباح البائعين: يحتاج ربط مسار سحب؛ لا يوجد سحب نقدي حاليًا في TopReach.\n\nعمولة المنصة: <b>{rate}%</b>\nنطاق البيع: <b>{'المصريون فقط' if scope=='egypt_only' else 'كل الدول المؤكدة'}</b>",
           [[{"text":f"📋 مراجعة الحسابات ({pending})","callback_data":"market_admin_pending"}],
            [{"text":"🛍 الحسابات المعروضة","callback_data":"market_admin_active"}],
            [{"text":f"✅ الحسابات المباعة ({sold})","callback_data":"market_admin_sold"}],
