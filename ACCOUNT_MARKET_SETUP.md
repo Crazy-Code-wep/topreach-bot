@@ -26,3 +26,17 @@ The buyer wallet remains the existing `topreach:user:<id>` wallet. Reserve, rele
 ## Important operational limitation
 
 The current TopReach repository does not contain a seller cash-out workflow. Marketplace earnings are recorded and shown in the user's account, but this implementation does not initiate or approve external payouts. A payout method and workflow must be selected before advertising seller withdrawals or opening the marketplace for unrestricted public sales.
+
+
+## Seller earnings withdrawals
+
+Seller cash-out uses a manual review workflow; it does not send money automatically.
+
+- Sellers can open **Earnings & withdrawals**, enter an amount, and provide a payout destination (for example, a wallet or bank account reference).
+- Payout destination details are encrypted with `TOPREACH_ENCRYPTION_SECRET` before storage. If encryption is unavailable, the request is rejected without reserving funds.
+- A Redis Lua transaction atomically moves the requested amount from available `earnings` to `earnings_held`. Top-up funds are never eligible for withdrawal.
+- Admins review pending requests in the marketplace admin dashboard. **Mark paid** must only be used after the transfer has actually been completed. Rejecting a request returns the held amount to the seller's earnings balance.
+- Each decision is atomic and idempotent. A request cannot be paid or refunded twice; payout reserve/paid/refund events are recorded separately in the marketplace ledger.
+- The admin must verify the recipient details and execute the transfer outside the bot. The bot only records the admin's confirmation; it is not connected to an automatic payout provider.
+
+Keep `ACCOUNT_MARKET_PAYOUTS_ENABLED` unset until the payout workflow, operating procedures, and production configuration have been reviewed. Setting it to `true` enables marketplace sales and purchases; it is not required merely to inspect existing earnings or submit a withdrawal request.
