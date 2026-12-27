@@ -239,7 +239,7 @@ return 1
 """
     return int(_redis().eval(script,keys=[_key("order:"+str(ident))],args=[str(_now())]) or 0) == 1
 
-def _admin_listing_status(ident, status):
+def _admin_listing_status(ident, status, admin_id):
     if status not in ("active","rejected"):
         return {"ok":False,"code":"invalid_status"}
     script = """
@@ -250,14 +250,14 @@ if row.status~='pending_review' then return cjson.encode({ok=false,code='listing
 if not row.credentials_enc or string.len(tostring(row.credentials_enc))<20 then return cjson.encode({ok=false,code='credentials_missing'}) end
 row.status=ARGV[1]
 row.updated_at=tonumber(ARGV[2])
-if ARGV[1]=='active' then row.approved_at=tonumber(ARGV[2]) else row.rejected_at=tonumber(ARGV[2]) end
+if ARGV[1]=='active' then row.approved_at=tonumber(ARGV[2]); row.approved_by=ARGV[3] else row.rejected_at=tonumber(ARGV[2]); row.rejected_by=ARGV[3] end
 redis.call('SET',KEYS[1],cjson.encode(row))
 redis.call('SREM',KEYS[2],row.id)
 if ARGV[1]=='active' then redis.call('SADD',KEYS[3],row.id) else redis.call('SREM',KEYS[3],row.id) end
 return cjson.encode({ok=true,listing=row})
 """
     raw=_redis().eval(script,keys=[_key("listing:"+str(ident)),_key("listings:pending"),_key("listings:active")],
-                      args=[status,str(_now())])
+                      args=[status,str(_now()),str(admin_id)])
     if isinstance(raw,bytes): raw=raw.decode("utf-8")
     return json.loads(raw) if isinstance(raw,str) else raw
 
@@ -1022,7 +1022,7 @@ def handle_callback(uid,cid,mid,data):
             _edit(cid,mid,"⚠️ لا يمكن الموافقة قبل ضبط TOPREACH_ENCRYPTION_SECRET وCRON_SECRET في Vercel."); return True
         try: _decrypt(row["credentials_enc"])
         except Exception: _edit(cid,mid,"❌ بيانات الدخول غير قابلة لفك التشفير. لا يمكن الموافقة."); return True
-        result=_admin_listing_status(ident,"active")
+        result=_admin_listing_status(ident,"active",uid)
         if not result.get("ok"):
             _edit(cid,mid,"⚠️ العرض لم يعد قيد المراجعة أو تعذر تحديث حالته."); return True
         row=result["listing"]
@@ -1033,7 +1033,7 @@ def handle_callback(uid,cid,mid,data):
         if not _admin(uid): _edit(cid,mid,"غير مصرح."); return True
         ident=data.split(":",1)[1]; row=_listing(ident)
         if not row or row.get("status")!="pending_review": _edit(cid,mid,"العرض لم يعد قيد المراجعة."); return True
-        result=_admin_listing_status(ident,"rejected")
+        result=_admin_listing_status(ident,"rejected",uid)
         if not result.get("ok"):
             _edit(cid,mid,"⚠️ العرض لم يعد قيد المراجعة أو تعذر تحديث حالته."); return True
         row=result["listing"]
