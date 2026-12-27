@@ -367,7 +367,7 @@ def handle_text(uid, cid, text, message_id=None):
         return True
     if step == "market_dispute_reason":
         if len(value) < 5 or len(value) > 1200:
-            _send(cid, "اشرح المشكلة في 5 إلى 1200 حرف.")
+            _send(cid, _t(uid,"اشرح المشكلة في 5 إلى 1200 حرف.","Describe the issue in 5 to 1200 characters."))
             return True
         order_id = str(state.get("order_id") or "")
         result = submit_dispute(uid, order_id, value)
@@ -771,12 +771,12 @@ def _browse(uid,cid,platform):
     rows=rows[:40]
     rows.append([{"text":"⬅ متجر الحسابات","callback_data":"market_store"}])
     platform_name=next((p["name"] for p in _platforms() if p["id"]==platform),platform)
-    _send(cid,f"🛍 <b>{_esc(platform_name)}</b>\nاختر حسابًا لعرض التفاصيل:",rows)
+    _send(cid,_t(uid,f"🛍 <b>{_esc(platform_name)}</b>\nاختر حسابًا لعرض التفاصيل:",f"🛍 <b>{_esc(platform_name)}</b>\nChoose an account to view details:"),rows)
 
 def _view_listing(uid,cid,ident):
     row=_listing(ident)
     if not row or row.get("status")!="active":
-        _send(cid,"الحساب لم يعد متاحًا للبيع.")
+        _send(cid,_t(uid,"الحساب لم يعد متاحًا للبيع.","This account is no longer available."))
         return
     buyer_cur=_currency(uid)
     seller_cur=row["currency"]
@@ -787,11 +787,12 @@ def _view_listing(uid,cid,ident):
             shown=Decimal(str(row["price"]))*rate if buyer_cur=="EGP" else Decimal(str(row["price"]))/rate
         amount=_f2(shown)
     except Exception:
-        _send(cid,"⚠️ سعر الصرف غير متاح حاليًا.")
+        _send(cid,_t(uid,"⚠️ سعر الصرف غير متاح حاليًا.","⚠️ The exchange rate is currently unavailable."))
         return
-    body=(f"🛍 <b>{_esc(row.get('platform_name') or row['platform'])}</b>\nكود الحساب: <code>#{_esc(ident)}</code>\n\n{_esc(row['description'])}\n\n💰 السعر: <b>{_cash_display(amount,buyer_cur)}</b>\n\n🔒 بيانات البائع سرية، وسيتم تسليم بيانات الحساب بعد إتمام الشراء.")
-    _send(cid,body,[[{"text":"🛒 شراء الحساب","callback_data":"market_buy:"+str(ident)}],
-                     [{"text":"⬅ رجوع","callback_data":"market_browse:"+str(row['platform'])}]])
+    body=_t(uid,f"🛍 <b>{_esc(row.get('platform_name') or row['platform'])}</b>\nكود الحساب: <code>#{_esc(ident)}</code>\n\n{_esc(row['description'])}\n\n💰 السعر: <b>{_cash_display(amount,buyer_cur)}</b>\n\n🔒 بيانات البائع سرية، وسيتم تسليم بيانات الحساب بعد إتمام الشراء.",
+                  f"🛍 <b>{_esc(row.get('platform_name') or row['platform'])}</b>\nAccount code: <code>#{_esc(ident)}</code>\n\n{_esc(row['description'])}\n\n💰 Price: <b>{_cash_display(amount,buyer_cur)}</b>\n\n🔒 Seller identity is private. Account credentials are delivered privately after purchase.")
+    _send(cid,body,[[{"text":"🛒 شراء الحساب" if _lang(uid)=="ar" else "🛒 Buy account","callback_data":"market_buy:"+str(ident)}],
+                     [{"text":"⬅ رجوع" if _lang(uid)=="ar" else "⬅ Back","callback_data":"market_browse:"+str(row['platform'])}]])
 
 def _buyer_orders(uid,cid):
     orders=[]
@@ -805,7 +806,7 @@ def _buyer_orders(uid,cid):
         status={"paid_held":"🔒 محجوز","released":"✅ مكتمل","refunded":"↩️ مسترد"}.get(row.get("status"),row.get("status"))
         rows.append([{"text":f"طلب #{row['id']} | {status} | {_cash_display(row['buyer_amount'],row['buyer_currency'])}","callback_data":"market_buyer_order:"+str(row["id"])}])
     rows.append([{"text":"⬅ متجر الحسابات","callback_data":"market_store"}])
-    _send(cid,"🧾 <b>مشترياتي من سوق الحسابات</b>",rows)
+    _send(cid,_t(uid,"🧾 <b>مشترياتي من سوق الحسابات</b>","🧾 <b>My marketplace purchases</b>"),rows)
 
 def _seller_listings(uid,cid):
     ids=_set_members("listings:all")
@@ -820,7 +821,7 @@ def _seller_listings(uid,cid):
         status={"pending_review":"🕓 مراجعة","active":"🟢 للبيع","sold":"✅ مباع","rejected":"❌ مرفوض","removed":"⏹ متوقف"}.get(row.get("status"),row.get("status"))
         rows.append([{"text":f"#{row['id']} | {status}","callback_data":"market_my_view:"+str(row["id"])}])
     rows.append([{"text":"⬅ رجوع","callback_data":"menu_home"}])
-    _send(cid,"📦 <b>حساباتي المعروضة</b>\nاختر عرضًا لمتابعة حالته:",rows)
+    _send(cid,_t(uid,"📦 <b>حساباتي المعروضة</b>\nاختر عرضًا لمتابعة حالته:","📦 <b>My listings</b>\nChoose a listing to check its status:"),rows)
 
 def _admin_listing(uid,cid,mid,ident):
     if not _admin(uid):
@@ -903,9 +904,10 @@ def handle_callback(uid,cid,mid,data):
             _edit(cid,mid,"الحساب لم يعد متاحًا."); return True
         if str(row.get("seller_id"))==str(uid):
             _edit(cid,mid,"لا يمكنك شراء حسابك الخاص."); return True
-        _edit(cid,mid,f"تأكيد شراء الحساب <b>#{_esc(ident)}</b>؟\nسيتم حجز المبلغ من محفظتك وتسليم بيانات الحساب في محادثتك الخاصة.\nتبدأ فترة الحماية لمدة 24 ساعة بعد الشراء.",
-              [[{"text":"✅ تأكيد الشراء","callback_data":"market_buy_confirm:"+ident}],
-               [{"text":"❌ إلغاء","callback_data":"market_view:"+ident}]])
+        _edit(cid,mid,_t(uid,f"تأكيد شراء الحساب <b>#{_esc(ident)}</b>؟\nسيتم حجز المبلغ من محفظتك وتسليم بيانات الحساب في محادثتك الخاصة.\nتبدأ فترة الحماية لمدة 24 ساعة بعد الشراء.",
+              f"Confirm purchase of account <b>#{_esc(ident)}</b>?\nThe amount will be reserved from your wallet and the credentials sent privately.\nThe 24-hour buyer protection period starts after purchase."),
+              [[{"text":"✅ تأكيد الشراء" if _lang(uid)=="ar" else "✅ Confirm purchase","callback_data":"market_buy_confirm:"+ident}],
+               [{"text":"❌ إلغاء" if _lang(uid)=="ar" else "❌ Cancel","callback_data":"market_view:"+ident}]])
         return True
     if data.startswith("market_buy_confirm:"):
         ident=data.split(":",1)[1]
