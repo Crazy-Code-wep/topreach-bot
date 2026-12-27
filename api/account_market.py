@@ -772,7 +772,7 @@ def handle_callback(uid,cid,mid,data):
                 _notify("⚠️ تعذر تسليم بيانات حساب بعد حجز المبلغ",f"طلب الحساب: <b>#{_esc(order['id'])}</b>\nالمشتري: <code>{_esc(uid)}</code>\nيلزم إعادة محاولة التسليم من الإدارة.","market_admin_orders")
         except Exception:
             _notify("⚠️ فشل تسليم بيانات حساب بعد حجز المبلغ",f"طلب الحساب: <b>#{_esc(order['id'])}</b>\nالمشتري: <code>{_esc(uid)}</code>\nالمبلغ ما زال محجوزًا.","market_admin_orders")
-        _edit(cid,mid,"✅ تم الشراء وحجز المبلغ. أرسلت بيانات الحساب في رسالة خاصة، وتبدأ فترة الحماية لمدة 24 ساعة.")
+        _edit(cid,mid,("✅ تم الشراء وحجز المبلغ. " + ("تم إرسال بيانات الحساب في رسالة خاصة." if delivered else "تعذر إرسال بيانات الحساب تلقائيًا؛ تم تنبيه الإدارة لإعادة التسليم، والمبلغ ما زال محجوزًا." ) + " تبدأ فترة الحماية لمدة 24 ساعة."))
         _notify("🛍 عملية شراء جديدة في سوق الحسابات",f"رقم الطلب: <b>#{_esc(order['id'])}</b>\nالعرض: <b>#{_esc(ident)}</b>\nالمشتري: <code>{_esc(uid)}</code>\nالبائع: <code>{_esc(order['seller_id'])}</code>\nالمبلغ المحجوز: <b>{_cash_display(order['buyer_amount'],order['buyer_currency'])}</b>","market_admin_orders")
         _send(order["seller_id"],f"🎉 تم بيع حسابك #{_esc(ident)}. صافي مستحقاتك بعد عمولة المنصة: {_cash_display(order['seller_net_amount'],order['seller_currency'])}. سيتم تحريرها بعد انتهاء فترة الحماية.")
         return True
