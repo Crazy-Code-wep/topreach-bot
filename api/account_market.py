@@ -603,15 +603,11 @@ if ARGV[1]=='release' then
  local sc=ARGV[6]
  local current=tonumber(sb[sc] or 0)
  local net=tonumber(ARGV[9])
- local am=seller.account_market_earnings
- if type(am)~='table' then am={EGP=0,USD=0} end
- local am_current=tonumber(am[sc] or 0)
  local platform_current=tonumber(redis.call('GET',KEYS[6]) or '0')
  local commission=tonumber(ARGV[10])
- if not current or current<0 or not net or net<0 or not am_current or am_current<0 or not platform_current or platform_current<0 or platform_current%1~=0 or not commission or commission<0 then return cjson.encode({ok=false,code='invalid_seller_earnings'}) end
+ if not current or current<0 or not net or net<0 or not platform_current or platform_current<0 or platform_current%1~=0 or not commission or commission<0 then return cjson.encode({ok=false,code='invalid_seller_earnings'}) end
  local current_cents=math.floor(current*100+0.5)
  local net_cents=math.floor(net*100+0.5)
- local am_current_cents=math.floor(am_current*100+0.5)
  local commission_cents=math.floor(commission*100+0.5)
  bb.held=(buyer_held_cents-buyer_amount_cents)/100
  buyer.topup=math.floor((tonumber(buyer.wallets.EGP.available or 0)*100)+0.5)/100
@@ -620,8 +616,6 @@ if ARGV[1]=='release' then
  redis.call('SET',KEYS[2],cjson.encode(buyer))
  sb[sc]=(current_cents+net_cents)/100
  seller.earnings=sb
- am[sc]=(am_current_cents+net_cents)/100
- seller.account_market_earnings=am
  seller._record_version=(tonumber(seller._record_version or 0)+1)
  order.escrow_status='released'
  order.status='released'
