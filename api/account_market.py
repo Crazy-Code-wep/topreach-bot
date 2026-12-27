@@ -567,16 +567,22 @@ if ARGV[1]=='release' then
  local bc=ARGV[5]
  local bb=buyer.wallets and buyer.wallets[bc]
  if type(bb)~='table' then return cjson.encode({ok=false,code='buyer_wallet_missing'}) end
+ if type(buyer.wallets)~='table' or type(buyer.wallets.EGP)~='table' then return cjson.encode({ok=false,code='buyer_wallet_corrupt'}) end
  local buyer_held=tonumber(bb.held or 0)
  local buyer_available=tonumber(bb.available or 0)
  local buyer_amount=tonumber(ARGV[8])
- if not buyer_held or not buyer_available or not buyer_amount or buyer_held+0.000001<buyer_amount then return cjson.encode({ok=false,code='held_balance_mismatch'}) end
+ if not buyer_held or not buyer_available or buyer_available<0 or not buyer_amount or buyer_amount<=0 or buyer_held+0.000001<buyer_amount then return cjson.encode({ok=false,code='held_balance_mismatch'}) end
  local sb=seller.earnings
  if type(sb)~='table' then sb={EGP=0,USD=0} end
  local sc=ARGV[6]
  local current=tonumber(sb[sc] or 0)
  local net=tonumber(ARGV[9])
- if not current or not net or net<0 then return cjson.encode({ok=false,code='invalid_seller_earnings'}) end
+ local am=seller.account_market_earnings
+ if type(am)~='table' then am={EGP=0,USD=0} end
+ local am_current=tonumber(am[sc] or 0)
+ local platform_current=tonumber(redis.call('GET',KEYS[6]) or '0')
+ local commission=tonumber(ARGV[10])
+ if not current or current<0 or not net or net<0 or not am_current or am_current<0 or not platform_current or platform_current<0 or not commission or commission<0 then return cjson.encode({ok=false,code='invalid_seller_earnings'}) end
  bb.held=math.floor(math.max(0,buyer_held-buyer_amount)*100+0.5)/100
  buyer.topup=math.floor((tonumber(buyer.wallets.EGP.available or 0)*100)+0.5)/100
  buyer.held=math.floor((tonumber(buyer.wallets.EGP.held or 0)*100)+0.5)/100
@@ -584,8 +590,8 @@ if ARGV[1]=='release' then
  redis.call('SET',KEYS[2],cjson.encode(buyer))
  sb[sc]=math.floor((current+net)*100+0.5)/100
  seller.earnings=sb
- seller.account_market_earnings=seller.account_market_earnings or {EGP=0,USD=0}
- seller.account_market_earnings[sc]=math.floor((tonumber(seller.account_market_earnings[sc] or 0)+net)*100+0.5)/100
+ am[sc]=math.floor((am_current+net)*100+0.5)/100
+ seller.account_market_earnings=am
  seller._record_version=(tonumber(seller._record_version or 0)+1)
  order.escrow_status='released'
  order.status='released'
