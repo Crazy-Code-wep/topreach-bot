@@ -672,17 +672,51 @@ def find_plat(raw, inc_hidden=False):
         if c in hid: continue
         if c.lower() == low or c.lower() == can.lower(): return c
     return None
+def get_custom_subs():
+    value = db_get("topreach:custom_subs", {})
+    return value if isinstance(value, dict) else {}
+
+def save_custom_subs(value):
+    db_set("topreach:custom_subs", value)
+
+def get_deleted_subs():
+    value = db_get("topreach:deleted_subs", {})
+    return value if isinstance(value, dict) else {}
+
+def save_deleted_subs(value):
+    db_set("topreach:deleted_subs", value)
+
 def get_subs(pl):
-    # Ignore malformed catalog entries instead of letting one bad row break
-    # the entire platform menu (e.g. Facebook with a large imported catalog).
+    # Include explicitly-created empty categories and retain them across supplier syncs.
     subs = []
     for service in get_services():
         if not isinstance(service, dict):
             continue
-        sub = service.get("sub")
+        sub = str(service.get("sub") or "").strip()
         if str(service.get("platform", "")) == str(pl) and sub and sub not in subs:
             subs.append(sub)
-    return subs
+    custom = get_custom_subs().get(str(pl), [])
+    if isinstance(custom, list):
+        for sub in custom:
+            sub = str(sub or "").strip()
+            if sub and sub not in subs:
+                subs.append(sub)
+    deleted = get_deleted_subs().get(str(pl), [])
+    deleted = set(str(x) for x in deleted) if isinstance(deleted, list) else set()
+    return [sub for sub in subs if sub not in deleted]
+
+def category_platform_key(platform):
+    return __import__("hashlib").sha1(str(platform).encode("utf-8")).hexdigest()[:12]
+
+def find_category_platform(key):
+    return next((p for p in get_all_plats() if category_platform_key(p) == str(key)), None)
+
+def category_sub_key(platform, sub):
+    raw = str(platform) + "\\0" + str(sub)
+    return __import__("hashlib").sha1(raw.encode("utf-8")).hexdigest()[:12]
+
+def find_category_sub(platform, key):
+    return next((sub for sub in get_subs(platform) if category_sub_key(platform, sub) == str(key)), None)
 
 def sub_toggle_key(platform, sub):
     # Telegram callback_data is limited to 64 bytes. Use a compact stable key
@@ -6315,7 +6349,7 @@ def handle_cb(uid, cid, mid, data):
         # Refresh the persistent reply keyboard in the selected language.
         send(cid, "🌐 اللغة / Language", bottom=True)
         return
-    adm = ("admin_", "ao_filter:", "cat_view:", "cat_toggle:", "cat_del:", "cat_rename:", "cat_emoji:", "cat_add_new", "ao_ok:", "ao_no:", "mplat:", "mserv:", "mdel:", "medit_", "at_ok:", "at_no:", "del:", "sub_toggle:", "svc_toggle:", "svc_input:", "medit_category:", "mod_", "admin_mods", "ao_view:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_profit", "admin_api", "api_", "admin_api_users", "admin_payments", "admin_binance_credentials", "binance_cred_key", "binance_cred_secret", "binance_cred_test", "payment_set_binance_uid", "api_user_toggle:", "db_backup", "db_restore_start", "db_restore_confirm", "db_restore_cancel")
+    adm = ("admin_", "ao_filter:", "cat_view:", "cat_toggle:", "cat_del:", "cat_rename:", "cat_emoji:", "cat_add_new", "ao_ok:", "ao_no:", "mplat:", "mserv:", "mdel:", "medit_", "at_ok:", "at_no:", "del:", "sub_toggle:", "svc_toggle:", "svc_input:", "medit_category:", "move_plat:", "move_sub:", "mod_", "admin_mods", "ao_view:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_profit", "admin_api", "api_", "admin_api_users", "admin_payments", "admin_binance_credentials", "binance_cred_key", "binance_cred_secret", "binance_cred_test", "payment_set_binance_uid", "api_user_toggle:", "db_backup", "db_restore_start", "db_restore_confirm", "db_restore_cancel")
     if data.startswith(adm) and data not in ("api_status", "api_generate"):
         # Supplier API credentials, FX settings, imports, and provider mode are owner-only.
         # Keep customer-facing API key callbacks available to the account owner.
@@ -6328,9 +6362,9 @@ def handle_cb(uid, cid, mid, data):
             edit(cid, mid, "❌ ماعندكش صلاحية الطلبات."); return
         if data.startswith(("at_ok:", "at_no:", "admin_topup")) and not has_perm(uid, "topup"):
             edit(cid, mid, "❌ ماعندكش صلاحية الشحن."); return
-        if data.startswith(("admin_products", "admin_products_page:", "mplat:", "mserv:", "mdel:", "medit_", "sub_toggle:", "svc_toggle:", "svc_input:", "admin_add", "admin_search_service")) and not has_perm(uid, "products"):
+        if data.startswith(("admin_products", "admin_products_page:", "mplat:", "mserv:", "mdel:", "medit_", "sub_toggle:", "svc_toggle:", "svc_input:", "admin_add", "admin_search_service", "move_plat:", "move_sub:")) and not has_perm(uid, "products"):
             edit(cid, mid, "❌ ماعندكش صلاحية المنتجات."); return
-        if data.startswith(("cat_view:", "cat_toggle:", "cat_del:", "cat_rename:", "cat_emoji:", "cat_add_new", "admin_cats")) and not has_perm(uid, "cats"):
+        if data.startswith(("cat_view:", "cat_toggle:", "cat_del:", "cat_rename:", "cat_emoji:", "cat_add_new", "admin_cats", "cat_sections:", "cat_section_open:", "cat_sub_add:", "cat_sub_edit:", "cat_sub_del:")) and not has_perm(uid, "cats"):
             edit(cid, mid, "❌ ماعندكش صلاحية المنصات."); return
         if data.startswith(("admin_users",)) and not has_perm(uid, "users"):
             edit(cid, mid, "❌ ماعندكش صلاحية المستخدمين."); return
@@ -6517,7 +6551,59 @@ def handle_cb(uid, cid, mid, data):
         edit(cid, mid, "📂 <b>إدارة المنصات</b>", kb)
     elif data.startswith("cat_view:"):
         p = data[9:]; h = p in get_hidden()
-        edit(cid, mid, f"📂 <b>{plat_emoji(p)} {esc(p)}</b>\nالحالة: {'مخفي 🙈' if h else 'ظاهر 👁'}", [[{"text": "✏ تعديل الاسم", "callback_data": f"cat_rename:{p}"}], [{"text": "🎨 تعديل الايموجي", "callback_data": f"cat_emoji:{p}"}], [{"text": "🙈 إخفاء" if not h else "👁 إظهار", "callback_data": f"cat_toggle:{p}"}], [{"text": "🗑 حذف", "callback_data": f"cat_del:{p}"}], [{"text": "⬅ المنصات", "callback_data": "admin_cats"}]])
+        edit(cid, mid, f"📂 <b>{plat_emoji(p)} {esc(p)}</b>\nالحالة: {'مخفي 🙈' if h else 'ظاهر 👁'}", [[{"text": "📁 إدارة الأقسام الداخلية", "callback_data": f"cat_sections:{category_platform_key(p)}"}], [{"text": "✏ تعديل الاسم", "callback_data": f"cat_rename:{p}"}], [{"text": "🎨 تعديل الايموجي", "callback_data": f"cat_emoji:{p}"}], [{"text": "🙈 إخفاء" if not h else "👁 إظهار", "callback_data": f"cat_toggle:{p}"}], [{"text": "🗑 حذف", "callback_data": f"cat_del:{p}"}], [{"text": "⬅ المنصات", "callback_data": "admin_cats"}]])
+    elif data.startswith("cat_sections:"):
+        platform = find_category_platform(data.split(":", 1)[1])
+        if not platform:
+            edit(cid, mid, "❌ المنصة غير موجودة.", [[{"text": "⬅ إدارة المنصات", "callback_data": "admin_cats"}]])
+            return
+        subs = get_subs(platform)
+        kb = [[{"text": "📁 " + str(sub)[:48], "callback_data": f"cat_section_open:{category_platform_key(platform)}:{category_sub_key(platform, sub)}"}] for sub in subs]
+        kb.append([{"text": "➕ إنشاء قسم داخلي", "callback_data": f"cat_sub_add:{category_platform_key(platform)}"}])
+        kb.append([{"text": "⬅ رجوع للمنصة", "callback_data": f"cat_view:{platform}"}])
+        edit(cid, mid, f"📁 <b>أقسام {esc(platform)}</b>\nاختر قسمًا لإدارته أو أنشئ قسمًا جديدًا.", kb)
+    elif data.startswith("cat_section_open:"):
+        parts = data.split(":")
+        platform = find_category_platform(parts[1]) if len(parts) == 3 else None
+        sub = find_category_sub(platform, parts[2]) if platform else None
+        if not sub:
+            edit(cid, mid, "❌ القسم غير موجود.", [[{"text": "⬅ الأقسام", "callback_data": f"cat_sections:{parts[1] if len(parts)>1 else ''}"}]])
+            return
+        edit(cid, mid, f"📁 <b>{esc(platform)} / {esc(sub)}</b>", [[{"text": "✏ تعديل اسم القسم", "callback_data": f"cat_sub_edit:{category_platform_key(platform)}:{category_sub_key(platform, sub)}"}], [{"text": "🗑 حذف القسم", "callback_data": f"cat_sub_del:{category_platform_key(platform)}:{category_sub_key(platform, sub)}"}], [{"text": "⬅ الأقسام", "callback_data": f"cat_sections:{category_platform_key(platform)}"}]])
+    elif data.startswith("cat_sub_add:"):
+        platform = find_category_platform(data.split(":", 1)[1])
+        if not platform:
+            edit(cid, mid, "❌ المنصة غير موجودة."); return
+        save_state(uid, {"step": "cat_sub_add", "platform": platform})
+        edit(cid, mid, f"➕ اكتب اسم القسم الداخلي الجديد في {esc(platform)}:")
+    elif data.startswith("cat_sub_edit:"):
+        parts = data.split(":")
+        platform = find_category_platform(parts[1]) if len(parts) == 3 else None
+        sub = find_category_sub(platform, parts[2]) if platform else None
+        if not sub:
+            edit(cid, mid, "❌ القسم غير موجود."); return
+        save_state(uid, {"step": "cat_sub_edit", "platform": platform, "old_sub": sub})
+        edit(cid, mid, f"✏ اكتب الاسم الجديد للقسم الداخلي «{esc(sub)}»:")
+    elif data.startswith("cat_sub_del:"):
+        parts = data.split(":")
+        platform = find_category_platform(parts[1]) if len(parts) == 3 else None
+        sub = find_category_sub(platform, parts[2]) if platform else None
+        if not sub:
+            edit(cid, mid, "❌ القسم غير موجود."); return
+        in_use = [x for x in get_services() if str(x.get("platform")) == platform and str(x.get("sub")) == sub]
+        if in_use:
+            edit(cid, mid, f"⚠️ لا يمكن حذف القسم الآن؛ يوجد بداخله {len(in_use)} منتج. انقل المنتجات أولًا حتى لا نفقد أي بيانات.", [[{"text": "📁 عرض الأقسام", "callback_data": f"cat_sections:{category_platform_key(platform)}"}]])
+            return
+        deleted = get_deleted_subs()
+        values = deleted.get(platform, [])
+        if not isinstance(values, list): values = []
+        if sub not in values: values.append(sub)
+        deleted[platform] = values
+        save_deleted_subs(deleted)
+        custom = get_custom_subs()
+        custom[platform] = [x for x in custom.get(platform, []) if str(x) != sub]
+        save_custom_subs(custom)
+        edit(cid, mid, f"✅ تم حذف القسم الداخلي {esc(sub)} من {esc(platform)}.", [[{"text": "⬅ الأقسام", "callback_data": f"cat_sections:{category_platform_key(platform)}"}]])
     elif data.startswith("cat_toggle:"):
         p = data[11:]; hid = get_hidden()
         if p in hid: hid.remove(p)
@@ -6527,6 +6613,9 @@ def handle_cb(uid, cid, mid, data):
         p = data[8:]
         current_services = get_services()
         removed_services = [x for x in current_services if x.get("platform") == p]
+        if removed_services:
+            edit(cid, mid, f"⚠️ لا يمكن حذف المنصة {esc(p)}؛ يوجد بداخلها {len(removed_services)} منتج. انقل المنتجات أو احذفها أولًا حتى لا تضيع بياناتها.", [[{"text": "⬅ المنصات", "callback_data": "admin_cats"}]])
+            return
         try:
             refund_pending_orders_before_service_removal(removed_services)
         except Exception as exc:
@@ -6556,6 +6645,44 @@ def handle_cb(uid, cid, mid, data):
         total_pages = max(1, (total_platform_rows + 7) // 8)
         page = min(page, total_pages - 1)
         edit(cid, mid, f"🛠 <b>إدارة المنتجات - اختر المنصة:</b>\nالصفحة: {page + 1}/{total_pages}", kb)
+    elif data.startswith("medit_category:"):
+        sid = data.split(":", 1)[1]
+        target = next((x for x in get_services() if str(x.get("id")) == sid), None)
+        if not target:
+            edit(cid, mid, "❌ المنتج غير موجود."); return
+        platforms = get_all_plats()
+        kb = [[{"text": f"{plat_emoji(p)} {p}", "callback_data": f"move_plat:{sid}:{category_platform_key(p)}"}] for p in platforms]
+        kb.append([{"text": "⬅ رجوع للمنتج", "callback_data": f"mserv:{admin_service_key(sid)}"}])
+        edit(cid, mid, "📂 <b>نقل المنتج</b>\nاختر المنصة الجديدة:", kb)
+    elif data.startswith("move_plat:"):
+        parts = data.split(":")
+        sid = parts[1] if len(parts) == 3 else ""
+        platform = find_category_platform(parts[2]) if len(parts) == 3 else None
+        target = next((x for x in get_services() if str(x.get("id")) == sid), None)
+        if not target or not platform:
+            edit(cid, mid, "❌ المنتج أو المنصة غير موجود."); return
+        subs = get_subs(platform)
+        kb = [[{"text": "📁 " + str(sub)[:48], "callback_data": f"move_sub:{sid}:{category_platform_key(platform)}:{category_sub_key(platform, sub)}"}] for sub in subs]
+        kb.append([{"text": "➕ إنشاء قسم داخلي", "callback_data": f"cat_sub_add:{category_platform_key(platform)}"}])
+        kb.append([{"text": "⬅ اختيار منصة أخرى", "callback_data": f"medit_category:{sid}"}])
+        edit(cid, mid, f"📂 <b>{esc(platform)}</b>\nاختر القسم التابع للمنصة:", kb)
+    elif data.startswith("move_sub:"):
+        parts = data.split(":")
+        sid = parts[1] if len(parts) == 4 else ""
+        platform = find_category_platform(parts[2]) if len(parts) == 4 else None
+        sub = find_category_sub(platform, parts[3]) if platform else None
+        servs = get_services()
+        service = next((x for x in servs if str(x.get("id")) == sid), None)
+        if not service or not sub:
+            edit(cid, mid, "❌ المنتج أو القسم غير موجود."); return
+        service["platform"] = platform
+        service["sub"] = sub
+        if service.get("supplier_service_id"):
+            service["admin_category_override"] = True
+            service["admin_platform"] = platform
+            service["admin_sub"] = sub
+        save_services(servs)
+        edit(cid, mid, f"✅ تم نقل المنتج إلى:\n📂 {esc(platform)} / {esc(sub)}\n🔒 تم تثبيت القسم عند مزامنة المورد.", [[{"text": "⬅ رجوع للمنتج", "callback_data": f"mserv:{admin_service_key(sid)}"}], [{"text": "⬅ إدارة المنتجات", "callback_data": "admin_products"}]])
     elif data.startswith("mplat:"):
         rest = data[6:].rsplit("|", 1)
         pl = rest[0]
@@ -6601,7 +6728,7 @@ def handle_cb(uid, cid, mid, data):
         sid = str(s.get("id"))
         hid_txt = "🙈 مخفي" if s.get("hidden") else "👁 ظاهر"
         input_label = "معرف / اسم مستخدم" if service_input_type(s) == "username" else "رابط"
-        edit(cid, mid, service_card(s, uid) + f"\n💸 <b>تكلفة المورد لكل 1000:</b> {esc(s.get('cost', 0))} ج\n🧾 <b>بيانات الطلب:</b> {input_label}\n\n📌 الحالة: {hid_txt}\n📂 القسم: {esc(s.get('platform',''))} / {esc(s.get('sub',''))}", [[{"text": "👁 إظهار" if s.get("hidden") else "🙈 إخفاء", "callback_data": f"svc_toggle:{sid}"}], [{"text": "🗑 حذف", "callback_data": f"mdel:{sid}"}], [{"text": "💰 سعر البيع", "callback_data": f"medit_price:{sid}"}, {"text": "💸 تكلفة المورد", "callback_data": f"medit_cost:{sid}"}, {"text": "📝 وصف الإدارة", "callback_data": f"medit_desc:{sid}"}], [{"text": "📂 نقل المنتج إلى قسم آخر", "callback_data": f"medit_category:{sid}"}], [{"text": "🔄 نوع بيانات الطلب: " + input_label, "callback_data": f"svc_input:{sid}"}], [{"text": "⬅ رجوع", "callback_data": f"mplat:{s['platform']}"}]])
+        edit(cid, mid, service_card(s, uid) + f"\n💸 <b>تكلفة المورد لكل 1000:</b> {esc(s.get('cost', 0))} ج\n🧾 <b>بيانات الطلب:</b> {input_label}\n\n📌 الحالة: {hid_txt}\n📂 القسم: {esc(s.get('platform',''))} / {esc(s.get('sub',''))}", [[{"text": "👁 إظهار" if s.get("hidden") else "🙈 إخفاء", "callback_data": f"svc_toggle:{sid}"}], [{"text": "🗑 حذف", "callback_data": f"mdel:{sid}"}], [{"text": "💰 سعر البيع", "callback_data": f"medit_price:{sid}"}, {"text": "💸 تكلفة المورد", "callback_data": f"medit_cost:{sid}"}, {"text": "📝 وصف الإدارة", "callback_data": f"medit_desc:{sid}"}], [{"text": "📂 نقل المنتج", "callback_data": f"medit_category:{sid}"}], [{"text": "🔄 نوع بيانات الطلب: " + input_label, "callback_data": f"svc_input:{sid}"}], [{"text": "⬅ رجوع", "callback_data": f"mplat:{s['platform']}"}]])
     elif data.startswith("svc_input:"):
         sid = data[10:]; servs = get_services()
         for item in servs:
@@ -6635,14 +6762,6 @@ def handle_cb(uid, cid, mid, data):
     elif data.startswith("medit_price:"): save_state(uid, {"step": "edit_price", "sid": data[12:]}); edit(cid, mid, "ابعت السعر الجديد لكل 1000:")
     elif data.startswith("medit_cost:"): save_state(uid, {"step": "edit_cost", "sid": data[11:]}); edit(cid, mid, "💸 ابعت تكلفة المورد لكل 1000 بالجنيه (اكتب 0 لو غير محددة):")
     elif data.startswith("medit_desc:"): save_state(uid, {"step": "edit_desc", "sid": data[11:]}); edit(cid, mid, "📝 ابعت وصف الإدارة الذي تريد عرضه للعملاء (حد أقصى 500 حرف).\nاكتب بالعربي وسيتم إنشاء نسخة إنجليزية تلقائيًا للمستخدمين أصحاب لغة تيليجرام الإنجليزية.\nلمسح وصف الإدارة والعودة لوصف المورد/النص البديل، ابعت علامة - فقط:")
-    elif data.startswith("medit_category:"):
-        sid = data[15:]
-        target = next((x for x in get_services() if str(x.get("id")) == sid), None)
-        if not target:
-            edit(cid, mid, "❌ المنتج غير موجود.")
-            return
-        save_state(uid, {"step": "move_category", "sid": sid})
-        edit(cid, mid, "📂 ابعت القسم الجديد بهذا الشكل:\nاسم المنصة | اسم القسم\nمثال: Instagram | Followers\n\nسيتم تثبيت اختيارك ولن تغيّره مزامنة المورد أو استيراد كل الخدمات.")
     elif data == "admin_orders":
         lst = get_list("topreach:all_orders")
         if not lst: edit(cid, mid, "مفيش طلبات مسجلة."); return
@@ -8106,6 +8225,52 @@ def handle_text(uid, cid, text, message_id=None):
         if is_top: send(cid, fmt_full_topup(found))
         else: send(cid, fmt_full_order(found))
         return
+    if step == "cat_sub_add":
+        platform = str(st.get("platform") or "")
+        name = clean_text(text)[:60]
+        if not platform or not name:
+            send(cid, "❌ اسم القسم غير صالح."); return
+        existing = get_subs(platform)
+        if name in existing:
+            send(cid, "❌ القسم موجود بالفعل في هذه المنصة."); return
+        custom = get_custom_subs()
+        values = custom.get(platform, [])
+        if not isinstance(values, list): values = []
+        values.append(name)
+        custom[platform] = values
+        save_custom_subs(custom)
+        deleted = get_deleted_subs()
+        deleted[platform] = [x for x in deleted.get(platform, []) if str(x) != name]
+        save_deleted_subs(deleted)
+        clear_state(uid)
+        send(cid, f"✅ تم إنشاء القسم الداخلي {esc(name)} داخل {esc(platform)}.", [[{"text": "📁 إدارة الأقسام", "callback_data": f"cat_sections:{category_platform_key(platform)}"}]])
+        return
+    if step == "cat_sub_edit":
+        platform = str(st.get("platform") or "")
+        old = str(st.get("old_sub") or "")
+        new = clean_text(text)[:60]
+        if not platform or not old or not new:
+            send(cid, "❌ اسم القسم غير صالح."); return
+        if new != old and new in get_subs(platform):
+            send(cid, "❌ يوجد قسم آخر بنفس الاسم."); return
+        services = get_services()
+        for item in services:
+            if str(item.get("platform")) == platform and str(item.get("sub")) == old:
+                item["sub"] = new
+                if item.get("admin_category_override"):
+                    item["admin_sub"] = new
+        save_services(services)
+        custom = get_custom_subs()
+        values = custom.get(platform, [])
+        if isinstance(values, list):
+            custom[platform] = [new if str(x) == old else x for x in values]
+        save_custom_subs(custom)
+        deleted = get_deleted_subs()
+        deleted[platform] = [x for x in deleted.get(platform, []) if str(x) != new]
+        save_deleted_subs(deleted)
+        clear_state(uid)
+        send(cid, f"✅ تم تعديل اسم القسم من {esc(old)} إلى {esc(new)}.", [[{"text": "📁 إدارة الأقسام", "callback_data": f"cat_sections:{category_platform_key(platform)}"}]])
+        return
     if step == "cat_add_name":
         nn = text.strip()
         if find_plat(nn, True): send(cid, "❌ المنصة دي موجودة اصلا."); return
@@ -8131,35 +8296,6 @@ def handle_text(uid, cid, text, message_id=None):
         clear_state(uid); send(cid, f"✅ اتعدلت من {esc(old)} لـ {esc(new)}"); return
     if step == "cat_emoji_edit":
         cc = get_custom(); cc[st.get("plat")] = text.strip(); save_custom(cc); clear_state(uid); send(cid, f"✅ اتعدل الايموجي لـ {esc(text.strip())}"); return
-    if step == "move_category":
-        sid = str(st.get("sid") or "")
-        parts = [part.strip() for part in text.split("|", 1)]
-        if len(parts) != 2 or not all(parts):
-            send(cid, "❌ الصيغة غير صحيحة. ابعت: اسم المنصة | اسم القسم")
-            return
-        platform_name, sub_name = parts[0][:40], parts[1][:40]
-        servs = get_services()
-        service = next((item for item in servs if str(item.get("id")) == sid), None)
-        if not service:
-            clear_state(uid)
-            send(cid, "❌ المنتج غير موجود.")
-            return
-        platform = find_plat(platform_name, True)
-        if not platform:
-            platform = platform_name
-            custom = get_custom()
-            custom.setdefault(platform, "📦")
-            save_custom(custom)
-        service["platform"] = platform
-        service["sub"] = sub_name
-        if str(service.get("supplier") or "").lower() == "smmxserver":
-            service["admin_category_override"] = True
-            service["admin_platform"] = platform
-            service["admin_sub"] = sub_name
-        save_services(servs)
-        clear_state(uid)
-        send(cid, f"✅ تم نقل المنتج إلى: {esc(platform)} / {esc(sub_name)}\n🔒 تم تثبيت القسم؛ جلب خدمات المورد والاستيراد الكامل لن يغيّراه.")
-        return
     if step in ("edit_price", "edit_cost", "edit_desc"):
         sid = st.get("sid"); servs = get_services(); s = next((x for x in servs if x["id"] == sid), None)
         if not s: send(cid, "الخدمة مش موجودة."); clear_state(uid); return
