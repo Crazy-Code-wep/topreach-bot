@@ -347,6 +347,11 @@ def handle_text(uid, cid, text, message_id=None):
         _send(cid, _t(uid,"🔐 ابعت بيانات الدخول في رسالة واحدة بصيغة JSON، مثل:\n<code>{\"username\":\"...\",\"password\":\"...\",\"recovery_email\":\"...\",\"two_factor\":\"...\"}</code>\n\nتقدر تضيف حقولًا أخرى حسب نوع الحساب. سيتم تشفير الرسالة فور استلامها ومحاولة حذف رسالتك من المحادثة.","🔐 Send the login details in one JSON message, for example:\n<code>{\"username\":\"...\",\"password\":\"...\",\"recovery_email\":\"...\",\"two_factor\":\"...\"}</code>\n\nAdd any fields required for this platform. The details are encrypted immediately and your message will be deleted where Telegram permits."))
         return True
     if step == "market_sell_credentials":
+        try:
+            if message_id:
+                _CTX["tg"]("deleteMessage", {"chat_id":cid,"message_id":int(message_id)})
+        except Exception:
+            pass
         if len(value) > 2500:
             _send(cid, _t(uid,"بيانات الدخول طويلة جدًا. الحد الأقصى 2500 حرف.","Login details are too long. Maximum length is 2500 characters."))
             return True
@@ -360,11 +365,6 @@ def handle_text(uid, cid, text, message_id=None):
         except Exception:
             _send(cid, _t(uid,"❌ صيغة البيانات غير صحيحة. ابعت كائن JSON صالحًا ويحتوي على كلمة المرور.","❌ Invalid format. Send valid JSON containing a password field."))
             return True
-        try:
-            if message_id:
-                _CTX["tg"]("deleteMessage", {"chat_id":cid,"message_id":int(message_id)})
-        except Exception:
-            pass
         state.update({"credentials_enc":encrypted,"step":"market_sell_confirm"})
         _set_state(uid,state)
         platform = next((p["name"] for p in _platforms() if p["id"]==state.get("platform")),state.get("platform"))
@@ -888,6 +888,8 @@ def handle_callback(uid,cid,mid,data):
             _edit(cid,mid,"انتهت جلسة إضافة الحساب. ابدأ من جديد."); return True
         allowed,reason=_seller_allowed(uid)
         if not allowed: _clear_state(uid); _edit(cid,mid,reason); return True
+        if str(state.get("currency")) != str(_currency(uid)):
+            _clear_state(uid); _edit(cid,mid,_t(uid,"تغيرت عملة محفظتك أثناء إضافة الحساب. ابدأ من جديد.","Your wallet currency changed during listing creation. Please start again.")); return True
         try:
             _new_listing(uid,state)
             _edit(cid,mid,"✅ تم إرسال العرض للمراجعة.")
@@ -1006,6 +1008,9 @@ def handle_callback(uid,cid,mid,data):
         ident=data.split(":",1)[1]; row=_listing(ident)
         if not row or row.get("status")!="pending_review":
             _edit(cid,mid,"العرض لم يعد قيد المراجعة."); return True
+        allowed,reason=_seller_allowed(row["seller_id"])
+        if not allowed:
+            _edit(cid,mid,"⚠️ لا يمكن الموافقة: البائع لم يعد مستوفيًا لسياسة الدول المسموح لها بالبيع."); return True
         if not encryption_ready() or not settlement_ready():
             _edit(cid,mid,"⚠️ لا يمكن الموافقة قبل ضبط TOPREACH_ENCRYPTION_SECRET وCRON_SECRET في Vercel."); return True
         try: _decrypt(row["credentials_enc"])
