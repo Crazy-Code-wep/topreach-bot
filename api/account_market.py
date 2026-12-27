@@ -331,8 +331,8 @@ def handle_text(uid, cid, text, message_id=None):
         _send(cid, "🔐 ابعت بيانات الدخول في رسالة واحدة بصيغة JSON، مثل:\n<code>{\"username\":\"...\",\"password\":\"...\",\"recovery_email\":\"...\",\"two_factor\":\"...\"}</code>\n\nتقدر تضيف حقولًا أخرى حسب نوع الحساب. سيتم تشفير الرسالة فور استلامها وحذف رسالتك من المحادثة.")
         return True
     if step == "market_sell_credentials":
-        if len(value) > 6000:
-            _send(cid, "بيانات الدخول طويلة جدًا. الحد الأقصى 6000 حرف.")
+        if len(value) > 2500:
+            _send(cid, "بيانات الدخول طويلة جدًا. الحد الأقصى 2500 حرف.")
             return True
         try:
             credentials = json.loads(value)
@@ -420,7 +420,7 @@ def submit_dispute(uid, order_id, reason):
 local order_raw=redis.call('GET',KEYS[1])
 if not order_raw then return 0 end
 local order=cjson.decode(order_raw)
-if tostring(order.buyer_id or '')~=ARGV[1] or order.escrow_status~='held' or order.dispute_id then return 0 end
+if tostring(order.buyer_id or '')~=ARGV[1] or order.escrow_status~='held' or order.dispute_id or tonumber(order.escrow_until or 0)<=tonumber(ARGV[4]) then return 0 end
 order.escrow_status='disputed'
 order.dispute_id=ARGV[2]
 redis.call('SET',KEYS[1],cjson.encode(order))
@@ -430,7 +430,7 @@ redis.call('SADD',KEYS[4],order.id)
 return 1
 """
     ok = _redis().eval(script, keys=[_key("order:"+str(order_id)),_key("dispute:"+dispute_id),_key("disputes:open"),_key("orders:disputed")],
-                       args=[str(uid),dispute_id,json.dumps(dispute,ensure_ascii=False,separators=(",",":"))])
+                       args=[str(uid),dispute_id,json.dumps(dispute,ensure_ascii=False,separators=(",",":")),str(_now())])
     return {"ok":bool(int(ok or 0)),"dispute_id":dispute_id if int(ok or 0) else None}
 
 def create_purchase(uid, listing_id):
@@ -582,7 +582,7 @@ if ARGV[1]=='release' then
  local am_current=tonumber(am[sc] or 0)
  local platform_current=tonumber(redis.call('GET',KEYS[6]) or '0')
  local commission=tonumber(ARGV[10])
- if not current or current<0 or not net or net<0 or not am_current or am_current<0 or not platform_current or platform_current<0 or not commission or commission<0 then return cjson.encode({ok=false,code='invalid_seller_earnings'}) end
+ if not current or current<0 or not net or net<0 or not am_current or am_current<0 or not platform_current or platform_current<0 or platform_current%1~=0 or not commission or commission<0 then return cjson.encode({ok=false,code='invalid_seller_earnings'}) end
  bb.held=math.floor(math.max(0,buyer_held-buyer_amount)*100+0.5)/100
  buyer.topup=math.floor((tonumber(buyer.wallets.EGP.available or 0)*100)+0.5)/100
  buyer.held=math.floor((tonumber(buyer.wallets.EGP.held or 0)*100)+0.5)/100
