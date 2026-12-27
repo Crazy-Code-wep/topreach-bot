@@ -44,6 +44,11 @@ class AccountMarketplaceSecurityTests(unittest.TestCase):
         self.assertTrue(account_market._key("listing:1").startswith("topreach:account_market:"))
         self.assertNotEqual(account_market._key("listing:1"), "topreach:services")
 
+    def test_sensitive_market_flows_require_private_chat(self):
+        self.assertTrue(account_market._private_chat("12345", 12345))
+        self.assertFalse(account_market._private_chat("12345", "-1001234567890"))
+        self.assertFalse(account_market.handle_text("12345", "-1001234567890", "password=secret", 99))
+
 
 if __name__ == "__main__":
     unittest.main()
