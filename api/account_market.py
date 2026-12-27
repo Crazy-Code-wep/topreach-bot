@@ -686,12 +686,14 @@ def _admin_dashboard(uid,cid):
     active=len(_set_members("listings:active"))
     sold=len(_set_members("listings:sold"))
     disputes=len(_set_members("disputes:open"))
+    pending_orders=len(_set_members("orders:held"))
     rate=_commission()
     scope=_scope()
     security_state=("جاهز" if encryption_ready() else "مفتاح التشفير غير مضبوط")
     scheduler_state=("جاهز" if settlement_ready() else "CRON_SECRET غير مضبوط")
     sales={"EGP":Decimal("0"),"USD":Decimal("0")}
     commissions={"EGP":Decimal("0"),"USD":Decimal("0")}
+    seller_nets={"EGP":Decimal("0"),"USD":Decimal("0")}
     released=0
     for order_id in _set_members("orders:all"):
         order=_order(order_id)
@@ -701,8 +703,9 @@ def _admin_dashboard(uid,cid):
         if currency in sales and order.get("status")=="released":
             sales[currency]+=Decimal(str(order.get("gross_amount") or 0))
             commissions[currency]+=Decimal(str(order.get("commission_amount") or 0))
+            seller_nets[currency]+=Decimal(str(order.get("seller_net_amount") or 0))
             released+=1
-    _send(cid,f"🛍 <b>إدارة سوق الحسابات</b>\n\n🕓 قيد المراجعة: {pending}\n🟢 معروض للبيع: {active}\n✅ مباع: {sold}\n⚠️ نزاعات مفتوحة: {disputes}\n\n💰 المبيعات المسوّاة: {released}\nEGP: {_f2(sales['EGP']):.2f} | عمولة: {_f2(commissions['EGP']):.2f}\nUSD: {_f2(sales['USD']):.2f} | عمولة: {_f2(commissions['USD']):.2f}\n\n🔐 التشفير: <b>{security_state}</b>\n⏱️ التسوية المجدولة: <b>{scheduler_state}</b>\n\nعمولة المنصة: <b>{rate}%</b>\nنطاق البيع: <b>{'المصريون فقط' if scope=='egypt_only' else 'كل الدول المؤكدة'}</b>",
+    _send(cid,f"🛍 <b>إدارة سوق الحسابات</b>\n\n🕓 قيد المراجعة: {pending}\n🟢 معروض للبيع: {active}\n✅ مباع: {sold}\n⚠️ نزاعات مفتوحة: {disputes}\n⏳ طلبات بانتظار التسوية: {pending_orders}\n\n💰 المبيعات المسوّاة: {released}\nEGP: {_f2(sales['EGP']):.2f} | عمولة: {_f2(commissions['EGP']):.2f} | صافي البائعين: {_f2(seller_nets['EGP']):.2f}\nUSD: {_f2(sales['USD']):.2f} | عمولة: {_f2(commissions['USD']):.2f} | صافي البائعين: {_f2(seller_nets['USD']):.2f}\n\n🔐 التشفير: <b>{security_state}</b>\n⏱️ التسوية المجدولة: <b>{scheduler_state}</b>\n\nعمولة المنصة: <b>{rate}%</b>\nنطاق البيع: <b>{'المصريون فقط' if scope=='egypt_only' else 'كل الدول المؤكدة'}</b>",
           [[{"text":f"📋 مراجعة الحسابات ({pending})","callback_data":"market_admin_pending"}],
            [{"text":"🛍 الحسابات المعروضة","callback_data":"market_admin_active"}],
            [{"text":"🧾 طلبات الشراء","callback_data":"market_admin_orders"}],
