@@ -244,6 +244,9 @@ class AccountMarketplaceAtomicTests(unittest.TestCase):
         result = account_market._payout_request("seller", 120.0, "Vodafone Cash: 01000000000")
         self.assertTrue(result["ok"], result)
         payout_id = result["payout"]["id"]
+        stored_payout = account_market._load(account_market._key("payout:" + payout_id))
+        self.assertNotIn("details", stored_payout)
+        self.assertEqual(account_market._decrypt(stored_payout["details_enc"])["details"], "Vodafone Cash: 01000000000")
         held = self._get_user("seller")
         self.assertEqual(held["earnings"]["EGP"], 180.0)
         self.assertEqual(held["earnings_held"]["EGP"], 120.0)
@@ -285,6 +288,20 @@ class AccountMarketplaceAtomicTests(unittest.TestCase):
         after = self._get_user("seller")
         self.assertEqual(after["wallets"]["EGP"]["available"], 500.0)
         self.assertEqual(after["earnings"]["EGP"], 0.0)
+        self.assertEqual(after["earnings_held"]["EGP"], 0.0)
+
+
+    def test_payout_rejects_currency_change_during_request(self):
+        seller = self._get_user("seller")
+        seller["earnings"]["EGP"] = 100.0
+        self.client.set("topreach:user:seller", json.dumps(seller))
+        result = account_market._payout_request(
+            "seller", 50.0, "Vodafone Cash: 01000000000", requested_currency="USD"
+        )
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["code"], "currency_changed")
+        after = self._get_user("seller")
+        self.assertEqual(after["earnings"]["EGP"], 100.0)
         self.assertEqual(after["earnings_held"]["EGP"], 0.0)
 
 
