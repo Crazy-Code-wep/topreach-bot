@@ -722,6 +722,7 @@ def _market_store(uid,cid):
         count=grouped.get(p["id"],0)
         if count:
             rows.append([{"text":f"{p['emoji']} {p['name']} ({count})","callback_data":"market_browse:"+p["id"]}])
+    rows.append([{"text":"🧾 مشترياتي","callback_data":"market_my_orders"}])
     rows.append([{"text":"⬅ القائمة الرئيسية" if _lang(uid)=="ar" else "⬅ Main menu","callback_data":"menu_home"}])
     _send(cid,"🛍 <b>متجر الحسابات</b>\n\nاختر المنصة لعرض الحسابات المتاحة." if _lang(uid)=="ar" else "🛍 <b>Account Marketplace</b>\n\nChoose a platform to browse available accounts.",rows)
 
@@ -767,6 +768,20 @@ def _view_listing(uid,cid,ident):
     body=(f"🛍 <b>{_esc(row.get('platform_name') or row['platform'])}</b>\nكود الحساب: <code>#{_esc(ident)}</code>\n\n{_esc(row['description'])}\n\n💰 السعر: <b>{_cash_display(amount,buyer_cur)}</b>\n\n🔒 بيانات البائع سرية، وسيتم تسليم بيانات الحساب بعد إتمام الشراء.")
     _send(cid,body,[[{"text":"🛒 شراء الحساب","callback_data":"market_buy:"+str(ident)}],
                      [{"text":"⬅ رجوع","callback_data":"market_browse:"+str(row['platform'])}]])
+
+def _buyer_orders(uid,cid):
+    orders=[]
+    for ident in _set_members("orders:all"):
+        row=_order(ident)
+        if row and str(row.get("buyer_id"))==str(uid):
+            orders.append(row)
+    orders=sorted(orders,key=lambda x:int(x.get("created_at") or 0),reverse=True)[:30]
+    rows=[]
+    for row in orders:
+        status={"paid_held":"🔒 محجوز","released":"✅ مكتمل","refunded":"↩️ مسترد"}.get(row.get("status"),row.get("status"))
+        rows.append([{"text":f"طلب #{row['id']} | {status} | {_cash_display(row['buyer_amount'],row['buyer_currency'])}","callback_data":"market_buyer_order:"+str(row["id"])}])
+    rows.append([{"text":"⬅ متجر الحسابات","callback_data":"market_store"}])
+    _send(cid,"🧾 <b>مشترياتي من سوق الحسابات</b>",rows)
 
 def _seller_listings(uid,cid):
     ids=_set_members("listings:all")
@@ -896,6 +911,18 @@ def handle_callback(uid,cid,mid,data):
         _notify("🛍 عملية شراء جديدة في سوق الحسابات",f"رقم الطلب: <b>#{_esc(order['id'])}</b>\nالعرض: <b>#{_esc(ident)}</b>\nالمشتري: <code>{_esc(uid)}</code>\nالبائع: <code>{_esc(order['seller_id'])}</code>\nالمبلغ المحجوز: <b>{_cash_display(order['buyer_amount'],order['buyer_currency'])}</b>","market_admin_orders")
         _send(order["seller_id"],f"🎉 تم بيع حسابك #{_esc(ident)}. صافي مستحقاتك بعد عمولة المنصة: {_cash_display(order['seller_net_amount'],order['seller_currency'])}. سيتم تحريرها بعد انتهاء فترة الحماية.")
         return True
+    if data=="market_my_orders":
+        _buyer_orders(uid,cid); return True
+    if data.startswith("market_buyer_order:"):
+        ident=data.split(":",1)[1]; row=_order(ident)
+        if not row or str(row.get("buyer_id"))!=str(uid):
+            _edit(cid,mid,"الطلب غير موجود."); return True
+        body=f"🧾 <b>طلب الحساب #{ident}</b>\nالمبلغ: {_cash_display(row['buyer_amount'],row['buyer_currency'])}\nحالة الحجز: {row['escrow_status']}\nوقت انتهاء الحماية: {time.strftime('%Y-%m-%d %H:%M:%S',time.gmtime(row['escrow_until']))} UTC"
+        rows=[]
+        if row.get("escrow_status")=="held" and _now()<int(row.get("escrow_until") or 0):
+            rows.append([{"text":"⚠️ الإبلاغ عن مشكلة","callback_data":"market_dispute:"+ident}])
+        rows.append([{"text":"⬅ مشترياتي","callback_data":"market_my_orders"}])
+        _edit(cid,mid,body,rows); return True
     if data=="market_my_listings":
         _seller_listings(uid,cid); return True
     if data.startswith("market_my_view:"):
