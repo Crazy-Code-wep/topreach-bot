@@ -96,7 +96,7 @@ def settlement_ready():
     return len(str(os.environ.get("CRON_SECRET") or "").strip()) >= 32
 
 def payout_ready():
-    # Deliberately disabled until a seller cash-out workflow is connected.
+    # Manual seller cash-out is implemented; public trading still requires explicit operator enable.
     return str(os.environ.get("ACCOUNT_MARKET_PAYOUTS_ENABLED") or "").strip().lower() in ("1","true","yes")
 
 def _send(cid, text, kb=None):
