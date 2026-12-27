@@ -815,8 +815,19 @@ def ensure_wallet_schema(user):
         "EGP": {"available": round(legacy_available, 2), "held": round(legacy_held, 2)},
         "USD": {"available": 0.0, "held": 0.0},
     }
-    user["earnings"] = {"EGP": 0.0, "USD": 0.0}
-    user["earnings_held"] = {"EGP": 0.0, "USD": 0.0}
+    # Preserve existing marketplace earnings during wallet schema migration.
+    for field in ("earnings", "earnings_held"):
+        balances = user.get(field)
+        if not isinstance(balances, dict):
+            balances = {}
+        normalized = {}
+        for currency in ("EGP", "USD"):
+            try: value = float(balances.get(currency, 0) or 0)
+            except (TypeError, ValueError): raise ValueError("Earnings balance is not numeric.")
+            if value < 0 or value != value or value in (float("inf"), float("-inf")):
+                raise ValueError("Earnings balance is invalid; financial operation refused.")
+            normalized[currency] = round(value, 2)
+        user[field] = normalized
     user["wallet_schema_version"] = 1
     user["wallet_currency"] = "EGP"
     user["wallet_country_verified"] = False
