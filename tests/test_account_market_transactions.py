@@ -99,6 +99,8 @@ class AccountMarketplaceAtomicTests(unittest.TestCase):
         self.assertEqual(buyer["wallets"]["EGP"]["available"], 900.0)
         self.assertEqual(buyer["wallets"]["EGP"]["held"], 100.0)
         self.assertEqual(listing["status"], "sold")
+        reserve = json.loads(self.client.get(account_market._key("ledger:1:reserve")))
+        self.assertEqual(reserve["event"], "buyer_reserve")
         second = account_market.create_purchase("buyer", "1")
         self.assertFalse(second["ok"])
         self.assertEqual(second["code"], "listing_unavailable")
@@ -114,6 +116,8 @@ class AccountMarketplaceAtomicTests(unittest.TestCase):
         self.assertEqual(buyer["wallets"]["EGP"]["held"], 0.0)
         self.assertEqual(seller["earnings"]["EGP"], 90.0)
         self.assertEqual(int(self.client.get(account_market._key("platform_commission_cents:EGP"))), 1000)
+        release_ledger = json.loads(self.client.get(account_market._key("ledger:"+order_id+":release")))
+        self.assertEqual(release_ledger["event"], "escrow_release")
         duplicate = account_market._release_or_refund(order_id, "release", admin_id="admin")
         self.assertFalse(duplicate["ok"])
         self.assertEqual(duplicate["code"], "already_settled")
@@ -132,6 +136,8 @@ class AccountMarketplaceAtomicTests(unittest.TestCase):
         self.assertEqual(seller["earnings"]["EGP"], 0.0)
         self.assertEqual(account_market._listing("1")["status"], "sold")
         self.assertFalse(self.client.exists(account_market._key("platform_commission_cents:EGP")))
+        refund_ledger = json.loads(self.client.get(account_market._key("ledger:"+order_id+":refund")))
+        self.assertEqual(refund_ledger["event"], "buyer_refund")
 
     def test_dispute_blocks_automatic_release(self):
         self._put_listing()
