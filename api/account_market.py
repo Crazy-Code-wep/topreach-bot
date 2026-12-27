@@ -459,7 +459,9 @@ return 1
                        args=[str(uid),dispute_id,json.dumps(dispute,ensure_ascii=False,separators=(",",":")),str(_now())])
     return {"ok":bool(int(ok or 0)),"dispute_id":dispute_id if int(ok or 0) else None}
 
-def create_purchase(uid, listing_id):
+def create_purchase(uid, listing_id, wallet_bucket='topup'):
+    if wallet_bucket not in ("topup","earnings"):
+        return {"ok":False,"code":"invalid_wallet_bucket"}
     if not payout_ready():
         return {"ok":False,"code":"payout_unavailable"}
     if not encryption_ready():
@@ -506,7 +508,7 @@ def create_purchase(uid, listing_id):
         "gross_amount":_f2(seller_amount),"buyer_amount":_f2(buyer_amount),"buyer_currency":buyer_currency,
         "seller_currency":seller_currency,"fx_rate":str(saved_fx),"fx_date":now,
         "commission_rate":str(commission_rate),"commission_amount":_f2(commission),
-        "seller_net_amount":_f2(seller_net),"status":"paid_held","escrow_status":"held",
+        "seller_net_amount":_f2(seller_net),"wallet_bucket":wallet_bucket,"status":"paid_held","escrow_status":"held",
         "escrow_until":now+86400,"created_at":now,"released_at":None,"refunded_at":None,
         "credentials_delivered":False,"dispute_id":None,
     }
@@ -526,10 +528,18 @@ if user.wallet_country_verified~=true or tostring(user.wallet_currency or '')~=A
 if tonumber(user.wallet_schema_version or 0)<1 or type(user.wallets)~='table' or type(user.wallets.EGP)~='table' then return cjson.encode({ok=false,code='wallet_schema_missing'}) end
 local currency=ARGV[3]
 if currency~='EGP' and currency~='USD' then return cjson.encode({ok=false,code='invalid_currency'}) end
+local wallet_bucket=ARGV[5]
+if wallet_bucket~='topup' and wallet_bucket~='earnings' then return cjson.encode({ok=false,code='invalid_wallet_bucket'}) end
 local bucket=user.wallets[currency]
+local available_map,held_map=bucket,bucket
+if wallet_bucket=='earnings' then
+ if type(user.earnings)~='table' then user.earnings={EGP=0,USD=0} end
+ if type(user.earnings_held)~='table' then user.earnings_held={EGP=0,USD=0} end
+ available_map,held_map=user.earnings,user.earnings_held
+end
 if type(bucket)~='table' then return cjson.encode({ok=false,code='wallet_bucket_missing'}) end
-local available=tonumber(bucket.available)
-local held=tonumber(bucket.held or 0)
+local available=tonumber(available_map.available or available_map[currency])
+local held=tonumber(held_map.held or held_map[currency] or 0)
 local amount=tonumber(order.buyer_amount)
 if not available or not held or not amount or amount<=0 then
  return cjson.encode({ok=false,code='insufficient_funds',available=available or 0})
@@ -540,8 +550,14 @@ local amount_cents=math.floor(amount*100+0.5)
 if available_cents<amount_cents then
  return cjson.encode({ok=false,code='insufficient_funds',available=available_cents/100})
 end
-bucket.available=(available_cents-amount_cents)/100
-bucket.held=(held_cents+amount_cents)/100
+if wallet_bucket=='topup' then
+ bucket.available=(available_cents-amount_cents)/100
+ bucket.held=(held_cents+amount_cents)/100
+else
+ user.earnings[currency]=(available_cents-amount_cents)/100
+ user.earnings_held[currency]=(held_cents+amount_cents)/100
+end
+order.wallet_bucket=wallet_bucket
 user.topup=math.floor((tonumber(user.wallets.EGP.available or 0)*100)+0.5)/100
 user.held=math.floor((tonumber(user.wallets.EGP.held or 0)*100)+0.5)/100
 user._record_version=(tonumber(user._record_version or 0)+1)
@@ -557,14 +573,14 @@ redis.call('SREM',KEYS[4],listing.id)
 redis.call('SADD',KEYS[5],listing.id)
 redis.call('SADD',KEYS[6],order.id)
 redis.call('SADD',KEYS[7],order.id)
-redis.call('SET',KEYS[8],cjson.encode({event='buyer_reserve',order_id=order.id,buyer_id=order.buyer_id,seller_id=order.seller_id,amount=order.buyer_amount,currency=order.buyer_currency,status='held',created_at=tonumber(ARGV[4])}))
+redis.call('SET',KEYS[8],cjson.encode({event='buyer_reserve',order_id=order.id,buyer_id=order.buyer_id,seller_id=order.seller_id,amount=order.buyer_amount,currency=order.buyer_currency,wallet_bucket=order.wallet_bucket,status='held',created_at=tonumber(ARGV[4])}))
 redis.call('SADD',KEYS[9],order.id..':reserve')
-return cjson.encode({ok=true,order=order,available=bucket.available,held=bucket.held})
+return cjson.encode({ok=true,order=order,available=(wallet_bucket=='topup' and bucket.available or user.earnings[currency]),held=(wallet_bucket=='topup' and bucket.held or user.earnings_held[currency]),wallet_bucket=wallet_bucket})
 """
     raw = _redis().eval(script,
         keys=[f"topreach:user:{uid}",_key("listing:"+str(listing_id)),_key("order:"+order_id),
               _key("listings:active"),_key("listings:sold"),_key("orders:all"),_key("orders:held"),_key("ledger:"+order_id+":reserve"),_key("ledger:all")],
-        args=[str(uid),order_json,buyer_currency,str(now)])
+        args=[str(uid),order_json,buyer_currency,str(now),wallet_bucket])
     if isinstance(raw,bytes): raw=raw.decode("utf-8")
     result=json.loads(raw) if isinstance(raw,str) else raw
     if not result.get("ok"):
@@ -608,8 +624,14 @@ if ARGV[1]=='release' then
  local bb=buyer.wallets and buyer.wallets[bc]
  if type(bb)~='table' then return cjson.encode({ok=false,code='buyer_wallet_missing'}) end
  if type(buyer.wallets)~='table' or type(buyer.wallets.EGP)~='table' then return cjson.encode({ok=false,code='buyer_wallet_corrupt'}) end
- local buyer_held=tonumber(bb.held or 0)
- local buyer_available=tonumber(bb.available or 0)
+ local buyer_available_map,buyer_held_map=bb,bb
+ if tostring(order.wallet_bucket or 'topup')=='earnings' then
+  if type(buyer.earnings)~='table' then buyer.earnings={EGP=0,USD=0} end
+  if type(buyer.earnings_held)~='table' then buyer.earnings_held={EGP=0,USD=0} end
+  buyer_available_map,buyer_held_map=buyer.earnings,buyer.earnings_held
+ end
+ local buyer_held=tonumber(buyer_held_map.held or buyer_held_map[bc] or 0)
+ local buyer_available=tonumber(buyer_available_map.available or buyer_available_map[bc] or 0)
  local buyer_amount=tonumber(ARGV[8])
  if not buyer_held or not buyer_available or buyer_available<0 or not buyer_amount or buyer_amount<=0 then return cjson.encode({ok=false,code='held_balance_mismatch'}) end
  local buyer_held_cents=math.floor(buyer_held*100+0.5)
@@ -626,7 +648,11 @@ if ARGV[1]=='release' then
  local current_cents=math.floor(current*100+0.5)
  local net_cents=math.floor(net*100+0.5)
  local commission_cents=math.floor(commission*100+0.5)
- bb.held=(buyer_held_cents-buyer_amount_cents)/100
+ if tostring(order.wallet_bucket or 'topup')=='topup' then
+  bb.held=(buyer_held_cents-buyer_amount_cents)/100
+ else
+  buyer.earnings_held[bc]=(buyer_held_cents-buyer_amount_cents)/100
+ end
  buyer.topup=math.floor((tonumber(buyer.wallets.EGP.available or 0)*100)+0.5)/100
  buyer.held=math.floor((tonumber(buyer.wallets.EGP.held or 0)*100)+0.5)/100
  buyer._record_version=(tonumber(buyer._record_version or 0)+1)
@@ -639,23 +665,34 @@ if ARGV[1]=='release' then
  order.released_at=tonumber(ARGV[7])
  redis.call('SET',KEYS[3],cjson.encode(seller))
  redis.call('INCRBY',KEYS[6],commission_cents)
- redis.call('SET',KEYS[7],cjson.encode({event='escrow_release',order_id=order.id,buyer_id=order.buyer_id,seller_id=order.seller_id,buyer_reserve_released=order.buyer_amount,buyer_currency=order.buyer_currency,seller_net=order.seller_net_amount,seller_currency=order.seller_currency,commission=order.commission_amount,commission_currency=order.seller_currency,status='released',created_at=tonumber(ARGV[7])}))
+ redis.call('SET',KEYS[7],cjson.encode({event='escrow_release',order_id=order.id,buyer_id=order.buyer_id,seller_id=order.seller_id,buyer_reserve_released=order.buyer_amount,buyer_currency=order.buyer_currency,wallet_bucket=order.wallet_bucket,seller_net=order.seller_net_amount,seller_currency=order.seller_currency,commission=order.commission_amount,commission_currency=order.seller_currency,status='released',created_at=tonumber(ARGV[7])}))
  redis.call('SADD',KEYS[9],order.id..':release')
 elseif ARGV[1]=='refund' then
  if type(buyer.wallets)~='table' or type(buyer.wallets.EGP)~='table' then return cjson.encode({ok=false,code='buyer_wallet_corrupt'}) end
  local bc=ARGV[5]
  local bucket=buyer.wallets and buyer.wallets[bc]
  if type(bucket)~='table' then return cjson.encode({ok=false,code='buyer_wallet_missing'}) end
- local held=tonumber(bucket.held or 0)
- local available=tonumber(bucket.available or 0)
+ local refund_map,refund_held_map=bucket,bucket
+ if tostring(order.wallet_bucket or 'topup')=='earnings' then
+  if type(buyer.earnings)~='table' then buyer.earnings={EGP=0,USD=0} end
+  if type(buyer.earnings_held)~='table' then buyer.earnings_held={EGP=0,USD=0} end
+  refund_map,refund_held_map=buyer.earnings,buyer.earnings_held
+ end
+ local held=tonumber(refund_held_map.held or refund_held_map[bc] or 0)
+ local available=tonumber(refund_map.available or refund_map[bc] or 0)
  local amount=tonumber(ARGV[8])
  if not held or not available or available<0 or not amount or amount<=0 then return cjson.encode({ok=false,code='held_balance_mismatch'}) end
  local held_cents=math.floor(held*100+0.5)
  local available_cents=math.floor(available*100+0.5)
  local amount_cents=math.floor(amount*100+0.5)
  if held_cents<amount_cents then return cjson.encode({ok=false,code='held_balance_mismatch'}) end
- bucket.held=(held_cents-amount_cents)/100
- bucket.available=(available_cents+amount_cents)/100
+ if tostring(order.wallet_bucket or 'topup')=='topup' then
+  bucket.held=(held_cents-amount_cents)/100
+  bucket.available=(available_cents+amount_cents)/100
+ else
+  buyer.earnings_held[bc]=(held_cents-amount_cents)/100
+  buyer.earnings[bc]=(available_cents+amount_cents)/100
+ end
  buyer.topup=math.floor((tonumber(buyer.wallets.EGP.available or 0)*100)+0.5)/100
  buyer.held=math.floor((tonumber(buyer.wallets.EGP.held or 0)*100)+0.5)/100
  buyer._record_version=(tonumber(buyer._record_version or 0)+1)
@@ -664,7 +701,7 @@ elseif ARGV[1]=='refund' then
  order.refunded_at=tonumber(ARGV[7])
  order.refund_reason=ARGV[3]
  redis.call('SET',KEYS[2],cjson.encode(buyer))
- redis.call('SET',KEYS[8],cjson.encode({event='buyer_refund',order_id=order.id,buyer_id=order.buyer_id,seller_id=order.seller_id,amount=order.buyer_amount,currency=order.buyer_currency,status='refunded',created_at=tonumber(ARGV[7])}))
+ redis.call('SET',KEYS[8],cjson.encode({event='buyer_refund',order_id=order.id,buyer_id=order.buyer_id,seller_id=order.seller_id,amount=order.buyer_amount,currency=order.buyer_currency,wallet_bucket=order.wallet_bucket,status='refunded',created_at=tonumber(ARGV[7])}))
  redis.call('SADD',KEYS[9],order.id..':refund')
 else
  return cjson.encode({ok=false,code='invalid_action'})
@@ -943,11 +980,42 @@ def handle_callback(uid,cid,mid,data):
                [{"text":"❌ إلغاء" if _lang(uid)=="ar" else "❌ Cancel","callback_data":"market_view:"+ident}]])
         return True
     if data.startswith("market_buy_confirm:"):
-        ident=data.split(":",1)[1]
-        result=create_purchase(uid,ident)
+        parts=data.split(":")
+        ident=parts[1] if len(parts)>1 else ""
+        wallet_bucket=parts[2] if len(parts)>2 else ""
+        if wallet_bucket not in ("topup","earnings"):
+            row=_listing(ident)
+            if not row or row.get("status")!="active":
+                _edit(cid,mid,"الحساب لم يعد متاحًا."); return True
+            buyer_cur=_currency(uid)
+            try:
+                seller_cur=str(row.get("currency") or "")
+                price=Decimal(str(row.get("price")))
+                if buyer_cur!=seller_cur:
+                    rate=_fx()
+                    price=price*rate if buyer_cur=="EGP" else price/rate
+                amount=_f2(price)
+                user=_user(uid)
+                ensure_schema=_CTX.get("ensure_wallet_schema")
+                if ensure_schema: ensure_schema(user)
+                topup=float((user.get("wallets") or {}).get(buyer_cur,{}).get("available",0) or 0)
+                earnings=float((user.get("earnings") or {}).get(buyer_cur,0) or 0)
+            except Exception:
+                _edit(cid,mid,_t(uid,"تعذر قراءة أرصدة المحافظ أو حساب السعر.","Could not read wallet balances or calculate the price.")); return True
+            rows=[]
+            if topup+0.000001>=amount:
+                rows.append([{"text":f"💳 الدفع من رصيد الشحن ({_cash_display(topup,buyer_cur)})","callback_data":f"market_buy_confirm:{ident}:topup"}])
+            if earnings+0.000001>=amount:
+                rows.append([{"text":f"💸 الدفع من الأرباح ({_cash_display(earnings,buyer_cur)})","callback_data":f"market_buy_confirm:{ident}:earnings"}])
+            if not rows:
+                _edit(cid,mid,_t(uid,f"❌ لا يوجد رصيد كافٍ. المطلوب {_cash_display(amount,buyer_cur)}. رصيد الشحن: {_cash_display(topup,buyer_cur)}. الأرباح: {_cash_display(earnings,buyer_cur)}.",f"❌ Insufficient balance. Required {_cash_display(amount,buyer_cur)}. Top-up: {_cash_display(topup,buyer_cur)}. Earnings: {_cash_display(earnings,buyer_cur)}.")); return True
+            rows.append([{"text":"❌ إلغاء" if _lang(uid)=="ar" else "❌ Cancel","callback_data":"market_view:"+ident}])
+            _edit(cid,mid,_t(uid,f"💳 اختر المحفظة لشراء الحساب #{_esc(ident)}.\nالمطلوب: {_cash_display(amount,buyer_cur)}\nسيُخصم المبلغ كاملًا من المحفظة المختارة فقط.",f"💳 Choose a wallet to buy account #{_esc(ident)}.\nRequired: {_cash_display(amount,buyer_cur)}\nThe full amount will be deducted from the selected wallet only."),rows)
+            return True
+        result=create_purchase(uid,ident,wallet_bucket)
         if not result.get("ok"):
-            messages_ar={"insufficient_funds":"رصيدك المتاح غير كافٍ.","listing_unavailable":"الحساب تم بيعه أو لم يعد متاحًا.","self_purchase":"لا يمكنك شراء حسابك الخاص.","secure_data_unavailable":"تعذر التحقق من بيانات الحساب المشفرة؛ لم يتم خصم أي رصيد.","settlement_unavailable":"نظام التسوية المؤجلة غير مهيأ؛ لم يتم خصم أي رصيد.","payout_unavailable":"سحب أرباح البائعين غير مهيأ؛ لم يتم خصم أي رصيد.","wallet_country_or_currency_unverified":"أكد دولة حسابك أولًا.","fx_or_price_unavailable":"تعذر حساب السعر أو سعر الصرف؛ لم يتم خصم أي رصيد.","listing_changed":"تغيرت بيانات العرض. افتح الحساب مرة أخرى قبل الشراء."}
-            messages_en={"insufficient_funds":"Your available balance is insufficient.","listing_unavailable":"This account has been sold or is no longer available.","self_purchase":"You cannot buy your own listing.","secure_data_unavailable":"The encrypted account credentials could not be verified. No balance was deducted.","settlement_unavailable":"The escrow scheduler is not configured. No balance was deducted.","payout_unavailable":"Seller payouts are not configured. No balance was deducted.","wallet_country_or_currency_unverified":"Verify your wallet country first.","fx_or_price_unavailable":"The price or exchange rate could not be calculated. No balance was deducted.","listing_changed":"The listing changed. Reopen it before purchasing."}
+            messages_ar={"invalid_wallet_bucket":"اختيار المحفظة غير صالح.","insufficient_funds":"رصيد المحفظة المختارة لم يعد كافيًا.","listing_unavailable":"الحساب تم بيعه أو لم يعد متاحًا.","self_purchase":"لا يمكنك شراء حسابك الخاص.","secure_data_unavailable":"تعذر التحقق من بيانات الحساب المشفرة؛ لم يتم خصم أي رصيد.","settlement_unavailable":"نظام التسوية المؤجلة غير مهيأ؛ لم يتم خصم أي رصيد.","payout_unavailable":"سحب أرباح البائعين غير مهيأ؛ لم يتم خصم أي رصيد.","wallet_country_or_currency_unverified":"أكد دولة حسابك أولًا.","fx_or_price_unavailable":"تعذر حساب السعر أو سعر الصرف؛ لم يتم خصم أي رصيد.","listing_changed":"تغيرت بيانات العرض. افتح الحساب مرة أخرى قبل الشراء."}
+            messages_en={"invalid_wallet_bucket":"Invalid wallet selection.","insufficient_funds":"The selected wallet no longer has enough funds.","listing_unavailable":"This account has been sold or is no longer available.","self_purchase":"You cannot buy your own listing.","secure_data_unavailable":"The encrypted account credentials could not be verified. No balance was deducted.","settlement_unavailable":"The escrow scheduler is not configured. No balance was deducted.","payout_unavailable":"Seller payouts are not configured. No balance was deducted.","wallet_country_or_currency_unverified":"Verify your wallet country first.","fx_or_price_unavailable":"The price or exchange rate could not be calculated. No balance was deducted.","listing_changed":"The listing changed. Reopen it before purchasing."}
             error_text="❌ "+(messages_en if _lang(uid)=="en" else messages_ar).get(result.get("code"),_t(uid,"تعذر إتمام الشراء. لم يتم خصم أي رصيد.","Purchase failed. No balance was deducted."))
             error_kb=[[{"text":"🌍 تأكيد الدولة","callback_data":"wallet_country_verify"}]] if result.get("code")=="wallet_country_or_currency_unverified" else None
             _edit(cid,mid,error_text,error_kb)
