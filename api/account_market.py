@@ -95,6 +95,10 @@ def encryption_ready():
 def settlement_ready():
     return len(str(os.environ.get("CRON_SECRET") or "").strip()) >= 32
 
+def payout_ready():
+    # Deliberately disabled until a seller cash-out workflow is connected.
+    return str(os.environ.get("ACCOUNT_MARKET_PAYOUTS_ENABLED") or "").strip().lower() in ("1","true","yes")
+
 def _send(cid, text, kb=None):
     return _CTX["send"](cid, text, kb)
 
@@ -282,6 +286,9 @@ def start_sell(uid, cid):
     if not _private_chat(uid,cid):
         _send(cid,_t(uid,"🔒 إضافة الحسابات للبيع متاحة من المحادثة الخاصة مع البوت فقط.","🔒 Account listings can only be submitted in your private chat with the bot."))
         return
+    if not payout_ready():
+        _send(cid,_t(uid,"⚠️ البيع متوقف مؤقتًا حتى يتم ربط طريقة سحب أرباح البائعين.","⚠️ Selling is paused until a seller payout method is connected."))
+        return
     if not encryption_ready() or not settlement_ready():
         missing = "TOPREACH_ENCRYPTION_SECRET" if not encryption_ready() else "CRON_SECRET"
         _send(cid, _t(uid, f"⚠️ سوق الحسابات غير جاهز لاستقبال العروض. يلزم إعداد المتغير {missing} في Vercel أولًا.", f"⚠️ The account marketplace is not ready yet. Configure {missing} in Vercel before submitting accounts."))
@@ -453,6 +460,8 @@ return 1
     return {"ok":bool(int(ok or 0)),"dispute_id":dispute_id if int(ok or 0) else None}
 
 def create_purchase(uid, listing_id):
+    if not payout_ready():
+        return {"ok":False,"code":"payout_unavailable"}
     if not encryption_ready():
         return {"ok":False,"code":"encryption_unavailable"}
     if not settlement_ready():
@@ -724,6 +733,7 @@ def _admin_dashboard(uid,cid):
     scope=_scope()
     security_state=("جاهز" if encryption_ready() else "مفتاح التشفير غير مضبوط")
     scheduler_state=("جاهز" if settlement_ready() else "CRON_SECRET غير مضبوط")
+    payout_state=("مفعّل" if payout_ready() else "متوقف حتى ربط السحب")
     sales={"EGP":Decimal("0"),"USD":Decimal("0")}
     settled_sales={"EGP":Decimal("0"),"USD":Decimal("0")}
     commissions={"EGP":Decimal("0"),"USD":Decimal("0")}
@@ -741,7 +751,7 @@ def _admin_dashboard(uid,cid):
             commissions[currency]+=Decimal(str(order.get("commission_amount") or 0))
             seller_nets[currency]+=Decimal(str(order.get("seller_net_amount") or 0))
             released+=1
-    _send(cid,f"🛍 <b>إدارة سوق الحسابات</b>\n\n🕓 قيد المراجعة: {pending}\n🟢 معروض للبيع: {active}\n✅ مباع: {sold}\n⚠️ نزاعات مفتوحة: {disputes}\n⏳ طلبات بانتظار التسوية: {pending_orders}\n\n💰 إجمالي المبيعات: EGP {_f2(sales['EGP']):.2f} | USD {_f2(sales['USD']):.2f}\nالمبيعات المسوّاة: {released}\nEGP المسوّى: {_f2(settled_sales['EGP']):.2f} | عمولة: {_f2(commissions['EGP']):.2f} | صافي البائعين: {_f2(seller_nets['EGP']):.2f}\nUSD المسوّى: {_f2(settled_sales['USD']):.2f} | عمولة: {_f2(commissions['USD']):.2f} | صافي البائعين: {_f2(seller_nets['USD']):.2f}\n\n🔐 التشفير: <b>{security_state}</b>\n⏱️ التسوية المجدولة: <b>{scheduler_state}</b>\n⚠️ سحب أرباح البائعين: يحتاج ربط مسار سحب؛ لا يوجد سحب نقدي حاليًا في TopReach.\n\nعمولة المنصة: <b>{rate}%</b>\nنطاق البيع: <b>{'المصريون فقط' if scope=='egypt_only' else 'كل الدول المؤكدة'}</b>",
+    _send(cid,f"🛍 <b>إدارة سوق الحسابات</b>\n\n🕓 قيد المراجعة: {pending}\n🟢 معروض للبيع: {active}\n✅ مباع: {sold}\n⚠️ نزاعات مفتوحة: {disputes}\n⏳ طلبات بانتظار التسوية: {pending_orders}\n\n💰 إجمالي المبيعات: EGP {_f2(sales['EGP']):.2f} | USD {_f2(sales['USD']):.2f}\nالمبيعات المسوّاة: {released}\nEGP المسوّى: {_f2(settled_sales['EGP']):.2f} | عمولة: {_f2(commissions['EGP']):.2f} | صافي البائعين: {_f2(seller_nets['EGP']):.2f}\nUSD المسوّى: {_f2(settled_sales['USD']):.2f} | عمولة: {_f2(commissions['USD']):.2f} | صافي البائعين: {_f2(seller_nets['USD']):.2f}\n\n🔐 التشفير: <b>{security_state}</b>\n⏱️ التسوية المجدولة: <b>{scheduler_state}</b>\n💸 سحب أرباح البائعين: <b>{payout_state}</b>.\n\nعمولة المنصة: <b>{rate}%</b>\nنطاق البيع: <b>{'المصريون فقط' if scope=='egypt_only' else 'كل الدول المؤكدة'}</b>",
           [[{"text":f"📋 مراجعة الحسابات ({pending})","callback_data":"market_admin_pending"}],
            [{"text":"🛍 الحسابات المعروضة","callback_data":"market_admin_active"}],
            [{"text":f"✅ الحسابات المباعة ({sold})","callback_data":"market_admin_sold"}],
@@ -936,8 +946,8 @@ def handle_callback(uid,cid,mid,data):
         ident=data.split(":",1)[1]
         result=create_purchase(uid,ident)
         if not result.get("ok"):
-            messages_ar={"insufficient_funds":"رصيدك المتاح غير كافٍ.","listing_unavailable":"الحساب تم بيعه أو لم يعد متاحًا.","self_purchase":"لا يمكنك شراء حسابك الخاص.","secure_data_unavailable":"تعذر التحقق من بيانات الحساب المشفرة؛ لم يتم خصم أي رصيد.","settlement_unavailable":"نظام التسوية المؤجلة غير مهيأ؛ لم يتم خصم أي رصيد.","wallet_country_or_currency_unverified":"أكد دولة حسابك أولًا.","fx_or_price_unavailable":"تعذر حساب السعر أو سعر الصرف؛ لم يتم خصم أي رصيد.","listing_changed":"تغيرت بيانات العرض. افتح الحساب مرة أخرى قبل الشراء."}
-            messages_en={"insufficient_funds":"Your available balance is insufficient.","listing_unavailable":"This account has been sold or is no longer available.","self_purchase":"You cannot buy your own listing.","secure_data_unavailable":"The encrypted account credentials could not be verified. No balance was deducted.","settlement_unavailable":"The escrow scheduler is not configured. No balance was deducted.","wallet_country_or_currency_unverified":"Verify your wallet country first.","fx_or_price_unavailable":"The price or exchange rate could not be calculated. No balance was deducted.","listing_changed":"The listing changed. Reopen it before purchasing."}
+            messages_ar={"insufficient_funds":"رصيدك المتاح غير كافٍ.","listing_unavailable":"الحساب تم بيعه أو لم يعد متاحًا.","self_purchase":"لا يمكنك شراء حسابك الخاص.","secure_data_unavailable":"تعذر التحقق من بيانات الحساب المشفرة؛ لم يتم خصم أي رصيد.","settlement_unavailable":"نظام التسوية المؤجلة غير مهيأ؛ لم يتم خصم أي رصيد.","payout_unavailable":"سحب أرباح البائعين غير مهيأ؛ لم يتم خصم أي رصيد.","wallet_country_or_currency_unverified":"أكد دولة حسابك أولًا.","fx_or_price_unavailable":"تعذر حساب السعر أو سعر الصرف؛ لم يتم خصم أي رصيد.","listing_changed":"تغيرت بيانات العرض. افتح الحساب مرة أخرى قبل الشراء."}
+            messages_en={"insufficient_funds":"Your available balance is insufficient.","listing_unavailable":"This account has been sold or is no longer available.","self_purchase":"You cannot buy your own listing.","secure_data_unavailable":"The encrypted account credentials could not be verified. No balance was deducted.","settlement_unavailable":"The escrow scheduler is not configured. No balance was deducted.","payout_unavailable":"Seller payouts are not configured. No balance was deducted.","wallet_country_or_currency_unverified":"Verify your wallet country first.","fx_or_price_unavailable":"The price or exchange rate could not be calculated. No balance was deducted.","listing_changed":"The listing changed. Reopen it before purchasing."}
             error_text="❌ "+(messages_en if _lang(uid)=="en" else messages_ar).get(result.get("code"),_t(uid,"تعذر إتمام الشراء. لم يتم خصم أي رصيد.","Purchase failed. No balance was deducted."))
             error_kb=[[{"text":"🌍 تأكيد الدولة","callback_data":"wallet_country_verify"}]] if result.get("code")=="wallet_country_or_currency_unverified" else None
             _edit(cid,mid,error_text,error_kb)
@@ -1031,6 +1041,8 @@ def handle_callback(uid,cid,mid,data):
         allowed,reason=_seller_allowed(row["seller_id"])
         if not allowed:
             _edit(cid,mid,"⚠️ لا يمكن الموافقة: البائع لم يعد مستوفيًا لسياسة الدول المسموح لها بالبيع."); return True
+        if not payout_ready():
+            _edit(cid,mid,"⚠️ لا يمكن نشر الحسابات قبل ربط مسار سحب أرباح البائعين."); return True
         if not encryption_ready() or not settlement_ready():
             _edit(cid,mid,"⚠️ لا يمكن الموافقة قبل ضبط TOPREACH_ENCRYPTION_SECRET وCRON_SECRET في Vercel."); return True
         try: _decrypt(row["credentials_enc"])
