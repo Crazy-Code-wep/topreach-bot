@@ -8212,3 +8212,30 @@ def handle_text(uid, cid, text, message_id=None):
         if cost < 0: send(cid,"التكلفة لا يمكن أن تكون سالبة."); return
         servs=get_services(); nid=str(max([int(x.get("id",999)) for x in servs if str(x.get("id","")).isdigit()] + [999])+1); pl=find_plat(st.get("platform", ""), True) or st.get("platform", "Instagram")
         servs.append({"id":nid,"name":st["name"],"platform":pl,"sub":st["sub"],"price":st["price"],"cost":cost,"min":st["min"],"max":st["max"],"desc":st.get("desc",""),"hidden":False,"supplier":"manual","supplier_service_id":"","api_enabled":False}); save_services(servs); clear_state(uid); send(cid,f"✅ اتحفظت الخدمة {esc(st['name'])}\nسعر البيع: {st['price']} ج / 1000\nتكلفة المورد: {cost} ج / 1000\nالمورد: يدوي")
+
+# --- Independent account marketplace integration ---
+def _refresh_market_user(uid):
+    key = f"topreach:user:{uid}"
+    MEM.pop(key, None)
+    MEM_TS.pop(key, None)
+    return get_user(uid)
+
+account_market.configure_market(
+    redis=redis,
+    send=send,
+    edit=edit,
+    tg=tg,
+    notify=notify_admin_event,
+    is_admin=is_admin,
+    can_admin=can_admin,
+    user_lang=user_lang,
+    esc=esc,
+    get_user=get_user,
+    user_currency=user_currency,
+    has_verified_wallet_country=has_verified_wallet_country,
+    is_verified_egyptian=is_verified_egyptian,
+    currency_fx_rate=currency_fx_rate,
+    refresh_user=_refresh_market_user,
+    request_authorization=lambda: request.headers.get("Authorization", ""),
+)
+account_market.register_routes(app)
