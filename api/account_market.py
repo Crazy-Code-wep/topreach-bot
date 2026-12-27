@@ -206,7 +206,8 @@ def start_sell(uid, cid):
         return
     allowed, reason = _seller_allowed(uid)
     if not allowed:
-        _send(cid, reason)
+        kb=[[{"text":"🌍 تأكيد الدولة","callback_data":"wallet_country_verify"}]] if not _CTX.get("has_verified_wallet_country",lambda x:False)(str(uid)) else None
+        _send(cid, reason, kb)
         return
     rows = [[{"text":f"{p['emoji']} {p['name']}","callback_data":"market_platform:"+p["id"]}] for p in _platforms()]
     rows.append([{"text":"❌ إلغاء" if _lang(uid)=="en" else "❌ إلغاء","callback_data":"market_cancel"}])
@@ -778,7 +779,9 @@ def handle_callback(uid,cid,mid,data):
         result=create_purchase(uid,ident)
         if not result.get("ok"):
             messages={"insufficient_funds":"رصيدك المتاح غير كافٍ.","listing_unavailable":"الحساب تم بيعه أو لم يعد متاحًا.","self_purchase":"لا يمكنك شراء حسابك الخاص.","secure_data_unavailable":"تعذر التحقق من بيانات الحساب المشفرة؛ لم يتم خصم أي رصيد.","wallet_country_or_currency_unverified":"أكد دولة حسابك أولًا."}
-            _edit(cid,mid,"❌ "+messages.get(result.get("code"),"تعذر إتمام الشراء. لم يتم خصم أي رصيد."))
+            error_text="❌ "+messages.get(result.get("code"),"تعذر إتمام الشراء. لم يتم خصم أي رصيد.")
+            error_kb=[[{"text":"🌍 تأكيد الدولة","callback_data":"wallet_country_verify"}]] if result.get("code")=="wallet_country_or_currency_unverified" else None
+            _edit(cid,mid,error_text,error_kb)
             return True
         order=result["order"]
         listing=_listing(ident)
@@ -911,7 +914,17 @@ def handle_callback(uid,cid,mid,data):
         rows=[[{"text":"⬅ طلبات الشراء","callback_data":"market_admin_orders"}]]
         if not row.get("credentials_delivered"):
             rows.insert(0,[{"text":"🔐 إعادة إرسال بيانات الحساب للمشتري","callback_data":"market_admin_retry_delivery:"+ident}])
+        if row.get("escrow_status")=="held" and _now()>=int(row.get("escrow_until") or 0):
+            rows.insert(0,[{"text":"💰 إعادة محاولة تحرير الأرباح","callback_data":"market_admin_release_due:"+ident}])
         _edit(cid,mid,body,rows); return True
+    if data.startswith("market_admin_release_due:"):
+        if not _admin(uid): _edit(cid,mid,"غير مصرح."); return True
+        ident=data.split(":",1)[1]; order=_order(ident)
+        if not order or order.get("escrow_status")!="held" or _now()<int(order.get("escrow_until") or 0):
+            _edit(cid,mid,"لم تنتهِ فترة الحماية بعد أو تمت تسوية الطلب بالفعل."); return True
+        result=_release_or_refund(ident,"release",admin_id=uid,reason="admin_retry_due_release")
+        _edit(cid,mid,"✅ تمت التسوية بنجاح." if result.get("ok") else "⚠️ تعذرت التسوية. لم يتم تغيير الرصيد.",[[{"text":"⬅ الطلب","callback_data":"market_admin_order:"+ident}]])
+        return True
     if data.startswith("market_admin_retry_delivery:"):
         if not _admin(uid): _edit(cid,mid,"غير مصرح."); return True
         ident=data.split(":",1)[1]; order=_order(ident); listing=_listing(order.get("listing_id")) if order else None
