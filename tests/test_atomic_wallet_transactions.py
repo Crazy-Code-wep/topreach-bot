@@ -229,6 +229,27 @@ class AtomicWalletTransactionTests(unittest.TestCase):
         self.assertEqual(result["code"], "order_records_mismatch")
         self.assertEqual(self._user()["wallets"]["USD"], {"available": 8.5, "held": 1.5})
 
+    def test_earnings_wallet_reservation_and_refund_keep_topup_separate(self):
+        user = self._user()
+        user["earnings"] = {"EGP": 0.0, "USD": 5.0}
+        user["earnings_held"] = {"EGP": 0.0, "USD": 0.0}
+        self.client.set(f"topreach:user:{self.uid}", json.dumps(user))
+        order = self._order(2.0, wallet_bucket="earnings")
+        created = bot.create_order_atomic(self.uid, order, "earnings-wallet-order")
+        self.assertTrue(created["ok"], created)
+        held = self._user()
+        self.assertEqual(held["earnings"]["USD"], 3.0)
+        self.assertEqual(held["earnings_held"]["USD"], 2.0)
+        self.assertEqual(held["wallets"]["USD"]["available"], 10.0)
+        self.assertEqual(held["wallets"]["USD"]["held"], 0.0)
+        refunded = bot.settle_order_atomic(created["order"]["no"], "refunded", reason="test")
+        self.assertTrue(refunded["ok"], refunded)
+        restored = self._user()
+        self.assertEqual(restored["earnings"]["USD"], 5.0)
+        self.assertEqual(restored["earnings_held"]["USD"], 0.0)
+        self.assertEqual(restored["wallets"]["USD"]["available"], 10.0)
+        self.assertEqual(restored["wallets"]["USD"]["held"], 0.0)
+
     def test_refund_restores_exact_currency_once(self):
         created = bot.create_order_atomic(self.uid, self._order(2.5), "refund-order")
         no = created["order"]["no"]
@@ -824,6 +845,8 @@ class AtomicWalletTransactionTests(unittest.TestCase):
             "topup": 10.0,
             "held": 0.0,
             "orders": [],
+            "earnings": {"EGP": 22.5, "USD": 1.25},
+            "earnings_held": {"EGP": 0.0, "USD": 0.0},
             "_record_version": 0,
         }
         key = f"topreach:user:{self.uid}"
@@ -848,6 +871,8 @@ class AtomicWalletTransactionTests(unittest.TestCase):
 
         self.assertEqual(calls["count"], 2)
         self.assertEqual(migrated["wallets"]["EGP"]["available"], 15.0)
+        self.assertEqual(migrated["earnings"]["EGP"], 22.5)
+        self.assertEqual(migrated["earnings"]["USD"], 1.25)
         self.assertEqual(migrated["_record_version"], 2)
         stored = json.loads(self.client.get(key))
         self.assertEqual(stored["wallets"]["EGP"]["available"], 15.0)
