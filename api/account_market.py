@@ -166,6 +166,8 @@ def _commission():
     return rate
 
 def _state(uid):
+    if not _CTX.get("redis"):
+        return {}
     return _load(_key("state:" + str(uid)), {}) or {}
 
 def _set_state(uid, state):
