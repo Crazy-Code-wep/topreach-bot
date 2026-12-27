@@ -2270,6 +2270,30 @@ def supplier_cfg():
     return migrated
 def save_supplier_cfg(v): db_set("topreach:supplier:smmxserver", v)
 
+def save_supplier_cfg_durable(v):
+    """Persist supplier settings with a fresh Redis write/read check.
+    Retry the backend even when REDIS_DOWN is stale from a transient failure.
+    """
+    global REDIS_DOWN
+    key = "topreach:supplier:smmxserver"
+    raw = json.dumps(v, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    if not redis:
+        raise RuntimeError("Upstash Redis is not configured.")
+    try:
+        _db_backend_set(key, raw)
+        stored = _db_backend_get(key)
+        if isinstance(stored, bytes):
+            stored = stored.decode("utf-8")
+        if stored != raw:
+            raise RuntimeError("Supplier settings read-after-write verification failed.")
+        now = time.monotonic()
+        MEM[key] = v
+        MEM_TS[key] = now
+        REDIS_DOWN = False
+    except Exception:
+        REDIS_DOWN = True
+        raise
+
 def purge_legacy_supplier_data():
     """One-time removal of legacy JTSMMPANEL data; preserve customers and wallet balances."""
     marker = "topreach:migrations:smmxserver_only_v1"
@@ -8101,9 +8125,8 @@ def handle_text(uid, cid, text, message_id=None):
         cfg["test_ok"]=False
         cfg.pop("tested_at",None)
         try:
-            # API credentials must be durably stored before confirming success.
-            # db_set() can silently keep data in process memory when Redis is unavailable.
-            db_set_strict("topreach:supplier:smmxserver", cfg)
+            # Retry Redis even if REDIS_DOWN is stale; confirm only after read-back.
+            save_supplier_cfg_durable(cfg)
         except Exception:
             send(cid,"❌ تعذر حفظ API Key بشكل دائم في قاعدة البيانات. لم يتم تأكيد الحفظ؛ تأكد من اتصال قاعدة البيانات ثم أعد المحاولة.")
             return
