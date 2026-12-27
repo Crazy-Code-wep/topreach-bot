@@ -790,7 +790,7 @@ def _payout_request(uid, amount, details):
     ident = str(_redis().incr(_key("payout_counter")))
     now = _now()
     row = {"id":ident,"seller_id":str(uid),"amount":_f2(amount),"currency":currency,
-           "details":details,"status":"pending","created_at":now,"updated_at":now,
+           "details_enc":_encrypt({"details":details}),"status":"pending","created_at":now,"updated_at":now,
            "paid_at":None,"rejected_at":None}
     script = """
 local raw=redis.call('GET',KEYS[1])
@@ -826,7 +826,7 @@ return cjson.encode({ok=true,payout=payout})
     if result.get("ok"):
         try: _CTX.get("refresh_user",lambda x:None)(str(uid))
         except Exception: pass
-        _notify("💸 طلب سحب أرباح جديد",f"رقم الطلب: <b>#{_esc(ident)}</b>\nالبائع: <code>{_esc(uid)}</code>\nالمبلغ: <b>{_cash_display(amount,currency)}</b>\nبيانات الاستلام: {_esc(details)}","market_admin_payouts")
+        _notify("💸 طلب سحب أرباح جديد",f"رقم الطلب: <b>#{_esc(ident)}</b>\nالبائع: <code>{_esc(uid)}</code>\nالمبلغ: <b>{_cash_display(amount,currency)}</b>\nتم إرفاق بيانات الاستلام المشفرة داخل الطلب.","market_admin_payouts")
     return result
 
 def _decide_payout(ident, action, admin_id):
@@ -1089,8 +1089,8 @@ def _admin_settings(uid,cid):
 def handle_callback(uid,cid,mid,data):
     if not str(data).startswith("market_"):
         return False
-    if (str(data).startswith("market_admin") or str(data) in ("market_sell","market_my_listings","market_my_orders")
-        or str(data)=="market_sell_submit" or str(data).startswith(("market_platform:","market_my_view:","market_buyer_order:","market_edit_","market_remove:","market_buy:","market_buy_confirm:","market_dispute:"))):
+    if (str(data).startswith("market_admin") or str(data) in ("market_sell","market_my_listings","market_my_orders","market_payouts","market_payout_start")
+        or str(data)=="market_sell_submit" or str(data).startswith(("market_platform:","market_my_view:","market_buyer_order:","market_edit_","market_remove:","market_buy:","market_buy_confirm:","market_dispute:","market_payout_view:"))):
         if not _private_chat(uid,cid):
             _edit(cid,mid,_t(uid,"🔒 هذه العملية متاحة في المحادثة الخاصة مع البوت فقط.","🔒 This action is available only in your private chat with the bot."))
             return True
