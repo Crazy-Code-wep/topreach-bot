@@ -711,20 +711,18 @@ def find_admin_service(key):
     return None
 def user_currency(uid):
     user = get_user(str(uid))
-    # Currency is controlled by verified country onboarding, never by a user-selected display toggle.
-    if user.get("wallet_country_verified") and user.get("wallet_currency") in ("EGP", "USD"):
-        return user["wallet_currency"]
-    return "EGP"
+    # Country confirmation is no longer a user-facing prerequisite.
+    return user.get("wallet_currency") if user.get("wallet_currency") in ("EGP", "USD") else "EGP"
 
 def is_verified_egyptian(uid):
     user = get_user(str(uid))
-    # Use the saved country/currency result; a stale boolean must not force
-    # users to repeat country confirmation after an older wallet migration.
-    return bool(str(user.get("wallet_country") or "").upper() == "EG" and user.get("wallet_currency") == "EGP")
+    # Legacy accounts without country metadata continue on the default EGP wallet.
+    country = str(user.get("wallet_country") or "EG").upper()
+    return bool(country == "EG" and user_currency(uid) == "EGP")
 
 def has_verified_wallet_country(uid):
-    user = get_user(str(uid))
-    return bool(user.get("wallet_country") and user.get("wallet_currency") in ("EGP", "USD"))
+    # Compatibility helper: no country-confirmation gate remains.
+    return user_currency(uid) in ("EGP", "USD")
 
 def egypt_topup_unavailable_text():
     return "وسائل Vodafone Cash وEtisalat Cash متاحة للحسابات المصرية بعد التحقق من الدولة. افتح إعداد الدولة أولًا؛ لن نعرض وسائل دفع محلية لحساب غير موثّق."
@@ -752,17 +750,11 @@ def wallet_money(amount, currency):
 
 def currency_menu_text(uid):
     user = get_user(str(uid))
-    if user.get("wallet_country_verified") and user.get("wallet_currency") in ("EGP", "USD"):
-        cur = user["wallet_currency"]
-        return f"💱 <b>عملة حسابك</b>\nالدولة المثبتة: <b>{esc(user.get('wallet_country', ''))}</b>\nعملة المحفظة: <b>{cur}</b>\n\n🔒 العملة مرتبطة بدولة الحساب ولا يمكن تغييرها يدويًا."
-    return "💱 <b>تحديد عملة الحساب</b>\nلم يتم التحقق من دولة حسابك بعد. اضغط الزر لتحديد الدولة تلقائيًا من اتصالك وتثبيت عملة المحفظة."
+    cur = user_currency(uid)
+    country = str(user.get("wallet_country") or ("EG" if cur == "EGP" else ""))
+    return f"💱 <b>عملة حسابك</b>\nالدولة: <b>{esc(country)}</b>\nعملة المحفظة: <b>{cur}</b>\n\n🔒 العملة مرتبطة بإعدادات المحفظة."
 def currency_menu_kb(uid):
-    user = get_user(str(uid))
-    rows = []
-    if not user.get("wallet_country_verified"):
-        rows.append([{"text":"🌍 تحديد الدولة تلقائيًا","web_app":{"url":WALLET_COUNTRY_APP_URL}}])
-    rows.append([{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}])
-    return rows
+    return [[{"text":"⬅ القائمة الرئيسية","callback_data":"menu_home"}]]
 def ensure_wallet_schema(user):
     """Create isolated EGP/USD ledgers while preserving legacy balances as EGP."""
     if not isinstance(user, dict):
@@ -1045,7 +1037,7 @@ local rounded_amount = math.floor(amount * 100 + 0.5) / 100
 if math.abs(amount - rounded_amount) > 0.000001 then
   return cjson.encode({ok=false, code='wallet_amount_precision'})
 end
-if user.wallet_country_verified ~= true or tostring(user.wallet_currency or '') ~= currency then
+if tostring(user.wallet_currency or 'EGP') ~= currency then
   return cjson.encode({ok=false, code='wallet_country_or_currency_unverified'})
 end
 amount = rounded_amount
@@ -1055,9 +1047,9 @@ if tonumber(user.wallet_schema_version or 0) < 1 or type(user.wallets) ~= 'table
   user.wallets = {EGP={available=old_available,held=old_held},USD={available=0,held=0}}
   user.wallet_schema_version = 1
   user.wallet_currency = 'EGP'
-  user.wallet_country_verified = false
-  user.wallet_country = nil
-  user.wallet_country_source = nil
+  user.wallet_country_verified = true
+  user.wallet_country = 'EG'
+  user.wallet_country_source = 'legacy_default'
   user._record_version = (tonumber(user._record_version or 0) or 0) + 1
   user.topup = user.wallets.EGP.available
   user.held = user.wallets.EGP.held
@@ -1887,11 +1879,13 @@ if ARGV[2] == 'done' then
     user.wallets = {EGP={available=old_available, held=old_held}, USD={available=0, held=0}}
     user.wallet_schema_version = 1
     user.wallet_currency = 'EGP'
-    user.wallet_country_verified = false
+    user.wallet_country_verified = true
+    user.wallet_country = user.wallet_country or 'EG'
+    user.wallet_country_source = user.wallet_country_source or 'legacy_default'
   end
   if type(user.wallets.EGP) ~= 'table' then user.wallets.EGP = {available=0, held=0} end
   if type(user.wallets.USD) ~= 'table' then user.wallets.USD = {available=0, held=0} end
-  if user.wallet_country_verified ~= true or tostring(user.wallet_currency or '') ~= currency then
+  if tostring(user.wallet_currency or 'EGP') ~= currency then
     return cjson.encode({ok=false,code='wallet_country_or_currency_unverified'})
   end
   local current = tonumber(user.wallets[currency].available)
