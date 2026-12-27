@@ -729,6 +729,7 @@ def _admin_dashboard(uid,cid):
     _send(cid,f"🛍 <b>إدارة سوق الحسابات</b>\n\n🕓 قيد المراجعة: {pending}\n🟢 معروض للبيع: {active}\n✅ مباع: {sold}\n⚠️ نزاعات مفتوحة: {disputes}\n⏳ طلبات بانتظار التسوية: {pending_orders}\n\n💰 المبيعات المسوّاة: {released}\nEGP: {_f2(sales['EGP']):.2f} | عمولة: {_f2(commissions['EGP']):.2f} | صافي البائعين: {_f2(seller_nets['EGP']):.2f}\nUSD: {_f2(sales['USD']):.2f} | عمولة: {_f2(commissions['USD']):.2f} | صافي البائعين: {_f2(seller_nets['USD']):.2f}\n\n🔐 التشفير: <b>{security_state}</b>\n⏱️ التسوية المجدولة: <b>{scheduler_state}</b>\n⚠️ سحب أرباح البائعين: يحتاج ربط مسار سحب؛ لا يوجد سحب نقدي حاليًا في TopReach.\n\nعمولة المنصة: <b>{rate}%</b>\nنطاق البيع: <b>{'المصريون فقط' if scope=='egypt_only' else 'كل الدول المؤكدة'}</b>",
           [[{"text":f"📋 مراجعة الحسابات ({pending})","callback_data":"market_admin_pending"}],
            [{"text":"🛍 الحسابات المعروضة","callback_data":"market_admin_active"}],
+           [{"text":f"✅ الحسابات المباعة ({sold})","callback_data":"market_admin_sold"}],
            [{"text":"🧾 طلبات الشراء","callback_data":"market_admin_orders"}],
            [{"text":f"⚠️ النزاعات ({disputes})","callback_data":"market_admin_disputes"}],
            [{"text":"⚙️ إعدادات السوق","callback_data":"market_admin_settings"}],
@@ -1060,6 +1061,23 @@ def handle_callback(uid,cid,mid,data):
             if row: rows.append([{"text":f"#{ident} | {row.get('platform_name') or row.get('platform')} | {row.get('price')} {row.get('currency')}","callback_data":"market_admin_review:"+ident}])
         rows.append([{"text":"⬅ إدارة السوق","callback_data":"market_admin"}])
         _send(cid,"🛍 الحسابات المعروضة حاليًا:",rows); return True
+    if data=="market_admin_sold":
+        if not _admin(uid): _edit(cid,mid,"غير مصرح."); return True
+        rows=[]
+        for ident in _set_members("listings:sold")[:40]:
+            row=_listing(ident)
+            if row:
+                rows.append([{"text":f"#{ident} | {row.get('platform_name') or row.get('platform')} | طلب #{row.get('order_id') or '—'}","callback_data":"market_admin_sold_listing:"+ident}])
+        rows.append([{"text":"⬅ إدارة السوق","callback_data":"market_admin"}])
+        _send(cid,"✅ <b>الحسابات المباعة</b>",rows); return True
+    if data.startswith("market_admin_sold_listing:"):
+        if not _admin(uid): _edit(cid,mid,"غير مصرح."); return True
+        ident=data.split(":",1)[1]; listing=_listing(ident)
+        if not listing: _edit(cid,mid,"العرض غير موجود."); return True
+        order=_order(listing.get("order_id")) if listing.get("order_id") else None
+        if not order: _edit(cid,mid,"سجل الطلب غير موجود."); return True
+        body=f"✅ <b>الحساب المباع #{ident}</b>\nالمنصة: {_esc(listing.get('platform_name') or listing.get('platform'))}\nالسعر: {_cash_display(listing['price'],listing['currency'])}\nالبائع: <code>{_esc(order['seller_id'])}</code>\nالمشتري: <code>{_esc(order['buyer_id'])}</code>\nرقم الطلب: <b>#{_esc(order['id'])}</b>\nحالة الحجز: {order['escrow_status']}"
+        _edit(cid,mid,body,[[{"text":"⬅ الحسابات المباعة","callback_data":"market_admin_sold"}]]); return True
     if data=="market_admin_orders":
         if not _admin(uid): _edit(cid,mid,"غير مصرح."); return True
         rows=[]
