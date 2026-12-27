@@ -222,7 +222,7 @@ def handle_text(uid, cid, text, message_id=None):
     state = _state(uid)
     step = state.get("step")
     if not step or not str(step).startswith("market_"):
-        return False
+        return handle_text_edits(uid,cid,text,message_id)
     allowed, reason = _seller_allowed(uid) if step.startswith("market_sell_") else (True, "")
     if not allowed:
         _clear_state(uid)
@@ -326,7 +326,7 @@ def handle_text(uid, cid, text, message_id=None):
         _clear_state(uid)
         _send(cid,"✅ تمت إضافة المنصة.")
         return True
-    return False
+    return handle_text_edits(uid,cid,text,message_id)
 
 def submit_dispute(uid, order_id, reason):
     order = _order(order_id)
@@ -945,7 +945,7 @@ def handle_text_edits(uid,cid,text,message_id=None):
         _save(_key("listing:"+str(row["id"])),row)
         _redis().srem(_key("listings:active"),str(row["id"])); _redis().sadd(_key("listings:pending"),str(row["id"]))
         _clear_state(uid); _send(cid,"تم تحديث الوصف وإعادة العرض للمراجعة."); return True
-    return handle_text_edits(uid,cid,text,message_id)
+    return False
 
 def register_routes(app):
     @app.route("/account-market-escrow-release", methods=["GET"])
