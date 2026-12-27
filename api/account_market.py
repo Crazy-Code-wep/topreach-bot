@@ -92,6 +92,9 @@ def encryption_ready():
     except Exception:
         return False
 
+def settlement_ready():
+    return len(str(os.environ.get("CRON_SECRET") or "").strip()) >= 32
+
 def _send(cid, text, kb=None):
     return _CTX["send"](cid, text, kb)
 
@@ -270,8 +273,9 @@ def _seller_allowed(uid):
     return True, ""
 
 def start_sell(uid, cid):
-    if not encryption_ready():
-        _send(cid, "⚠️ سوق الحسابات غير مفعّل بعد. يلزم إعداد مفتاح التشفير الآمن في Vercel قبل استقبال بيانات الحسابات.")
+    if not encryption_ready() or not settlement_ready():
+        missing = "TOPREACH_ENCRYPTION_SECRET" if not encryption_ready() else "CRON_SECRET"
+        _send(cid, f"⚠️ سوق الحسابات غير جاهز لاستقبال العروض. يلزم إعداد المتغير {missing} في Vercel أولًا.")
         return
     allowed, reason = _seller_allowed(uid)
     if not allowed:
@@ -440,6 +444,8 @@ return 1
 def create_purchase(uid, listing_id):
     if not encryption_ready():
         return {"ok":False,"code":"encryption_unavailable"}
+    if not settlement_ready():
+        return {"ok":False,"code":"settlement_unavailable"}
     listing = _listing(listing_id)
     if not listing or listing.get("status") != "active":
         return {"ok":False,"code":"listing_unavailable"}
@@ -679,6 +685,8 @@ def _admin_dashboard(uid,cid):
     disputes=len(_set_members("disputes:open"))
     rate=_commission()
     scope=_scope()
+    security_state=("جاهز" if encryption_ready() else "مفتاح التشفير غير مضبوط")
+    scheduler_state=("جاهز" if settlement_ready() else "CRON_SECRET غير مضبوط")
     sales={"EGP":Decimal("0"),"USD":Decimal("0")}
     commissions={"EGP":Decimal("0"),"USD":Decimal("0")}
     released=0
@@ -861,7 +869,7 @@ def handle_callback(uid,cid,mid,data):
         ident=data.split(":",1)[1]
         result=create_purchase(uid,ident)
         if not result.get("ok"):
-            messages={"insufficient_funds":"رصيدك المتاح غير كافٍ.","listing_unavailable":"الحساب تم بيعه أو لم يعد متاحًا.","self_purchase":"لا يمكنك شراء حسابك الخاص.","secure_data_unavailable":"تعذر التحقق من بيانات الحساب المشفرة؛ لم يتم خصم أي رصيد.","wallet_country_or_currency_unverified":"أكد دولة حسابك أولًا.","fx_or_price_unavailable":"تعذر حساب السعر أو سعر الصرف؛ لم يتم خصم أي رصيد.","listing_changed":"تغيرت بيانات العرض. افتح الحساب مرة أخرى قبل الشراء."}
+            messages={"insufficient_funds":"رصيدك المتاح غير كافٍ.","listing_unavailable":"الحساب تم بيعه أو لم يعد متاحًا.","self_purchase":"لا يمكنك شراء حسابك الخاص.","secure_data_unavailable":"تعذر التحقق من بيانات الحساب المشفرة؛ لم يتم خصم أي رصيد.","settlement_unavailable":"نظام التسوية المؤجلة غير مهيأ؛ لم يتم خصم أي رصيد.","wallet_country_or_currency_unverified":"أكد دولة حسابك أولًا.","fx_or_price_unavailable":"تعذر حساب السعر أو سعر الصرف؛ لم يتم خصم أي رصيد.","listing_changed":"تغيرت بيانات العرض. افتح الحساب مرة أخرى قبل الشراء."}
             error_text="❌ "+messages.get(result.get("code"),"تعذر إتمام الشراء. لم يتم خصم أي رصيد.")
             error_kb=[[{"text":"🌍 تأكيد الدولة","callback_data":"wallet_country_verify"}]] if result.get("code")=="wallet_country_or_currency_unverified" else None
             _edit(cid,mid,error_text,error_kb)
@@ -936,6 +944,8 @@ def handle_callback(uid,cid,mid,data):
         ident=data.split(":",1)[1]; row=_listing(ident)
         if not row or row.get("status")!="pending_review":
             _edit(cid,mid,"العرض لم يعد قيد المراجعة."); return True
+        if not encryption_ready() or not settlement_ready():
+            _edit(cid,mid,"⚠️ لا يمكن الموافقة قبل ضبط TOPREACH_ENCRYPTION_SECRET وCRON_SECRET في Vercel."); return True
         try: _decrypt(row["credentials_enc"])
         except Exception: _edit(cid,mid,"❌ بيانات الدخول غير قابلة لفك التشفير. لا يمكن الموافقة."); return True
         result=_admin_listing_status(ident,"active")
