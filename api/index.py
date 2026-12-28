@@ -1,5 +1,5 @@
 import os, json, requests, html, time, hmac, hashlib, re, unicodedata, functools, traceback, io, base64, ipaddress
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qsl, quote, urlparse
 from flask import Flask, request, jsonify
 from api import account_market
 app = Flask(__name__)
@@ -3451,6 +3451,7 @@ def api_settings_kb():
     cfg=supplier_cfg(); mode=cfg.get("mode","manual")
     return [[{"text":"🔑 إضافة / تغيير API Key","callback_data":"api_set_key"}],
             [{"text":"🧪 اختبار الاتصال والرصيد","callback_data":"api_test"},{"text":"📥 جلب خدمات المورد","callback_data":"api_fetch"}],
+            [{"text":"📅 إعداد / فحص جدولة QStash","callback_data":"api_qstash_setup"}],
             [{"text":"⚡ استيراد كل الخدمات تلقائيًا","callback_data":"api_import_all"}],
             [{"text":"🧭 تقرير مطابقة الخدمات غير المربوطة","callback_data":"match_report:0"}],
             [{"text":"🔄 تفعيل / تحديث سعر الدولار تلقائيًا","callback_data":"api_auto_fx"}],
@@ -5964,166 +5965,183 @@ def wallet_country_mini_app():
     resume_wallet_country_pending_action(uid, user)
     return jsonify({"ok":True,"country":country,"currency":currency})
 
-@app.route("/supplier-catalog-refresh", methods=["GET"])
-def supplier_catalog_refresh_endpoint():
-    """Refresh supplier services and USD/EGP every six hours; notify the admin."""
-    expected = CRON_SECRET.strip()
-    supplied = request.headers.get("Authorization", "")
-    if not expected or not hmac.compare_digest(supplied, "Bearer " + expected):
-        return jsonify({"ok": False, "error": "unauthorized"}), 401
+def run_supplier_catalog_refresh():
+    """Refresh USD/EGP and the live SMMXServer catalog as one verified operation."""
     if not redis or REDIS_DOWN:
-        notify_admin_event(
-            "❌ تعذر التحديث التلقائي للخدمات وسعر الدولار",
-            "قاعدة البيانات غير متاحة؛ لم يتم تنفيذ التحديث.",
-            "admin_api",
-        )
-        return jsonify({"ok": False, "error": "database_unavailable"}), 503
+        raise RuntimeError("قاعدة البيانات غير متاحة؛ لم يبدأ التحديث.")
+    fx_ok, fx_error = refresh_usd_egp(force=True)
+    if not fx_ok:
+        raise RuntimeError("تعذر تحديث سعر USD/EGP: " + str(fx_error or "مصدر الصرف غير متاح"))
+    cfg = supplier_cfg()
+    fx_rate = float(cfg.get("usd_egp", 0) or 0)
+    if fx_rate <= 0:
+        raise RuntimeError("لا يوجد سعر USD/EGP صالح؛ تعذر استيراد الخدمات بأمان.")
+    result = supplier_request("services")
+    if not isinstance(result, list) or not result:
+        raise ValueError("استجابة قائمة الخدمات فارغة أو غير صالحة.")
+    clean, seen_ids = [], set()
+    invalid_limits = invalid_rows = 0
+    for row in result:
+        if not isinstance(row, dict) or not row.get("service"):
+            invalid_rows += 1
+            continue
+        sid = str(row.get("service") or "").strip()
+        if not sid or sid in seen_ids:
+            invalid_rows += 1
+            continue
+        seen_ids.add(sid)
+        try:
+            minimum_f, maximum_f, rate_f = float(row.get("min")), float(row.get("max")), float(row.get("rate"))
+            if not minimum_f.is_integer() or not maximum_f.is_integer() or minimum_f < 1 or maximum_f < minimum_f or rate_f <= 0:
+                raise ValueError("Invalid supplier service fields")
+        except (TypeError, ValueError, OverflowError):
+            invalid_limits += 1
+            continue
+        entry = {
+            "service": sid, "name": str(row.get("name") or ""),
+            "type": str(row.get("type") or ""), "category": str(row.get("category") or ""),
+            "description": supplier_service_description(row), "rate": str(row.get("rate")),
+            "min": int(minimum_f), "max": int(maximum_f),
+            "refill": bool(row.get("refill", False)), "cancel": bool(row.get("cancel", False)),
+        }
+        average_time = str(row.get("average_time") or "").strip()
+        if average_time:
+            entry["average_time"] = average_time
+        clean.append(entry)
+    if not clean or invalid_limits or invalid_rows:
+        raise ValueError("قائمة المورد غير مكتملة أو تحتوي بيانات غير صالحة ({} حدود/أسعار غير صحيحة، {} صفوف غير صالحة أو مكررة). لم يتم استبدال قائمة الخدمات المحفوظة.".format(invalid_limits, invalid_rows))
+    db_set_strict("topreach:supplier:smmxserver:services", clean)
+    cfg = supplier_cfg()
+    cfg["services_fetched_at"] = int(time.time())
+    cfg["services_invalid_limits"] = 0
+    save_supplier_cfg(cfg)
+    if REDIS_DOWN:
+        raise RuntimeError("تعذر حفظ بيانات الكتالوج الجديدة في قاعدة البيانات.")
+    sync_report = import_all_supplier_services()
+    added, skipped, _margin, activated, _total, price_updated, _linked, removed_count, refunded_count = sync_report
+    finished_at = int(time.time())
+    report = {
+        "last_success_at": finished_at,
+        "last_success_at_utc": time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(finished_at)),
+        "usd_egp": fx_rate, "services_fetched": len(clean), "added": added,
+        "updated_or_activated": activated, "price_updated": price_updated,
+        "removed": removed_count, "refunded": refunded_count, "skipped": skipped,
+    }
+    db_set_strict("topreach:supplier:catalog_refresh:last_success", report)
+    details = (
+        "🕒 وقت التنفيذ: <code>{}</code>\n"
+        "💱 سعر الدولار: <b>{:.4f} EGP</b>\n"
+        "📥 خدمات تم جلبها: <b>{}</b>\n"
+        "🆕 خدمات جديدة: <b>{}</b>\n"
+        "♻️ خدمات تم تحديثها/تفعيلها: <b>{}</b>\n"
+        "💰 أسعار بيع تم تحديثها: <b>{}</b>\n"
+        "🗑 خدمات لم تعد موجودة: <b>{}</b>\n"
+        "↩️ طلبات معلقة تم استردادها: <b>{}</b>\n"
+        "⏭ خدمات مستبعدة: <b>{}</b>"
+    ).format(report["last_success_at_utc"], fx_rate, len(clean), added, activated, price_updated, removed_count, refunded_count, skipped)
+    notify_admin_event("✅ اكتمل تحديث الخدمات وسعر الدولار", details, "admin_api")
+    return report
 
+
+def run_supplier_catalog_refresh_locked(source="qstash"):
+    """Serialize scheduled and manual refreshes with a Redis lease."""
+    if not redis or REDIS_DOWN:
+        raise RuntimeError("قاعدة البيانات غير متاحة.")
     lock_key = "topreach:locks:supplier_catalog_refresh"
     lock_token = str(time.time_ns())
-    try:
-        acquired = redis.set(lock_key, lock_token, ex=1800, nx=True)
-    except Exception as exc:
-        notify_admin_event(
-            "❌ تعذر بدء التحديث التلقائي",
-            "تعذر إنشاء قفل الحماية في قاعدة البيانات: <code>" + esc(type(exc).__name__) + "</code>",
-            "admin_api",
-        )
-        return jsonify({"ok": False, "error": "lock_unavailable"}), 503
+    acquired = redis.set(lock_key, lock_token, ex=1800, nx=True)
     if not acquired:
-        return jsonify({"ok": True, "skipped": "already_running"}), 200
-
-    fx_ok = False
-    fx_error = None
-    catalog_count = 0
-    sync_report = None
+        raise RuntimeError("يوجد تحديث آخر قيد التنفيذ؛ أعد المحاولة بعد انتهائه.")
     try:
-        fx_ok, fx_error = refresh_usd_egp(force=True)
-        cfg = supplier_cfg()
-        fx_rate = float(cfg.get("usd_egp", 0) or 0)
-        if fx_rate <= 0:
-            raise RuntimeError("لا يوجد سعر USD/EGP صالح؛ تعذر استيراد الخدمات بأمان.")
-
-        result = supplier_request("services")
-        if not isinstance(result, list) or not result:
-            raise ValueError("استجابة قائمة الخدمات فارغة أو غير صالحة.")
-
-        clean = []
-        seen_ids = set()
-        invalid_limits = 0
-        invalid_rows = 0
-        for row in result:
-            if not isinstance(row, dict) or not row.get("service"):
-                invalid_rows += 1
-                continue
-            sid = str(row.get("service") or "").strip()
-            if not sid or sid in seen_ids:
-                invalid_rows += 1
-                continue
-            seen_ids.add(sid)
-            try:
-                minimum_f = float(row.get("min"))
-                maximum_f = float(row.get("max"))
-                rate_f = float(row.get("rate"))
-                if (not minimum_f.is_integer() or not maximum_f.is_integer()
-                        or minimum_f < 1 or maximum_f < minimum_f or rate_f <= 0):
-                    raise ValueError("Invalid supplier service fields")
-            except (TypeError, ValueError, OverflowError):
-                invalid_limits += 1
-                continue
-            entry = {
-                "service": sid,
-                "name": str(row.get("name") or ""),
-                "type": str(row.get("type") or ""),
-                "category": str(row.get("category") or ""),
-                "description": supplier_service_description(row),
-                "rate": str(row.get("rate")),
-                "min": int(minimum_f),
-                "max": int(maximum_f),
-                "refill": bool(row.get("refill", False)),
-                "cancel": bool(row.get("cancel", False)),
-            }
-            average_time = str(row.get("average_time") or "").strip()
-            if average_time:
-                entry["average_time"] = average_time
-            clean.append(entry)
-
-        if not clean or invalid_limits or invalid_rows:
-            raise ValueError(
-                "قائمة المورد غير مكتملة أو تحتوي بيانات غير صالحة "
-                "({} حدود/أسعار غير صحيحة، {} صفوف غير صالحة أو مكررة). "
-                "لم يتم استبدال قائمة الخدمات المحفوظة.".format(invalid_limits, invalid_rows)
-            )
-
-        # Save the validated source catalog, then rebuild/update the customer catalog
-        # through the same guarded importer used by the admin workflow.
-        db_set("topreach:supplier:smmxserver:services", clean)
-        cfg = supplier_cfg()
-        cfg["services_fetched_at"] = int(time.time())
-        cfg["services_invalid_limits"] = 0
-        save_supplier_cfg(cfg)
-        if REDIS_DOWN:
-            raise RuntimeError("تعذر حفظ قائمة الخدمات الجديدة في قاعدة البيانات.")
-
-        sync_report = import_all_supplier_services()
-        catalog_count = len(clean)
-        added, skipped, _margin, activated, _total, price_updated, _linked, removed_count, refunded_count = sync_report
-        finished_at = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime())
-        fx_line = (
-            "💱 سعر الدولار: <b>{:.4f} EGP</b> — تم تحديثه الآن.".format(fx_rate)
-            if fx_ok else
-            "⚠️ سعر الدولار: <b>{:.4f} EGP</b> — تعذر جلب سعر جديد، تم الاحتفاظ بآخر سعر محفوظ. السبب: <code>{}</code>".format(fx_rate, esc(str(fx_error or "غير معروف")[:180]))
-        )
-        details = (
-            "🕒 وقت التنفيذ: <code>{}</code>\n"
-            "{}\n"
-            "📥 خدمات المورد التي تم جلبها: <b>{}</b>\n"
-            "🆕 خدمات جديدة: <b>{}</b>\n"
-            "♻️ خدمات تم تحديثها/تفعيلها: <b>{}</b>\n"
-            "💰 أسعار بيع تم تحديثها: <b>{}</b>\n"
-            "🗑 خدمات لم تعد موجودة: <b>{}</b>\n"
-            "↩️ طلبات معلقة تم استردادها بسبب حذف الخدمة: <b>{}</b>\n"
-            "⏭ خدمات مستبعدة: <b>{}</b>"
-        ).format(finished_at, fx_line, catalog_count, added, activated, price_updated, removed_count, refunded_count, skipped)
-        notify_admin_event(
-            "✅ اكتمل التحديث التلقائي للخدمات وسعر الدولار" if fx_ok else "⚠️ اكتمل تحديث الخدمات مع تعذر تحديث سعر الدولار",
-            details,
-            "admin_api",
-        )
-        return jsonify({
-            "ok": True,
-            "fx_updated": bool(fx_ok),
-            "fx_rate": fx_rate,
-            "services_fetched": catalog_count,
-            "added": added,
-            "updated_or_activated": activated,
-            "price_updated": price_updated,
-            "removed": removed_count,
-            "refunded": refunded_count,
-            "skipped": skipped,
-        }), 200 if fx_ok else 207
-    except Exception as exc:
-        error_text = str(exc)[:300]
-        notify_admin_event(
-            "❌ فشل التحديث التلقائي للخدمات وسعر الدولار",
-            "💱 تحديث سعر الدولار: {}\n📦 عدد الخدمات التي تم جلبها قبل الخطأ: {}\nالسبب: <code>{}</code>\nلم يتم إعلان اكتمال تحديث الكتالوج.".format(
-                "نجح" if fx_ok else ("فشل: " + esc(str(fx_error or "غير متاح")[:140])),
-                catalog_count,
-                esc(error_text),
-            ),
-            "admin_api",
-        )
-        print("[SUPPLIER_CATALOG_REFRESH_FATAL] " + type(exc).__name__, flush=True)
-        return jsonify({"ok": False, "error": type(exc).__name__}), 503
+        report = run_supplier_catalog_refresh()
+        report["source"] = source
+        return report
     finally:
         try:
-            current = redis.get(lock_key) if redis else None
+            current = redis.get(lock_key)
             if isinstance(current, bytes):
                 current = current.decode("utf-8")
             if str(current or "") == lock_token:
                 redis.delete(lock_key)
         except Exception:
+            print("[SUPPLIER_CATALOG_REFRESH_LOCK_RELEASE] failed", flush=True)
+
+
+def qstash_worker_url():
+    value = os.environ.get("QSTASH_WORKER_URL", "").strip()
+    parsed = urlparse(value)
+    if parsed.scheme != "https" or not parsed.netloc or parsed.query or parsed.fragment:
+        raise RuntimeError("QSTASH_WORKER_URL يجب أن يكون رابط HTTPS كاملًا لنقطة /qstash-supplier-refresh بدون query أو fragment.")
+    if not parsed.path.rstrip("/").endswith("/qstash-supplier-refresh"):
+        raise RuntimeError("QSTASH_WORKER_URL يجب أن ينتهي بالمسار /qstash-supplier-refresh.")
+    return value.rstrip("/")
+
+
+def ensure_qstash_schedule():
+    """Create/update and then verify the fixed QStash six-hour schedule."""
+    token = os.environ.get("QSTASH_TOKEN", "").strip()
+    if not token:
+        raise RuntimeError("متغير QSTASH_TOKEN غير محفوظ في Production.")
+    destination = qstash_worker_url()
+    schedule_id = "topreach-supplier-fx-refresh-v1"
+    headers = {
+        "Authorization": "Bearer " + token, "Content-Type": "application/json",
+        "Upstash-Cron": "0 */6 * * *", "Upstash-Schedule-Id": schedule_id,
+    }
+    response = requests.post(
+        "https://qstash.upstash.io/v2/schedules/" + quote(destination, safe=":/"),
+        headers=headers, json={"job": "topreach_supplier_catalog_and_fx_refresh"},
+        timeout=(5, 20),
+    )
+    if not response.ok:
+        raise RuntimeError("QStash رفض إنشاء الجدولة: HTTP {}".format(response.status_code))
+    verify = requests.get("https://qstash.upstash.io/v2/schedules",
+        headers={"Authorization": "Bearer " + token}, timeout=(5, 20))
+    if not verify.ok:
+        raise RuntimeError("تم إرسال إعداد الجدولة لكن تعذر التحقق منها داخل QStash: HTTP {}".format(verify.status_code))
+    payload = verify.json()
+    schedules = payload if isinstance(payload, list) else payload.get("schedules", []) if isinstance(payload, dict) else []
+    matched = next((item for item in schedules if isinstance(item, dict)
+        and str(item.get("scheduleId") or item.get("schedule_id") or "") == schedule_id), None)
+    if not matched:
+        raise RuntimeError("لم تظهر جدولة TopReach في قائمة QStash بعد إنشائها.")
+    if str(matched.get("cron") or "").strip() != "0 */6 * * *":
+        raise RuntimeError("الجدولة المسجلة في QStash لا تطابق التوقيت المطلوب.")
+    if str(matched.get("destination") or "").rstrip("/") != destination:
+        raise RuntimeError("وجهة الجدولة المسجلة في QStash لا تطابق QSTASH_WORKER_URL.")
+    return {"schedule_id": schedule_id, "cron": "0 */6 * * *", "destination": destination}
+
+
+@app.route("/qstash-supplier-refresh", methods=["POST"])
+def qstash_supplier_refresh_endpoint():
+    """QStash-signed worker endpoint. Failed work returns 5xx for QStash retries."""
+    current_key = os.environ.get("QSTASH_CURRENT_SIGNING_KEY", "").strip()
+    next_key = os.environ.get("QSTASH_NEXT_SIGNING_KEY", "").strip()
+    signature = request.headers.get("Upstash-Signature", "")
+    if not current_key or not next_key or not signature:
+        return jsonify({"ok": False, "error": "qstash_signature_configuration_missing"}), 401
+    try:
+        from qstash import Receiver
+        receiver = Receiver(current_signing_key=current_key, next_signing_key=next_key)
+        raw_body = request.get_data(cache=True, as_text=True)
+        valid = receiver.verify(body=raw_body, signature=signature, url=qstash_worker_url())
+        if valid is False:
+            return jsonify({"ok": False, "error": "invalid_qstash_signature"}), 401
+    except Exception as exc:
+        print("[QSTASH_SIGNATURE_VERIFY] " + type(exc).__name__, flush=True)
+        return jsonify({"ok": False, "error": "invalid_qstash_signature"}), 401
+    try:
+        report = run_supplier_catalog_refresh_locked("qstash")
+        return jsonify({"ok": True, **report}), 200
+    except Exception as exc:
+        print("[QSTASH_SUPPLIER_REFRESH_FAILED] " + type(exc).__name__, flush=True)
+        try:
+            notify_admin_event("❌ فشل تحديث الخدمات وسعر الدولار عبر QStash",
+                "العملية لم تُسجل كتحديث ناجح، وسيعيد QStash المحاولة.\nالسبب: <code>{}</code>".format(esc(str(exc)[:250])),
+                "admin_api")
+        except Exception:
             pass
+        return jsonify({"ok": False, "error": type(exc).__name__}), 503
 
 
 @app.route("/supplier-status-sync", methods=["GET"])
@@ -7538,6 +7556,23 @@ def handle_cb(uid, cid, mid, data):
             ok, err = refresh_usd_egp()
             if not ok: fx_note = f"\n\n⚠️ تعذر تحديث سعر الصرف الآن، وسيظل آخر سعر محفوظ مستخدمًا: {esc(err)}"
         edit(cid,mid,api_settings_text()+fx_note,api_settings_kb())
+    elif data == "api_qstash_setup":
+        if not is_admin(uid):
+            edit(cid,mid,"❌ إعداد جدولة QStash متاح للأدمن الرئيسي فقط.")
+            return
+        edit(cid,mid,"⏳ جاري إنشاء / تحديث الجدولة والتحقق منها داخل QStash...")
+        try:
+            schedule = ensure_qstash_schedule()
+            edit(cid,mid,
+                "✅ <b>تم التحقق من جدولة QStash</b>\n\n"
+                "🆔 Schedule ID: <code>{}</code>\n"
+                "⏱ الجدول: <code>{}</code>\n"
+                "🔗 نقطة التنفيذ: <code>{}</code>\n\n"
+                "سيتم إرسال طلب POST كل 6 ساعات، والتحقق من توقيع QStash قبل التنفيذ.".format(
+                    esc(schedule["schedule_id"]), esc(schedule["cron"]), esc(schedule["destination"])),
+                api_settings_kb())
+        except Exception as exc:
+            edit(cid,mid,"❌ لم يتم تأكيد إنشاء الجدولة داخل QStash.\nالسبب: "+esc(str(exc)[:300]),api_settings_kb())
     elif data == "api_set_key":
         save_state(uid,{"step":"api_key"}); edit(cid,mid,"🔑 ابعت API Key الخاص بـ SMMXServer هنا.\n\nالمفتاح هيتخزن في قاعدة بيانات البوت، ومش هيظهر في الرسائل بعد الحفظ.")
     elif data == "api_set_fx":
@@ -7561,89 +7596,26 @@ def handle_cb(uid, cid, mid, data):
             cfg=supplier_cfg(); cfg["test_ok"]=False; save_supplier_cfg(cfg)
             edit(cid,mid,api_settings_text()+f"\n\n❌ <b>فشل الاختبار:</b> {esc(str(e)[:300])}",api_settings_kb())
     elif data == "api_fetch":
+        edit(cid,mid,"⏳ جاري تحديث سعر الدولار وجلب الخدمات ومزامنة المتجر. لن يتم تعديل بيانات الطلبات السابقة أو هوامش الربح.")
         try:
-            result=supplier_request("services")
-            if not isinstance(result,list): raise ValueError("استجابة الخدمات ليست قائمة بالشكل المتوقع.")
-            clean=[]
-            invalid_limits=0
-            invalid_rows=0
-            seen_service_ids=set()
-            for x in result:
-                if not isinstance(x,dict) or not x.get("service"):
-                    invalid_rows += 1
-                    continue
-                provider_id=str(x.get("service")).strip()
-                if not provider_id or provider_id in seen_service_ids:
-                    invalid_rows += 1
-                    continue
-                seen_service_ids.add(provider_id)
-                # Never invent provider limits; reject missing or malformed min/max.
-                try:
-                    min_num=float(x.get("min"))
-                    max_num=float(x.get("max"))
-                    if not min_num.is_integer() or not max_num.is_integer():
-                        raise ValueError("Non-integer provider limits")
-                    minimum=int(min_num)
-                    maximum=int(max_num)
-                    if minimum < 1 or maximum < minimum:
-                        raise ValueError("Invalid provider limits")
-                except (TypeError, ValueError, OverflowError):
-                    invalid_limits += 1
-                    continue
-                entry = {"service":str(x.get("service")),"name":str(x.get("name","")),"type":str(x.get("type","")),"category":str(x.get("category","")),"description":supplier_service_description(x),"rate":str(x.get("rate","0")),"min":minimum,"max":maximum,"refill":bool(x.get("refill",False)),"cancel":bool(x.get("cancel",False))}
-                average_time = str(x.get("average_time") or "").strip()
-                if average_time:
-                    entry["average_time"] = average_time
-                clean.append(entry)
-            if not clean:
-                raise ValueError("المورد لم يرجع خدمات بحدود min/max صحيحة؛ لم يتم استبدال القائمة القديمة.")
-            if invalid_limits or invalid_rows:
-                raise ValueError(
-                    "قائمة المورد غير مكتملة أو تحتوي بيانات غير صالحة "
-                    "({} حدود غير صحيحة، {} صفوف غير صالحة/مكررة). "
-                    "لم نحذف أو نحدّث أي منتج لحماية المتجر.".format(invalid_limits, invalid_rows)
-                )
-            description_diag = supplier_description_diagnostics(result)
-            db_set("topreach:supplier:smmxserver:services",clean)
-            cfg=supplier_cfg()
-            cfg["services_fetched_at"]=int(time.time())
-            cfg["services_invalid_limits"]=invalid_limits
-            save_supplier_cfg(cfg)
-
-            # Fetching a fresh provider catalog must also synchronize the live
-            # customer catalog; otherwise the bot keeps displaying stale saved
-            # product names, rates and limits until a separate manual import.
-            sync_report = None
-            if float(cfg.get("usd_egp", 0) or 0) > 0:
-                sync_report = import_all_supplier_services()
-
-            kb,msg=api_services_page(0, uid)
-            sync_line = ""
-            if sync_report:
-                added, skipped, _margin, activated, _total, price_updated, _linked, removed_count, refunded_count = sync_report
-                sync_line = (
-                    f"\n\n🔄 <b>تم تحديث المتجر تلقائيًا:</b>"
-                    f"\n🆕 خدمات جديدة: {added}"
-                    f"\n♻️ خدمات تم تحديث بياناتها/تفعيلها: {activated}"
-                    f"\n💰 أسعار تم تحديثها: {price_updated}"
-                    f"\n🗑 خدمات حذفها المورد وتم حذفها من المتجر: {removed_count}"
-                    f"\n↩️ طلبات معلقة أُلغيت واستُردت: {refunded_count}"
-                    f"\n⏭ خدمات مستبعدة لبيانات غير صالحة: {skipped}"
-                )
-            else:
-                sync_line = "\n\n⚠️ تم حفظ القائمة، لكن لم تتم مزامنة الأسعار والمنتجات لأن سعر الدولار غير مضبوط."
-            diag_paths = ", ".join(description_diag["paths"]) if description_diag["paths"] else "لم يتم العثور على حقول وصف نصية في عينة الاستجابة"
-            diag_sample = ", ".join(description_diag["sample_keys"]) if description_diag["sample_keys"] else "لا توجد مفاتيح ظاهرة"
-            diag_line = (
-                f"\n\n🔎 <b>تشخيص وصف المورد (أسماء الحقول فقط):</b>"
-                f"\n📋 الخدمات المفحوصة: {description_diag['inspected']}"
-                f"\n📝 خدمات بها وصف قابل للقراءة: {description_diag['described']}"
-                f"\n🔑 مسارات حقول الوصف المكتشفة: <code>{esc(diag_paths[:500])}</code>"
-                f"\n🧩 مفاتيح أول خدمة: <code>{esc(diag_sample[:500])}</code>"
-            )
-            edit(cid,mid,f"✅ تم جلب {len(clean)} خدمة بحدود صحيحة من المورد.\n⚠️ خدمات مستبعدة لغياب/خطأ الحدود: {invalid_limits}{sync_line}{diag_line}\n\n"+msg,kb)
-        except Exception as e:
-            edit(cid,mid,f"❌ تعذر جلب الخدمات: {esc(str(e)[:300])}",[[{"text":"⬅ إعدادات المورد","callback_data":"admin_api"}]])
+            report = run_supplier_catalog_refresh_locked("manual")
+            edit(cid,mid,
+                "✅ <b>اكتملت المزامنة اليدوية</b>\n\n"
+                "💱 سعر الدولار: <b>{:.4f} EGP</b>\n"
+                "📥 الخدمات التي تم جلبها: <b>{}</b>\n"
+                "🆕 خدمات جديدة: <b>{}</b>\n"
+                "♻️ خدمات تم تحديثها/تفعيلها: <b>{}</b>\n"
+                "💰 أسعار بيع تم تحديثها: <b>{}</b>\n"
+                "🗑 خدمات لم تعد موجودة: <b>{}</b>\n"
+                "↩️ طلبات معلقة تم استردادها: <b>{}</b>\n"
+                "⏭ خدمات مستبعدة: <b>{}</b>\n"
+                "🕒 آخر تحديث ناجح: <code>{}</code>".format(
+                    report["usd_egp"], report["services_fetched"], report["added"],
+                    report["updated_or_activated"], report["price_updated"], report["removed"],
+                    report["refunded"], report["skipped"], report["last_success_at_utc"]),
+                api_settings_kb())
+        except Exception as exc:
+            edit(cid,mid,"❌ فشلت المزامنة. لم يتم تسجيل تحديث ناجح.\nالسبب: "+esc(str(exc)[:300]),api_settings_kb())
     elif data == "api_import_all":
         if not supplier_cfg().get("usd_egp"):
             edit(cid,mid,"⚠️ حدّث سعر الدولار أولًا حتى تُحسب تكلفة وسعر بيع الخدمات بالجنيه بشكل صحيح.",[[{"text":"🔄 تحديث سعر الدولار","callback_data":"api_auto_fx"}],[{"text":"⬅ إعدادات المورد","callback_data":"admin_api"}]])
