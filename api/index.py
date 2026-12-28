@@ -3441,7 +3441,7 @@ def api_settings_text(balance_override=None, currency_override=None):
     bal_currency = currency_override or cfg.get("currency", "USD")
     bal_txt = f"\n💳 رصيد المورد: {esc(bal)} {esc(bal_currency)}" if bal is not None else ""
     fx = cfg.get("usd_egp", 0)
-    fx_mode = "تلقائي يومي (سعر السوق)" if cfg.get("usd_egp_auto") else "يدوي"
+    fx_mode = "تلقائي كل 6 ساعات عبر QStash (سعر السوق)" if cfg.get("usd_egp_auto") else "يدوي"
     fx_updated = int(cfg.get("usd_egp_updated_at", 0) or 0)
     fx_time = time.strftime("%Y-%m-%d", time.gmtime(fx_updated)) if fx_updated else "غير متاح"
     return ("🔌 <b>إدارة المورد - SMMXServer</b>\n\n"
