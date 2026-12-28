@@ -4836,9 +4836,13 @@ def ensure_smmxserver_service_description(service):
     """Populate only a missing provider description; preserve every admin-written description."""
     if not isinstance(service, dict) or service.get("supplier") != "smmxserver":
         return False
-    if str(service.get("admin_description") or "").strip():
+    if str(service.get("admin_description") or "").strip() or str(service.get("admin_description_en") or "").strip():
         return False
     if str(service.get("supplier_provider_description") or "").strip():
+        return False
+    current_description = str(service.get("desc") or "").strip()
+    if current_description and not current_description.startswith("خدمة مستوردة من SMMXServer"):
+        # A legacy/custom description in the main field is treated as admin-owned.
         return False
     provider_id = str(service.get("supplier_service_id") or "").strip()
     if not provider_id or service.get("supplier_id_unverified"):
