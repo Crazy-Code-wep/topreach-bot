@@ -6579,7 +6579,7 @@ def handle_cb(uid, cid, mid, data):
         if not is_admin(uid):
             edit(cid, mid, "❌ تعديل الأرصدة متاح للأدمن الرئيسي فقط."); return
         save_state(uid, {"step": "admin_balance_user"})
-        edit(cid, mid, "💳 <b>إدارة أرصدة المستخدمين</b>\\n\\nابعت Telegram ID للمستخدم اللي عايز تعدّل رصيده.")
+        edit(cid, mid, "💳 <b>إدارة أرصدة المستخدمين</b>\n\nابعت Telegram ID للمستخدم اللي عايز تعدّل رصيده.")
         return
     if data.startswith("admin_balance_wallet:"):
         if not is_admin(uid):
@@ -6599,7 +6599,7 @@ def handle_cb(uid, cid, mid, data):
         else:
             egp, usd = earnings_balance(user, "EGP"), earnings_balance(user, "USD")
         edit(cid, mid,
-             f"👤 المستخدم: <code>{esc(target)}</code>\\n💳 {label}\\n\\n🇪🇬 EGP: <b>{egp:.2f}</b>\\n🇺🇸 USD: <b>{usd:.2f}</b>\\n\\nاختار العملة:",
+             f"👤 المستخدم: <code>{esc(target)}</code>\n💳 {label}\n\n🇪🇬 EGP: <b>{egp:.2f}</b>\n🇺🇸 USD: <b>{usd:.2f}</b>\n\nاختار العملة:",
              [[{"text": "🇪🇬 EGP", "callback_data": f"admin_balance_currency:{bucket}:EGP"}, {"text": "🇺🇸 USD", "callback_data": f"admin_balance_currency:{bucket}:USD"}],
               [{"text": "⬅ رجوع لاختيار المحفظة", "callback_data": "admin_balance_start"}]])
         return
@@ -6616,7 +6616,7 @@ def handle_cb(uid, cid, mid, data):
         st.update({"step": "admin_balance_select_op", "bucket": parts[1], "currency": parts[2]})
         save_state(uid, st)
         edit(cid, mid,
-             f"👤 المستخدم: <code>{esc(target)}</code>\\nالمحفظة: <b>{'رصيد الشحن' if parts[1] == 'topup' else 'رصيد الأرباح'}</b>\\nالعملة: <b>{parts[2]}</b>\\n\\nاختار نوع العملية:",
+             f"👤 المستخدم: <code>{esc(target)}</code>\nالمحفظة: <b>{'رصيد الشحن' if parts[1] == 'topup' else 'رصيد الأرباح'}</b>\nالعملة: <b>{parts[2]}</b>\n\nاختار نوع العملية:",
              [[{"text": "➕ إضافة رصيد", "callback_data": "admin_balance_op:add"}, {"text": "➖ خصم رصيد", "callback_data": "admin_balance_op:deduct"}],
               [{"text": "⬅ تغيير المحفظة", "callback_data": "admin_balance_start"}]])
         return
@@ -6632,8 +6632,8 @@ def handle_cb(uid, cid, mid, data):
         st.update({"step": "admin_balance_amount", "operation": operation})
         save_state(uid, st)
         edit(cid, mid,
-             f"{'➕ إضافة' if operation == 'add' else '➖ خصم'} رصيد للمستخدم <code>{esc(st.get('target_uid'))}</code>\\n"
-             f"المحفظة: <b>{'رصيد الشحن' if st.get('bucket') == 'topup' else 'رصيد الأرباح'}</b> | العملة: <b>{esc(st.get('currency'))}</b>\\n\\n"
+             f"{'➕ إضافة' if operation == 'add' else '➖ خصم'} رصيد للمستخدم <code>{esc(st.get('target_uid'))}</code>\n"
+             f"المحفظة: <b>{'رصيد الشحن' if st.get('bucket') == 'topup' else 'رصيد الأرباح'}</b> | العملة: <b>{esc(st.get('currency'))}</b>\n\n"
              "ابعت المبلغ بالأرقام، مثال: <code>50</code> أو <code>25.50</code>.")
         return
     if data == "db_restore_start":
@@ -8605,15 +8605,19 @@ def handle_text(uid, cid, text, message_id=None):
         target = text.strip()
         if not target.isdigit() or len(target) > 24:
             send(cid, "❌ ابعت Telegram ID صحيحًا بالأرقام فقط."); return
+        known_users = db_get("topreach:users", [])
+        stored_user = db_get(f"topreach:user:{target}", None)
+        if target not in [str(x) for x in known_users if x is not None] and not isinstance(stored_user, dict):
+            clear_state(uid); send(cid, f"❌ المستخدم {esc(target)} غير موجود."); return
         user = get_user(target)
         if not isinstance(user, dict) or str(user.get("id")) != target:
             clear_state(uid); send(cid, f"❌ المستخدم {esc(target)} غير موجود."); return
         st = {"step": "admin_balance_select_wallet", "target_uid": target}
         save_state(uid, st)
         edit_text = (
-            f"👤 <b>المستخدم {esc(target)}</b>\\n\\n"
-            f"💳 رصيد الشحن: EGP {wallet_balance(user, 'EGP'):.2f} | USD {wallet_balance(user, 'USD'):.2f}\\n"
-            f"💸 رصيد الأرباح: EGP {earnings_balance(user, 'EGP'):.2f} | USD {earnings_balance(user, 'USD'):.2f}\\n\\n"
+            f"👤 <b>المستخدم {esc(target)}</b>\n\n"
+            f"💳 رصيد الشحن: EGP {wallet_balance(user, 'EGP'):.2f} | USD {wallet_balance(user, 'USD'):.2f}\n"
+            f"💸 رصيد الأرباح: EGP {earnings_balance(user, 'EGP'):.2f} | USD {earnings_balance(user, 'USD'):.2f}\n\n"
             "اختار المحفظة اللي عايز تعدّلها:"
         )
         send(cid, edit_text, [[{"text": "💳 رصيد الشحن", "callback_data": "admin_balance_wallet:topup"}],
@@ -8671,17 +8675,17 @@ def handle_text(uid, cid, text, message_id=None):
             action_label = "إضافة" if operation == "add" else "خصم"
             try:
                 send(target,
-                     f"🔔 <b>تحديث رصيد حسابك في TopReach</b>\\n\\n"
-                     f"العملية: <b>{action_label}</b>\\nالمحفظة: <b>{wallet_name}</b>\\n"
-                     f"المبلغ: <b>{amount:.2f} {currency}</b>\\n"
-                     f"الرصيد السابق: {before:.2f} {currency}\\n"
+                     f"🔔 <b>تحديث رصيد حسابك في TopReach</b>\n\n"
+                     f"العملية: <b>{action_label}</b>\nالمحفظة: <b>{wallet_name}</b>\n"
+                     f"المبلغ: <b>{amount:.2f} {currency}</b>\n"
+                     f"الرصيد السابق: {before:.2f} {currency}\n"
                      f"الرصيد الحالي: <b>{after:.2f} {currency}</b>")
             except Exception:
                 pass
             send(cid,
-                 f"✅ <b>تم تعديل الرصيد بنجاح</b>\\n\\nالمستخدم: <code>{esc(target)}</code>\\n"
-                 f"العملية: {action_label}\\nالمحفظة: {wallet_name}\\nالعملة: {currency}\\n"
-                 f"المبلغ: <b>{amount:.2f}</b>\\nالرصيد السابق: {before:.2f}\\nالرصيد الحالي: <b>{after:.2f}</b>",
+                 f"✅ <b>تم تعديل الرصيد بنجاح</b>\n\nالمستخدم: <code>{esc(target)}</code>\n"
+                 f"العملية: {action_label}\nالمحفظة: {wallet_name}\nالعملة: {currency}\n"
+                 f"المبلغ: <b>{amount:.2f}</b>\nالرصيد السابق: {before:.2f}\nالرصيد الحالي: <b>{after:.2f}</b>",
                  [[{"text": "💳 تعديل مستخدم آخر", "callback_data": "admin_balance_start"}],
                   [{"text": "⬅ لوحة الأدمن", "callback_data": "admin_back"}]])
         except ValueError:
