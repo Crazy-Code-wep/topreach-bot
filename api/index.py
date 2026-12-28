@@ -4815,28 +4815,28 @@ def clean_smmxserver_service_description(value):
     if not source:
         return ""
     # Remove non-visible HTML content first.
-    source = re.sub(r"(?is)<(script|style)\\b[^>]*>.*?</\\1\\s*>", "", source)
+    source = re.sub(r"(?is)<(script|style)\b[^>]*>.*?</\1\s*>", "", source)
     # Preserve visual separation before stripping the remaining tags.
-    source = re.sub(r"(?i)<br\\s*/?>", "\\n", source)
-    source = re.sub(r"(?i)</(?:p|div|li|tr|h[1-6]|blockquote)\\s*>", "\\n", source)
-    source = re.sub(r"(?i)<li\\b[^>]*>", "• ", source)
+    source = re.sub(r"(?i)<br\s*/?>", "\n", source)
+    source = re.sub(r"(?i)</(?:p|div|li|tr|h[1-6]|blockquote)\s*>", "\n", source)
+    source = re.sub(r"(?i)<li\b[^>]*>", "• ", source)
     source = re.sub(r"<[^>]+>", "", source)
     source = html.unescape(source)
-    source = source.replace("\\r", "")
+    source = source.replace("\r", "")
     # Normalize whitespace without collapsing meaningful line breaks.
     lines = []
-    for line in source.split("\\n"):
-        line = re.sub(r"[\\t\\f\\v ]+", " ", line).strip()
+    for line in source.split("\n"):
+        line = re.sub(r"[\t\f\v ]+", " ", line).strip()
         if not line:
             if lines and lines[-1] != "":
                 lines.append("")
             continue
-        if re.search(r"(?i)^\\s*[-•]?\\s*(?:start\\s*time|وقت\\s*البدء)\\s*[:：]", line):
+        if re.search(r"(?i)^\s*[-•]?\s*(?:start\s*time|وقت\s*البدء)\s*[:：]", line):
             continue
         lines.append(line)
     while lines and not lines[-1]:
         lines.pop()
-    return "\\n".join(lines).strip()
+    return "\n".join(lines).strip()
 
 
 def translate_supplier_description_to_arabic(value):
