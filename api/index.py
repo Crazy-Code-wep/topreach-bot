@@ -5299,11 +5299,11 @@ def customer_safe_catalog_text(value, fallback=""):
     """Keep supplier identities and internal routing details out of customer-visible catalog text."""
     source = str(value or "")
     blocked = re.compile(
-        r"(?i)smmxserver|\\bsupplier\\b|\\bprovider\\b|\\bvendor\\b|"
-        r"المورّد|المورد|المزوّد|المزود|مزود الخدمة|مقدم الخدمة|smmxserver\\.com"
+        r"(?i)smmxserver|\bsupplier\b|\bprovider\b|\bvendor\b|"
+        r"المورّد|المورد|المزوّد|المزود|مزود الخدمة|مقدم الخدمة|smmxserver\.com"
     )
     kept = [line.strip() for line in source.splitlines() if line.strip() and not blocked.search(line)]
-    cleaned = "\\n".join(kept).strip()
+    cleaned = "\n".join(kept).strip()
     return cleaned[:1500] if cleaned else str(fallback or "")
 
 
@@ -5315,7 +5315,7 @@ def provider_display_name(item, lang="ar"):
         return fallback
     if lang == "en":
         shown = tr_text(safe_raw, "en")
-        return fallback if re.search(r"[\\u0600-\\u06FF]", shown) else (shown or fallback)
+        return fallback if re.search(r"[\u0600-\u06FF]", shown) else (shown or fallback)
     shown = ar_service_text(safe_raw) if re.search(r"[A-Za-z]", safe_raw) else safe_raw
     return fallback if re.search(r"[A-Za-z]", shown) else (shown or fallback)
 
