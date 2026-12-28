@@ -3382,36 +3382,41 @@ def import_all_supplier_services(replace_all=False):
             stored = stored.decode("utf-8")
         if isinstance(stored, str):
             stored = json.loads(stored)
-        expected_ids = [str(x.get("supplier_service_id") or "") for x in services]
-        actual_ids = [str(x.get("supplier_service_id") or "") for x in stored] if isinstance(stored, list) else []
-        if not isinstance(stored, list) or len(stored) != len(services) or actual_ids != expected_ids:
-            raise RuntimeError("Persisted product catalog does not match the imported catalog.")
-
-        # Verify saved limits and provider descriptions for every linked service.
-        expected_by_id = {
-            str(row.get("service") or "").strip(): row
-            for row in catalog
-            if isinstance(row, dict) and str(row.get("service") or "").strip()
-        }
-        for saved in stored:
-            sid = str(saved.get("supplier_service_id") or "").strip()
-            provider = expected_by_id.get(sid)
-            if not provider:
-                continue
-            try:
-                saved_min, saved_max = int(saved.get("min")), int(saved.get("max"))
-                provider_min, provider_max = int(provider.get("min")), int(provider.get("max"))
-            except (TypeError, ValueError, OverflowError):
-                raise RuntimeError("Invalid saved/provider limits for service " + sid)
-            if saved_min != provider_min or saved_max != provider_max:
-                raise RuntimeError("Saved limits differ from live provider limits for service " + sid)
-            provider_desc = supplier_service_description(provider)
-            saved_desc = str(saved.get("supplier_provider_description") or "").strip()[:1500]
-            if saved_desc != provider_desc:
-                raise RuntimeError("Saved description differs from live provider description for service " + sid)
     except Exception as exc:
         REDIS_DOWN = True
-        raise RuntimeError("فشل التحقق من حفظ المنتجات فعليًا في قاعدة البيانات؛ لم نعلن اكتمال الاستيراد. " + type(exc).__name__)
+        raise RuntimeError("تعذرت قراءة كتالوج المنتجات من قاعدة البيانات للتحقق من الحفظ: " + type(exc).__name__)
+
+    expected_ids = [str(x.get("supplier_service_id") or "") for x in services]
+    actual_ids = [str(x.get("supplier_service_id") or "") for x in stored] if isinstance(stored, list) else []
+    if not isinstance(stored, list) or len(stored) != len(services) or actual_ids != expected_ids:
+        raise RuntimeError("فشل التحقق من عدد المنتجات أو ترتيب أكوادها بعد الحفظ؛ لم نعلن اكتمال الاستيراد.")
+
+    # Verify saved limits and descriptions when the live catalog actually
+    # supplies a description. If it omits one, preserve the last known saved
+    # description instead of incorrectly treating that preservation as a mismatch.
+    expected_by_id = {
+        str(row.get("service") or "").strip(): row
+        for row in catalog
+        if isinstance(row, dict) and str(row.get("service") or "").strip()
+    }
+    for saved in stored:
+        if not isinstance(saved, dict):
+            raise RuntimeError("تم العثور على سجل منتج غير صالح بعد الحفظ.")
+        sid = str(saved.get("supplier_service_id") or "").strip()
+        provider = expected_by_id.get(sid)
+        if not provider:
+            continue
+        try:
+            saved_min, saved_max = int(saved.get("min")), int(saved.get("max"))
+            provider_min, provider_max = int(provider.get("min")), int(provider.get("max"))
+        except (TypeError, ValueError, OverflowError):
+            raise RuntimeError("بيانات الحدود المحفوظة غير صالحة للخدمة " + sid)
+        if saved_min != provider_min or saved_max != provider_max:
+            raise RuntimeError("حدود الخدمة المحفوظة لا تطابق القائمة الحية للخدمة " + sid)
+        provider_desc = supplier_service_description(provider)
+        saved_desc = str(saved.get("supplier_provider_description") or "").strip()[:1500]
+        if provider_desc and saved_desc != provider_desc:
+            raise RuntimeError("وصف الخدمة المحفوظ لا يطابق الوصف الحي للخدمة " + sid)
 
     cfg["default_margin_pct"] = 0.0
     cfg["minimum_profit_per_1000"] = 3.0
