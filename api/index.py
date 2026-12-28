@@ -3459,7 +3459,7 @@ def api_settings_text(balance_override=None, currency_override=None):
 def api_settings_kb():
     cfg=supplier_cfg(); mode=cfg.get("mode","manual")
     return [[{"text":"🔑 إضافة / تغيير API Key","callback_data":"api_set_key"}],
-            [{"text":"🧪 اختبار الاتصال والرصيد","callback_data":"api_test"},{"text":"📥 جلب خدمات المورد","callback_data":"api_fetch"}],
+            [{"text":"🧪 اختبار الاتصال والرصيد","callback_data":"api_test"},{"text":"🔄 مزامنة الخدمات + سعر الدولار الآن","callback_data":"api_fetch"}],
             [{"text":"📅 إعداد / فحص جدولة QStash","callback_data":"api_qstash_setup"}],
             [{"text":"⚡ استيراد كل الخدمات تلقائيًا","callback_data":"api_import_all"}],
             [{"text":"🧭 تقرير مطابقة الخدمات غير المربوطة","callback_data":"match_report:0"}],
