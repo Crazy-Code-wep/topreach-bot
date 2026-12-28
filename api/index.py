@@ -1506,7 +1506,7 @@ def run_smmxserver_status_sync():
                     reason = "Supplier confirmed " + supplier_status
                     settled = settle_order_atomic(no, "refunded", reason=reason)
                     if settled.get("ok"):
-                        send(uid, f"⚠️ تم إلغاء طلبك #{no} من المورد وإرجاع المبلغ المحجوز إلى رصيدك." if user_lang(uid) == "ar" else f"⚠️ Your order #{no} was canceled by the supplier and the reserved amount has been returned to your wallet.")
+                        send(uid, f"⚠️ تم إلغاء طلبك #{no} وإرجاع المبلغ المحجوز إلى رصيدك." if user_lang(uid) == "ar" else f"⚠️ Your order #{no} was canceled and the reserved amount has been returned to your wallet.")
                         stats["refunded"] += 1
                     elif settled.get("code") != "already_settled":
                         stats["errors"] += 1
@@ -2197,12 +2197,12 @@ def sha7nawy_webhook():
         except Exception: return jsonify({"ok":False,"error":"rejection_processing_failed"}),503
         if result.get("ok"):
             reason=str(txn.get("reason") or txn.get("failure_reason") or txn.get("rejection_reason") or txn.get("message") or "").strip()
-            if not reason: reason="لم يكتمل تأكيد السحب خلال المهلة المحددة من مزود المحفظة."
+            if not reason: reason="لم يكتمل تأكيد عملية الدفع خلال المهلة المحددة."
             reason=reason[:220]; lang=user_lang(str(row["uid"]))
             if lang=="en":
-                rejection=f"❌ The wallet provider rejected the payment. No balance was added.\n\n📌 Reason: {reason}\n\nReference: <code>{esc(reference)}</code>\nContact support if you are sure you completed the payment."
+                rejection=f"❌ The payment could not be confirmed. No balance was added.\n\n📌 Reason: {reason}\n\nReference: <code>{esc(reference)}</code>\nContact support if you are sure you completed the payment."
             else:
-                rejection=f"❌ مزود المحفظة رفض العملية. لم يتم إضافة أي رصيد.\n\n📌 سبب الرفض: {esc(reason)}\n\nتواصل مع الدعم لو أنت متأكد إنك دفعت.\nالمرجع: <code>{esc(reference)}</code>"
+                rejection=f"❌ تعذر تأكيد عملية الدفع. لم يتم إضافة أي رصيد.\n\n📌 سبب الرفض: {esc(reason)}\n\nتواصل مع الدعم لو أنت متأكد إنك دفعت.\nالمرجع: <code>{esc(reference)}</code>"
             send(str(row["uid"]),rejection)
             return jsonify({"ok":True,"status":"rejected"}),200
         if result.get("code")=="already_processed": return jsonify({"ok":True,"status":"already_processed"}),200
@@ -3050,7 +3050,7 @@ def refund_pending_orders_for_removed_services(removed_service_ids):
         wallet_currency = str(settled.get("wallet_currency", order.get("wallet_currency", "EGP")))
         refunded += 1
         try:
-            send(uid, "⚠️ تم إلغاء طلبك #{} لأن الخدمة حُذفت من المورد.\n↩️ تم فك حجز المبلغ وإرجاع {} إلى رصيدك في TopReach.".format(no, wallet_money(wallet_amount, wallet_currency)))
+            send(uid, "⚠️ تم إلغاء طلبك #{} لأن الخدمة لم تعد متاحة.\n↩️ تم فك حجز المبلغ وإرجاع {} إلى رصيدك في TopReach.".format(no, wallet_money(wallet_amount, wallet_currency)))
         except Exception as exc:
             print("[SERVICE_REMOVED_REFUND_NOTIFY_ERROR] {} {}".format(no, type(exc).__name__), flush=True)
     return refunded
