@@ -3429,6 +3429,12 @@ def import_all_supplier_services(replace_all=False):
 
 def api_settings_text(balance_override=None, currency_override=None):
     cfg = supplier_cfg(); mode = cfg.get("mode", "manual")
+    last_refresh = db_get("topreach:supplier:catalog_refresh:last_success", {})
+    if not isinstance(last_refresh, dict):
+        last_refresh = {}
+    refresh_time = str(last_refresh.get("last_success_at_utc") or "لم يتم تسجيل تحديث ناجح بعد")
+    refresh_rate = last_refresh.get("usd_egp")
+    refresh_count = last_refresh.get("services_fetched")
     key_state = "✅ محفوظ" if cfg.get("api_key") else "❌ غير مضاف"
     tested = "✅ تم الاختبار" if cfg.get("tested_at") else "لم يتم الاختبار بعد"
     bal = balance_override if balance_override is not None else cfg.get("balance")
@@ -3442,6 +3448,9 @@ def api_settings_text(balance_override=None, currency_override=None):
             f"🔑 API Key: {key_state}\n🌐 API URL: <code>{SMMXServer_URL}</code>\n"
             f"💱 سعر الدولار بالجنيه: {esc(fx) if fx else 'غير محدد'} ({fx_mode})\n"
             f"🗓 آخر تحديث لسعر الصرف: {fx_time}\n"
+             f"🕒 آخر مزامنة ناجحة: {esc(refresh_time)}\n"
+             f"📦 عدد الخدمات في آخر مزامنة: {esc(refresh_count) if refresh_count is not None else 'غير متاح'}\n"
+             f"💱 سعر الدولار وقت آخر مزامنة: {esc(refresh_rate) if refresh_rate is not None else 'غير متاح'} EGP\n"
             f"🧾 المصدر: <a href='https://www.exchangerate-api.com'>ExchangeRate-API</a>\n"
             f"🧪 حالة الاتصال: {tested}{bal_txt}\n"
             f"📈 تسعير البوت: تكلفة المورد + 3 ج / 1000 | API: تكلفة المورد + 2 ج / 1000\n"
