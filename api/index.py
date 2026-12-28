@@ -5002,7 +5002,8 @@ def service_card(s, uid=None):
         and service_code
         and supplier_service_is_current(service_code)
     )
-    code_line = f"🆔 <b>كود الخدمة:</b> <code>{esc(service_code)}</code>\n" if verified_provider_code else ""
+    # Supplier service IDs are internal; never expose them in customer service cards.
+    code_line = ""
     average_time = format_average_time(s.get("average_time"))
     average_time_line = f"⏱ <b>متوسط وقت التنفيذ:</b> {esc(average_time)}\n" if average_time else ""
     queue_note = ("⏳ <b>Estimated completion time:</b> 24–72 hours, depending on order volume and your position in the queue." if user_lang(uid) == "en" else "⏳ <b>مدة تنفيذ الطلب:</b> قد تستغرق عملية التنفيذ من 24 إلى 72 ساعة حتى الاكتمال، وذلك حسب ضغط الطلبات وموقع طلبك في قائمة الانتظار.")
@@ -5015,6 +5016,7 @@ def service_card(s, uid=None):
     # supplied one. This is rendered dynamically for the whole catalog, so no 6,000
     # per-service manual edits or bulk writes are required.
     display_desc = clean_smmxserver_service_description(desc) if desc else generated_service_description(s, lang)
+    display_desc = customer_safe_catalog_text(display_desc, generated_service_description(s, lang))
     display_platform = tr_text(ar_platform(s["platform"]), lang)
     if lang == "en" and re.search(r"[\u0600-\u06FF]", display_platform):
         display_platform = canonical_platform(s["platform"]) if re.search(r"[A-Za-z]", str(s.get("platform") or "")) else "Other Platforms"
@@ -5023,7 +5025,7 @@ def service_card(s, uid=None):
         if re.search(r"[A-Za-z]", display_platform):
             display_platform = "منصات أخرى"
     if lang == "en":
-        en_code = f"🆔 <b>Service ID:</b> <code>{esc(service_code)}</code>\n" if verified_provider_code else ""
+        en_code = ""
         en_avg = f"⏱ <b>Average completion time:</b> {esc(tr_text(average_time, 'en'))}\n" if average_time else ""
         return (f"━━━━━━━━━━━━━━\n{plat_emoji(s['platform'])} <b>{esc(display_name)}</b>\n━━━━━━━━━━━━━━\n\n"
                 f"{en_code}📱 <b>Platform:</b> {esc(tr_text(ar_platform(s['platform']), lang))}\n"
@@ -5293,19 +5295,29 @@ def provider_display_sub(item, lang="ar"):
     return candidate[:40] if candidate and not re.search(r"[\u0600-\u06FF]", candidate) else "Other Services"
 
 
+def customer_safe_catalog_text(value, fallback=""):
+    """Keep supplier identities and internal routing details out of customer-visible catalog text."""
+    source = str(value or "")
+    blocked = re.compile(
+        r"(?i)smmxserver|\\bsupplier\\b|\\bprovider\\b|\\bvendor\\b|"
+        r"المورّد|المورد|المزوّد|المزود|مزود الخدمة|مقدم الخدمة|smmxserver\\.com"
+    )
+    kept = [line.strip() for line in source.splitlines() if line.strip() and not blocked.search(line)]
+    cleaned = "\\n".join(kept).strip()
+    return cleaned[:1500] if cleaned else str(fallback or "")
+
+
 def provider_display_name(item, lang="ar"):
-    # Supplier service names are provider catalog data, not localized UI copy.
-    # Preserve the exact original name in Arabic and English interfaces.
-    if item.get("supplier") == "smmxserver":
-        return str(item.get("supplier_provider_name") or item.get("name") or "Service")
-    value = str(item.get("name") or "")
+    raw = str(item.get("supplier_provider_name") or item.get("name") or "Service") if item.get("supplier") == "smmxserver" else str(item.get("name") or "")
+    fallback = (f"Service #{str(item.get('id') or '').strip()}" if lang == "en" else f"خدمة رقم {str(item.get('id') or '').strip()}") if item.get("id") else ("Service" if lang == "en" else "خدمة")
+    safe_raw = customer_safe_catalog_text(raw, fallback)
+    if safe_raw == fallback and raw.strip() != fallback:
+        return fallback
     if lang == "en":
-        shown = tr_text(value, "en")
-        return f"Service #{str(item.get('id') or '').strip()}" if re.search(r"[\u0600-\u06FF]", shown) else (shown or "Service")
-    shown = ar_service_text(value) if re.search(r"[A-Za-z]", value) else value
-    if re.search(r"[A-Za-z]", shown):
-        return f"خدمة رقم {str(item.get('id') or '').strip()}" if item.get("id") else "خدمة تزويد"
-    return shown or "خدمة تزويد"
+        shown = tr_text(safe_raw, "en")
+        return fallback if re.search(r"[\\u0600-\\u06FF]", shown) else (shown or fallback)
+    shown = ar_service_text(safe_raw) if re.search(r"[A-Za-z]", safe_raw) else safe_raw
+    return fallback if re.search(r"[A-Za-z]", shown) else (shown or fallback)
 
 def customer_subs_page(pl, page=0, uid=None):
     """Paginated localized subcategories; callback keys remain based on stored values."""
