@@ -11,10 +11,6 @@
     {
       "path": "/account-market-escrow-release",
       "schedule": "*/15 * * * *"
-    },
-    {
-      "path": "/supplier-catalog-refresh",
-      "schedule": "0 */6 * * *"
     }
   ]
 }
