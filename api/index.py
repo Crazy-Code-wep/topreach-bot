@@ -1988,7 +1988,46 @@ def fmt_full_order(x):
     comments_line = f"\n💬 التعليقات المخصصة:\n{esc(comments[:3000])}" if comments else ""
     currency = x.get("wallet_currency", x.get("currency", "EGP"))
     customer_total = wallet_money(x.get("wallet_total", x.get("total", 0)), currency)
-    return f"📦 <b>طلب #{x.get('no')}</b>\n🛒 {esc(x.get('name'))}\n🔗 {esc(x.get('link'))}\n📊 الكمية: {esc(x.get('qty'))}{comments_line}\n💰 سعر العميل: {esc(customer_total)}\n🔑 كود الخدمة لدى المزود: <code>{esc(x.get('supplier_service_id') or 'غير مربوط')}</code>\n💸 تكلفة المورد: {esc(x.get('actual_cost', x.get('supplier_cost', 0)))} EGP\n🧾 رقم طلب المورد: {esc(x.get('supplier_order_id', '—'))}\n🆔 العميل: <code>{esc(x.get('uid'))}</code>\n📌 الحالة: {esc(x.get('status'))}\n📈 الربح المحقق: {esc(x.get('profit', 'لم يُحسب بعد'))} EGP"
+
+    # Order totals are stored in EGP for accounting, even when the customer
+    # paid from a USD wallet. Supplier costs are also normalized to EGP.
+    def safe_money(value):
+        try:
+            amount = float(value)
+            if amount < 0 or amount != amount or amount in (float("inf"), float("-inf")):
+                return None
+            return round(amount, 2)
+        except (TypeError, ValueError, OverflowError):
+            return None
+
+    estimated_cost = safe_money(x.get("estimated_cost"))
+    actual_cost = safe_money(x.get("actual_cost"))
+    current_cost = actual_cost if actual_cost is not None else estimated_cost
+    cost_source = str(x.get("actual_cost_source") or "")
+    if current_cost is None:
+        cost_line = "💸 تكلفة المورد: غير متاحة"
+        expected_profit_line = "📊 الربح المتوقع: غير متاح"
+    else:
+        cost_label = "فعلية" if actual_cost is not None and cost_source == "supplier_charge" else "تقديرية"
+        cost_line = f"💸 تكلفة المورد ({cost_label}): {current_cost:.2f} EGP"
+        customer_total_egp = safe_money(x.get("total"))
+        if customer_total_egp is None:
+            expected_profit_line = "📊 الربح المتوقع: غير متاح"
+        else:
+            expected_profit = round(customer_total_egp - current_cost, 2)
+            expected_profit_line = f"📊 الربح المتوقع: {expected_profit:.2f} EGP"
+
+    realized_profit = safe_money(x.get("profit"))
+    realized_profit_text = f"{realized_profit:.2f} EGP" if realized_profit is not None else "لم يُحسب بعد"
+    return (
+        f"📦 <b>طلب #{x.get('no')}</b>\n🛒 {esc(x.get('name'))}\n🔗 {esc(x.get('link'))}"
+        f"\n📊 الكمية: {esc(x.get('qty'))}{comments_line}\n💰 سعر العميل: {esc(customer_total)}"
+        f"\n🔑 كود الخدمة لدى المزود: <code>{esc(x.get('supplier_service_id') or 'غير مربوط')}</code>"
+        f"\n{cost_line}\n{expected_profit_line}"
+        f"\n🧾 رقم طلب المورد: {esc(x.get('supplier_order_id', '—'))}"
+        f"\n🆔 العميل: <code>{esc(x.get('uid'))}</code>\n📌 الحالة: {esc(x.get('status'))}"
+        f"\n📈 الربح المحقق: {realized_profit_text}"
+    )
 def fmt_full_topup(x):
     cur=x.get("currency","EGP")
     if x.get("method") == "Binance":
