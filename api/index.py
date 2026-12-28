@@ -4808,6 +4808,38 @@ def generated_service_description(service, lang="ar"):
 
 
 
+
+def clean_smmxserver_service_description(value):
+    """Remove supplier start-time claims; TopReach controls the customer-facing ETA."""
+    source = str(value or "").strip()
+    source = re.sub(r"(?im)^\\s*[-•]?\\s*Start\\s*Time\\s*:\\s*.*(?:\\r?\\n|$)", "", source)
+    return source.strip()
+
+
+def translate_supplier_description_to_arabic(value):
+    """Translate supplier text for Arabic customers while retaining the original source."""
+    source = clean_smmxserver_service_description(value)
+    if not source or re.search(r"[\\u0600-\\u06FF]", source):
+        return source
+    try:
+        response = requests.get(
+            "https://translate.googleapis.com/translate_a/single",
+            params={"client": "gtx", "sl": "auto", "tl": "ar", "dt": "t", "q": source},
+            timeout=10,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        translated = "".join(
+            str(part[0]) for part in (payload[0] if isinstance(payload, list) and payload else [])
+            if isinstance(part, list) and part and part[0]
+        ).strip()
+        if not translated or not re.search(r"[\\u0600-\\u06FF]", translated):
+            return ""
+        return clean_smmxserver_service_description(translated)[:1500]
+    except Exception:
+        return ""
+
+
 def fetch_smmxserver_service_description(service_id):
     """Fetch the original public description for one SMMXServer service on demand."""
     sid = str(service_id or "").strip()
@@ -4829,7 +4861,7 @@ def fetch_smmxserver_service_description(service_id):
     if not isinstance(payload, dict):
         return ""
     description = payload.get("description")
-    return str(description or "").strip()[:1500] if isinstance(description, str) else ""
+    return clean_smmxserver_service_description(description)[:1500] if isinstance(description, str) else ""
 
 
 def ensure_smmxserver_service_description(service):
@@ -4838,7 +4870,25 @@ def ensure_smmxserver_service_description(service):
         return False
     if str(service.get("admin_description") or "").strip() or str(service.get("admin_description_en") or "").strip():
         return False
-    if str(service.get("supplier_provider_description") or "").strip():
+    existing_provider_description = clean_smmxserver_service_description(service.get("supplier_provider_description") or "")
+    if existing_provider_description:
+        if not str(service.get("supplier_provider_description_ar") or "").strip():
+            translated_existing = translate_supplier_description_to_arabic(existing_provider_description)
+            if translated_existing:
+                service["supplier_provider_description_ar"] = translated_existing
+                services = get_services()
+                target = next((
+                    item for item in services
+                    if isinstance(item, dict)
+                    and str(item.get("id")) == str(service.get("id"))
+                    and item.get("supplier") == "smmxserver"
+                    and str(item.get("supplier_service_id") or "").strip() == str(service.get("supplier_service_id") or "").strip()
+                ), None)
+                if target is not None and not str(target.get("admin_description") or "").strip():
+                    target["supplier_provider_description_ar"] = translated_existing
+                    target["supplier_provider_description"] = existing_provider_description
+                    save_services(services)
+                    service.update(target)
         return False
     current_description = str(service.get("desc") or "").strip()
     if current_description and not current_description.startswith("خدمة مستوردة من SMMXServer"):
@@ -4870,6 +4920,9 @@ def ensure_smmxserver_service_description(service):
         or current_description.startswith("خدمة مستوردة من SMMXServer")
     )
     target["supplier_provider_description"] = description
+    translated_description = translate_supplier_description_to_arabic(description)
+    if translated_description:
+        target["supplier_provider_description_ar"] = translated_description
     if internal_fallback:
         target["desc"] = description
     save_services(services)
@@ -4895,7 +4948,19 @@ def service_card(s, uid=None):
         local_desc = str(s.get("desc") or "").strip()
         if not provider_desc and local_desc and not any(marker.lower() in local_desc.lower() for marker in internal_markers):
             provider_desc = local_desc
-        desc = provider_desc
+        provider_desc = clean_smmxserver_service_description(provider_desc)
+        if lang == "ar" and provider_desc:
+            desc = str(s.get("supplier_provider_description_ar") or "").strip()
+            if not desc:
+                desc = translate_supplier_description_to_arabic(provider_desc) or provider_desc
+                if re.search(r"[\\u0600-\\u06FF]", desc):
+                    s["supplier_provider_description_ar"] = desc
+                    try:
+                        save_services(get_services())
+                    except Exception:
+                        pass
+        else:
+            desc = provider_desc
     else:
         desc = str(s.get("desc") or "").strip()
         if any(marker.lower() in desc.lower() for marker in internal_markers):
