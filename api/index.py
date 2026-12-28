@@ -4765,6 +4765,48 @@ def translate_admin_description_to_english(value):
         return ""
 
 
+def generated_service_description(service, lang="ar"):
+    """Build a factual fallback from catalog fields; never invent guarantees or speed."""
+    if not isinstance(service, dict):
+        return "Service details are based on the available catalog data." if lang == "en" else "تفاصيل الخدمة مبنية على البيانات المتاحة في الكتالوج."
+    name = str(service.get("name") or service.get("supplier_provider_name") or "").strip()
+    platform = str(service.get("platform") or "").strip()
+    category = str(service.get("sub") or "").strip()
+    minimum = service.get("min", 1)
+    maximum = service.get("max", 100000)
+    refill = bool(service.get("refill", False))
+    cancel = bool(service.get("cancel", False))
+    if lang == "en":
+        parts = []
+        if name:
+            parts.append(f"This service provides: {name}.")
+        else:
+            parts.append("This is a social media growth service.")
+        if platform:
+            parts.append(f"Platform: {platform}.")
+        if category:
+            parts.append(f"Category: {category}.")
+        parts.append(f"Allowed order quantity: {minimum} to {maximum}.")
+        parts.append("Refill: Available." if refill else "Refill: Not available.")
+        parts.append("Cancellation: Available." if cancel else "Cancellation: Not available.")
+        parts.append("Results and completion time may vary depending on the service and current platform conditions. Please check the link and quantity before ordering.")
+        return " ".join(parts)
+    parts = []
+    if name:
+        parts.append(f"هذه الخدمة مخصصة لتنفيذ: {name}.")
+    else:
+        parts.append("هذه خدمة من خدمات التفاعل والنمو على منصات التواصل.")
+    if platform:
+        parts.append(f"المنصة: {platform}.")
+    if category:
+        parts.append(f"القسم: {category}.")
+    parts.append(f"الكمية المسموح بطلبها: من {minimum} إلى {maximum}.")
+    parts.append("التعويض متاح وفق إعدادات الخدمة." if refill else "لا يتوفر تعويض لهذه الخدمة.")
+    parts.append("إلغاء الطلب متاح وفق إعدادات الخدمة." if cancel else "إلغاء الطلب غير متاح لهذه الخدمة.")
+    parts.append("قد تختلف النتائج ومدة التنفيذ حسب طبيعة الخدمة وظروف المنصة. يرجى التأكد من صحة الرابط والكمية قبل تأكيد الطلب.")
+    return " ".join(parts)
+
+
 def service_card(s, uid=None):
     currency = user_currency(uid) if uid is not None else "EGP"
     lang = user_lang(uid) if uid is not None else "ar"
@@ -4807,7 +4849,10 @@ def service_card(s, uid=None):
     # Preserve the supplier's original description verbatim in either language.
     # Do not replace a real provider description with a generic fallback merely
     # because it is written in the other language.
-    display_desc = desc or ("Growth service available through TopReach." if lang == "en" else "خدمة تزويد متاحة عبر TopReach.")
+    # Generate a factual description automatically when neither the admin nor provider
+    # supplied one. This is rendered dynamically for the whole catalog, so no 6,000
+    # per-service manual edits or bulk writes are required.
+    display_desc = desc or generated_service_description(s, lang)
     display_platform = tr_text(ar_platform(s["platform"]), lang)
     if lang == "en" and re.search(r"[\u0600-\u06FF]", display_platform):
         display_platform = canonical_platform(s["platform"]) if re.search(r"[A-Za-z]", str(s.get("platform") or "")) else "Other Platforms"
