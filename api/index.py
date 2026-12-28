@@ -4812,14 +4812,14 @@ def generated_service_description(service, lang="ar"):
 def clean_smmxserver_service_description(value):
     """Remove supplier start-time claims; TopReach controls the customer-facing ETA."""
     source = str(value or "").strip()
-    source = re.sub(r"(?im)^\\s*[-•]?\\s*Start\\s*Time\\s*:\\s*.*(?:\\r?\\n|$)", "", source)
+    source = re.sub(r"(?im)^\s*[-•]?\s*Start\s*Time\s*:\s*.*(?:\r?\n|$)", "", source)
     return source.strip()
 
 
 def translate_supplier_description_to_arabic(value):
     """Translate supplier text for Arabic customers while retaining the original source."""
     source = clean_smmxserver_service_description(value)
-    if not source or re.search(r"[\\u0600-\\u06FF]", source):
+    if not source or re.search(r"[\u0600-\u06FF]", source):
         return source
     try:
         response = requests.get(
@@ -4833,7 +4833,7 @@ def translate_supplier_description_to_arabic(value):
             str(part[0]) for part in (payload[0] if isinstance(payload, list) and payload else [])
             if isinstance(part, list) and part and part[0]
         ).strip()
-        if not translated or not re.search(r"[\\u0600-\\u06FF]", translated):
+        if not translated or not re.search(r"[\u0600-\u06FF]", translated):
             return ""
         return clean_smmxserver_service_description(translated)[:1500]
     except Exception:
@@ -4953,7 +4953,7 @@ def service_card(s, uid=None):
             desc = str(s.get("supplier_provider_description_ar") or "").strip()
             if not desc:
                 desc = translate_supplier_description_to_arabic(provider_desc) or provider_desc
-                if re.search(r"[\\u0600-\\u06FF]", desc):
+                if re.search(r"[\u0600-\u06FF]", desc):
                     s["supplier_provider_description_ar"] = desc
                     try:
                         save_services(get_services())
