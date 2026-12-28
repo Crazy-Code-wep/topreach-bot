@@ -1454,16 +1454,21 @@ def run_smmxserver_status_sync():
                 current = status_update["order"]
                 previous_supplier_status = str(order.get("supplier_status") or "").strip().lower()
                 if normalized and normalized != previous_supplier_status and normalized not in ("completed", "complete", "canceled", "cancelled", "refunded", "failed", "partial"):
-                    status_label = supplier_status
                     if user_lang(uid) == "ar":
                         status_label = {
-                            "pending": "قيد الانتظار لدى المزود",
+                            "pending": "قيد الانتظار",
                             "in progress": "قيد التنفيذ",
                             "processing": "قيد التنفيذ",
                             "inprogress": "قيد التنفيذ",
-                        }.get(normalized, supplier_status)
+                        }.get(normalized, "قيد التنفيذ")
                         send(uid, f"📌 تحديث طلبك #{no}: {esc(status_label)}.")
                     else:
+                        status_label = {
+                            "pending": "Pending",
+                            "in progress": "In progress",
+                            "processing": "In progress",
+                            "inprogress": "In progress",
+                        }.get(normalized, "In progress")
                         send(uid, f"📌 Update for order #{no}: {esc(status_label)}.")
                 if normalized in ("completed", "complete"):
                     actual_cost = current.get("actual_cost")
