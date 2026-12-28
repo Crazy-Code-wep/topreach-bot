@@ -3,21 +3,18 @@
   "regions": [
     "fra1"
   ],
-  "schedules": {
-    "supplier-status-sync": {
+  "crons": [
+    {
       "path": "/supplier-status-sync",
-      "schedule": "*/15 * * * *",
-      "requestMethod": "GET"
+      "schedule": "*/15 * * * *"
     },
-    "account-market-escrow-release": {
+    {
       "path": "/account-market-escrow-release",
-      "schedule": "*/15 * * * *",
-      "requestMethod": "GET"
+      "schedule": "*/15 * * * *"
     },
-    "supplier-catalog-refresh": {
+    {
       "path": "/supplier-catalog-refresh",
-      "schedule": "0 */6 * * *",
-      "requestMethod": "GET"
+      "schedule": "0 */6 * * *"
     }
-  }
+  ]
 }
