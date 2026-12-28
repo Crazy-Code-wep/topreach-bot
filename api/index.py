@@ -5008,7 +5008,7 @@ def service_card(s, uid=None):
     average_time_line = f"⏱ <b>متوسط وقت التنفيذ:</b> {esc(average_time)}\n" if average_time else ""
     queue_note = ("⏳ <b>Estimated completion time:</b> 24–72 hours, depending on order volume and your position in the queue." if user_lang(uid) == "en" else "⏳ <b>مدة تنفيذ الطلب:</b> قد تستغرق عملية التنفيذ من 24 إلى 72 ساعة حتى الاكتمال، وذلك حسب ضغط الطلبات وموقع طلبك في قائمة الانتظار.")
     display_name = provider_display_name(s, lang)
-    display_sub = provider_display_sub(s, lang)
+    display_sub = customer_safe_catalog_text(provider_display_sub(s, lang), "Other Services" if lang == "en" else "خدمات متنوعة")
     # Preserve the supplier's original description verbatim in either language.
     # Do not replace a real provider description with a generic fallback merely
     # because it is written in the other language.
@@ -7857,7 +7857,7 @@ def handle_cb(uid, cid, mid, data):
 
         kb.append([{"text": "⬅ Categories" if user_lang(uid) == "en" else "⬅ الأقسام", "callback_data": f"plat:{pl}"}])
         representative = next((x for x in servs if str(x.get("sub", "")) == str(sub)), {})
-        shown_sub = provider_display_sub(representative, user_lang(uid)) if representative else tr_text(sub, user_lang(uid))
+        shown_sub = customer_safe_catalog_text(provider_display_sub(representative, user_lang(uid)), "Other Services" if user_lang(uid) == "en" else "خدمات متنوعة") if representative else tr_text(sub, user_lang(uid))
         if user_lang(uid) == "en":
             section_body = f"📂 <b>{esc(tr_text(ar_platform(pl), 'en'))} - {esc(shown_sub)}</b>\nServices: {len(servs)}\nPage: {page + 1}/{total_pages}"
         else:
