@@ -4807,6 +4807,71 @@ def generated_service_description(service, lang="ar"):
     return " ".join(parts)
 
 
+
+def fetch_smmxserver_service_description(service_id):
+    """Fetch the original public description for one SMMXServer service on demand."""
+    sid = str(service_id or "").strip()
+    if not sid.isdigit():
+        return ""
+    url = f"https://smmxserver.com/services/get-service-description/{sid}"
+    headers = {
+        "User-Agent": "Mozilla/5.0",
+        "Accept": "application/json, text/plain, */*",
+        "X-Requested-With": "XMLHttpRequest",
+        "Referer": "https://smmxserver.com/",
+    }
+    try:
+        response = requests.get(url, headers=headers, timeout=(3, 7))
+        response.raise_for_status()
+        payload = response.json()
+    except (requests.RequestException, ValueError, TypeError):
+        return ""
+    if not isinstance(payload, dict):
+        return ""
+    description = payload.get("description")
+    return str(description or "").strip()[:1500] if isinstance(description, str) else ""
+
+
+def ensure_smmxserver_service_description(service):
+    """Populate only a missing provider description; preserve every admin-written description."""
+    if not isinstance(service, dict) or service.get("supplier") != "smmxserver":
+        return False
+    if str(service.get("admin_description") or "").strip():
+        return False
+    if str(service.get("supplier_provider_description") or "").strip():
+        return False
+    provider_id = str(service.get("supplier_service_id") or "").strip()
+    if not provider_id or service.get("supplier_id_unverified"):
+        return False
+    description = fetch_smmxserver_service_description(provider_id)
+    if not description:
+        return False
+    services = get_services()
+    target = next((
+        item for item in services
+        if isinstance(item, dict)
+        and str(item.get("id")) == str(service.get("id"))
+        and item.get("supplier") == "smmxserver"
+        and str(item.get("supplier_service_id") or "").strip() == provider_id
+    ), None)
+    if target is None:
+        return False
+    if str(target.get("admin_description") or "").strip() or str(target.get("supplier_provider_description") or "").strip():
+        return False
+    old_provider_description = str(target.get("supplier_provider_description") or "").strip()
+    current_description = str(target.get("desc") or "").strip()
+    internal_fallback = (
+        not current_description
+        or current_description == old_provider_description
+        or current_description.startswith("خدمة مستوردة من SMMXServer")
+    )
+    target["supplier_provider_description"] = description
+    if internal_fallback:
+        target["desc"] = description
+    save_services(services)
+    service.update(target)
+    return True
+
 def service_card(s, uid=None):
     currency = user_currency(uid) if uid is not None else "EGP"
     lang = user_lang(uid) if uid is not None else "ar"
@@ -7633,8 +7698,15 @@ def handle_cb(uid, cid, mid, data):
             except: edit(cid, mid, "تعذر فتح الخدمة."); return
         else:
             sid = data[5:]; page = 0
-        s = next((x for x in get_services() if x["id"] == sid), None)
+        services = get_services()
+        s = next((x for x in services if str(x.get("id")) == str(sid)), None)
         if not s or s.get("hidden") or is_sub_hidden(s["platform"], s.get("sub", "")): return
+        # Fetch the supplier's original description only when this service is opened.
+        # A description entered by the TopReach admin always takes precedence.
+        try:
+            ensure_smmxserver_service_description(s)
+        except Exception:
+            pass
         key = __import__("hashlib").sha1((str(s["platform"]) + "\0" + str(s.get("sub", ""))).encode("utf-8")).hexdigest()[:12]
         shown_price = wallet_money(service_unit_price(s, user_currency(uid)), user_currency(uid))
         buy_label = f"🛒 اطلب الآن • {shown_price}" if user_lang(uid) != "en" else f"🛒 Order now • {shown_price}"
