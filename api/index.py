@@ -4810,10 +4810,33 @@ def generated_service_description(service, lang="ar"):
 
 
 def clean_smmxserver_service_description(value):
-    """Remove supplier start-time claims; TopReach controls the customer-facing ETA."""
+    """Convert supplier HTML to readable plain text and remove conflicting start-time lines."""
     source = str(value or "").strip()
-    source = re.sub(r"(?im)^\s*[-•]?\s*Start\s*Time\s*:\s*.*(?:\r?\n|$)", "", source)
-    return source.strip()
+    if not source:
+        return ""
+    # Remove non-visible HTML content first.
+    source = re.sub(r"(?is)<(script|style)\\b[^>]*>.*?</\\1\\s*>", "", source)
+    # Preserve visual separation before stripping the remaining tags.
+    source = re.sub(r"(?i)<br\\s*/?>", "\\n", source)
+    source = re.sub(r"(?i)</(?:p|div|li|tr|h[1-6]|blockquote)\\s*>", "\\n", source)
+    source = re.sub(r"(?i)<li\\b[^>]*>", "• ", source)
+    source = re.sub(r"<[^>]+>", "", source)
+    source = html.unescape(source)
+    source = source.replace("\\r", "")
+    # Normalize whitespace without collapsing meaningful line breaks.
+    lines = []
+    for line in source.split("\\n"):
+        line = re.sub(r"[\\t\\f\\v ]+", " ", line).strip()
+        if not line:
+            if lines and lines[-1] != "":
+                lines.append("")
+            continue
+        if re.search(r"(?i)^\\s*[-•]?\\s*(?:start\\s*time|وقت\\s*البدء)\\s*[:：]", line):
+            continue
+        lines.append(line)
+    while lines and not lines[-1]:
+        lines.pop()
+    return "\\n".join(lines).strip()
 
 
 def translate_supplier_description_to_arabic(value):
@@ -4986,7 +5009,7 @@ def service_card(s, uid=None):
     # Generate a factual description automatically when neither the admin nor provider
     # supplied one. This is rendered dynamically for the whole catalog, so no 6,000
     # per-service manual edits or bulk writes are required.
-    display_desc = desc or generated_service_description(s, lang)
+    display_desc = clean_smmxserver_service_description(desc) if desc else generated_service_description(s, lang)
     display_platform = tr_text(ar_platform(s["platform"]), lang)
     if lang == "en" and re.search(r"[\u0600-\u06FF]", display_platform):
         display_platform = canonical_platform(s["platform"]) if re.search(r"[A-Za-z]", str(s.get("platform") or "")) else "Other Platforms"
