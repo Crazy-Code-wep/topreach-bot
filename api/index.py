@@ -6277,6 +6277,7 @@ def admin_panel(cid):
     if has_perm(uid, "cats"): kb.append([{"text": "📂 إدارة المنصات", "callback_data": "admin_cats"}])
     if has_perm(uid, "orders"): kb.append([{"text": f"📦 إدارة الطلبات ({len(po)})", "callback_data": "admin_orders"}])
     if is_admin(uid):
+        kb.append([{"text": "💳 تعديل أرصدة المستخدمين", "callback_data": "admin_balance_start"}])
         kb.append([{"text": "🛍 سوق الحسابات", "callback_data": "market_admin"}])
         kb.append([{"text": "👥 إحصائيات المستخدمين", "callback_data": "admin_user_stats"}])
         kb.append([{"text": "🔌 إدارة المورد و API", "callback_data": "admin_api"}])
@@ -6558,7 +6559,7 @@ def handle_cb(uid, cid, mid, data):
         customer_api_callbacks = ("api_show", "api_hide", "api_rotate_confirm", "api_rotate_yes", "api_rotate_no")
         if data.startswith("api_") and data not in customer_api_callbacks and not is_admin(uid):
             edit(cid, mid, "❌ إعدادات المورد متاحة لمالك البوت فقط."); return
-        if data.startswith(("mod_", "admin_mods", "admin_wipe", "admin_cleanup", "admin_profit", "admin_api", "admin_payments", "admin_binance_credentials", "binance_cred_key", "binance_cred_secret", "binance_cred_test", "payment_set_binance_uid", "api_user_toggle:", "db_backup", "db_restore_start", "db_restore_confirm", "db_restore_cancel")) and not is_admin(uid):
+        if data.startswith(("mod_", "admin_mods", "admin_wipe", "admin_cleanup", "admin_profit", "admin_api", "admin_payments", "admin_binance_credentials", "admin_balance_", "binance_cred_key", "binance_cred_secret", "binance_cred_test", "payment_set_binance_uid", "api_user_toggle:", "db_backup", "db_restore_start", "db_restore_confirm", "db_restore_cancel")) and not is_admin(uid):
             edit(cid, mid, "❌ انت مش أدمن."); return
         if data.startswith(("ao_ok:", "ao_no:", "ao_view:", "ao_filter:", "ao_proc:", "ao_done:", "ao_refund:", "ao_supplierid:", "ao_api_status:", "admin_orders")) and not has_perm(uid, "orders"):
             edit(cid, mid, "❌ ماعندكش صلاحية الطلبات."); return
@@ -6574,6 +6575,67 @@ def handle_cb(uid, cid, mid, data):
             edit(cid, mid, "❌ ماعندكش صلاحية البحث."); return
         if data == "admin_back" and not can_admin(uid):
             edit(cid, mid, "❌ انت مش أدمن."); return
+    if data == "admin_balance_start":
+        if not is_admin(uid):
+            edit(cid, mid, "❌ تعديل الأرصدة متاح للأدمن الرئيسي فقط."); return
+        save_state(uid, {"step": "admin_balance_user"})
+        edit(cid, mid, "💳 <b>إدارة أرصدة المستخدمين</b>\\n\\nابعت Telegram ID للمستخدم اللي عايز تعدّل رصيده.")
+        return
+    if data.startswith("admin_balance_wallet:"):
+        if not is_admin(uid):
+            edit(cid, mid, "❌ غير مصرح."); return
+        parts = data.split(":")
+        if len(parts) != 2 or parts[1] not in ("topup", "earnings"):
+            edit(cid, mid, "❌ اختيار المحفظة غير صالح."); return
+        st = get_state(uid)
+        target = str(st.get("target_uid") or "")
+        if not target:
+            edit(cid, mid, "❌ انتهت جلسة تعديل الرصيد. ابدأ من جديد."); return
+        user = get_user(target)
+        bucket = parts[1]
+        label = "رصيد الشحن" if bucket == "topup" else "رصيد الأرباح"
+        if bucket == "topup":
+            egp, usd = wallet_balance(user, "EGP"), wallet_balance(user, "USD")
+        else:
+            egp, usd = earnings_balance(user, "EGP"), earnings_balance(user, "USD")
+        edit(cid, mid,
+             f"👤 المستخدم: <code>{esc(target)}</code>\\n💳 {label}\\n\\n🇪🇬 EGP: <b>{egp:.2f}</b>\\n🇺🇸 USD: <b>{usd:.2f}</b>\\n\\nاختار العملة:",
+             [[{"text": "🇪🇬 EGP", "callback_data": f"admin_balance_currency:{bucket}:EGP"}, {"text": "🇺🇸 USD", "callback_data": f"admin_balance_currency:{bucket}:USD"}],
+              [{"text": "⬅ رجوع لاختيار المحفظة", "callback_data": "admin_balance_start"}]])
+        return
+    if data.startswith("admin_balance_currency:"):
+        if not is_admin(uid):
+            edit(cid, mid, "❌ غير مصرح."); return
+        parts = data.split(":")
+        if len(parts) != 3 or parts[1] not in ("topup", "earnings") or parts[2] not in ("EGP", "USD"):
+            edit(cid, mid, "❌ اختيار العملة غير صالح."); return
+        st = get_state(uid)
+        target = str(st.get("target_uid") or "")
+        if not target:
+            edit(cid, mid, "❌ انتهت جلسة تعديل الرصيد. ابدأ من جديد."); return
+        st.update({"step": "admin_balance_select_op", "bucket": parts[1], "currency": parts[2]})
+        save_state(uid, st)
+        edit(cid, mid,
+             f"👤 المستخدم: <code>{esc(target)}</code>\\nالمحفظة: <b>{'رصيد الشحن' if parts[1] == 'topup' else 'رصيد الأرباح'}</b>\\nالعملة: <b>{parts[2]}</b>\\n\\nاختار نوع العملية:",
+             [[{"text": "➕ إضافة رصيد", "callback_data": "admin_balance_op:add"}, {"text": "➖ خصم رصيد", "callback_data": "admin_balance_op:deduct"}],
+              [{"text": "⬅ تغيير المحفظة", "callback_data": "admin_balance_start"}]])
+        return
+    if data.startswith("admin_balance_op:"):
+        if not is_admin(uid):
+            edit(cid, mid, "❌ غير مصرح."); return
+        operation = data.split(":", 1)[1]
+        if operation not in ("add", "deduct"):
+            edit(cid, mid, "❌ نوع العملية غير صالح."); return
+        st = get_state(uid)
+        if not st.get("target_uid") or st.get("bucket") not in ("topup", "earnings") or st.get("currency") not in ("EGP", "USD"):
+            edit(cid, mid, "❌ انتهت جلسة تعديل الرصيد. ابدأ من جديد."); return
+        st.update({"step": "admin_balance_amount", "operation": operation})
+        save_state(uid, st)
+        edit(cid, mid,
+             f"{'➕ إضافة' if operation == 'add' else '➖ خصم'} رصيد للمستخدم <code>{esc(st.get('target_uid'))}</code>\\n"
+             f"المحفظة: <b>{'رصيد الشحن' if st.get('bucket') == 'topup' else 'رصيد الأرباح'}</b> | العملة: <b>{esc(st.get('currency'))}</b>\\n\\n"
+             "ابعت المبلغ بالأرقام، مثال: <code>50</code> أو <code>25.50</code>.")
+        return
     if data == "db_restore_start":
         if not is_admin(uid):
             edit(cid, mid, "❌ الاستعادة متاحة للأدمن الرئيسي فقط.")
@@ -8355,6 +8417,8 @@ def handle_text(uid, cid, text, message_id=None):
         "api_key": "owner", "api_fx": "owner", "api_import_price": "owner",
         "order_supplier_id": "orders", "order_actual_cost": "orders",
         "broadcast_text": "owner",
+        "admin_balance_user": "owner", "admin_balance_select_wallet": "owner",
+        "admin_balance_select_op": "owner", "admin_balance_amount": "owner",
         "add_name": "products", "add_platform": "products", "add_sub": "products",
         "add_price": "products", "add_min": "products", "add_max": "products",
         "add_desc": "products", "add_cost": "products",
@@ -8535,6 +8599,97 @@ def handle_text(uid, cid, text, message_id=None):
                 s["admin_description"] = manual_desc
                 s["admin_description_en"] = translated_desc or manual_desc
         save_services(servs); clear_state(uid); send(cid, f"✅ اتعدلت: {esc(provider_display_name(s, user_lang(uid)))}" + ("\nتم حذف وصف الإدارة والعودة لوصف المورد/النص البديل." if step == "edit_desc" and text.strip() in ("-", "مسح الوصف", "حذف الوصف") else "")); return
+    if step == "admin_balance_user":
+        if not is_admin(uid):
+            clear_state(uid); send(cid, "❌ غير مصرح."); return
+        target = text.strip()
+        if not target.isdigit() or len(target) > 24:
+            send(cid, "❌ ابعت Telegram ID صحيحًا بالأرقام فقط."); return
+        user = get_user(target)
+        if not isinstance(user, dict) or str(user.get("id")) != target:
+            clear_state(uid); send(cid, f"❌ المستخدم {esc(target)} غير موجود."); return
+        st = {"step": "admin_balance_select_wallet", "target_uid": target}
+        save_state(uid, st)
+        edit_text = (
+            f"👤 <b>المستخدم {esc(target)}</b>\\n\\n"
+            f"💳 رصيد الشحن: EGP {wallet_balance(user, 'EGP'):.2f} | USD {wallet_balance(user, 'USD'):.2f}\\n"
+            f"💸 رصيد الأرباح: EGP {earnings_balance(user, 'EGP'):.2f} | USD {earnings_balance(user, 'USD'):.2f}\\n\\n"
+            "اختار المحفظة اللي عايز تعدّلها:"
+        )
+        send(cid, edit_text, [[{"text": "💳 رصيد الشحن", "callback_data": "admin_balance_wallet:topup"}],
+                              [{"text": "💸 رصيد الأرباح", "callback_data": "admin_balance_wallet:earnings"}],
+                              [{"text": "❌ إلغاء", "callback_data": "admin_back"}]])
+        return
+    if step == "admin_balance_amount":
+        if not is_admin(uid):
+            clear_state(uid); send(cid, "❌ غير مصرح."); return
+        amount = valid_amount(text.strip().replace(",", "."))
+        if amount is None or amount > 1000000000:
+            send(cid, "❌ اكتب مبلغًا أكبر من صفر ولا يتجاوز مليارًا."); return
+        amount = round(float(amount), 2)
+        target = str(st.get("target_uid") or "")
+        bucket = st.get("bucket")
+        currency = st.get("currency")
+        operation = st.get("operation")
+        if not target.isdigit() or bucket not in ("topup", "earnings") or currency not in ("EGP", "USD") or operation not in ("add", "deduct"):
+            clear_state(uid); send(cid, "❌ بيانات العملية غير مكتملة. ابدأ من جديد."); return
+        try:
+            user = get_user(target)
+            ensure_wallet_schema(user)
+            if bucket == "topup":
+                before = wallet_balance(user, currency)
+                if operation == "add":
+                    wallet_credit(user, amount, currency)
+                else:
+                    if before + 0.000001 < amount:
+                        send(cid, f"❌ الرصيد المتاح غير كافٍ للخصم. الرصيد الحالي: {before:.2f} {currency}."); return
+                    user["wallets"][currency]["available"] = round(before - amount, 2)
+                    wallet_sync_legacy_fields(user)
+                after = wallet_balance(user, currency)
+                wallet_name = "رصيد الشحن"
+            else:
+                before = earnings_balance(user, currency)
+                if operation == "add":
+                    user["earnings"][currency] = round(before + amount, 2)
+                else:
+                    if before + 0.000001 < amount:
+                        send(cid, f"❌ رصيد الأرباح المتاح غير كافٍ للخصم. الرصيد الحالي: {before:.2f} {currency}."); return
+                    user["earnings"][currency] = round(before - amount, 2)
+                after = earnings_balance(user, currency)
+                wallet_name = "رصيد الأرباح"
+            history = user.get("admin_balance_adjustments")
+            if not isinstance(history, list):
+                history = []
+            history.append({
+                "admin_id": str(uid), "operation": operation, "wallet": bucket,
+                "currency": currency, "amount": amount, "before": before,
+                "after": after, "created_at": int(time.time())
+            })
+            user["admin_balance_adjustments"] = history[-100:]
+            save_user(user)
+            clear_state(uid)
+            action_label = "إضافة" if operation == "add" else "خصم"
+            try:
+                send(target,
+                     f"🔔 <b>تحديث رصيد حسابك في TopReach</b>\\n\\n"
+                     f"العملية: <b>{action_label}</b>\\nالمحفظة: <b>{wallet_name}</b>\\n"
+                     f"المبلغ: <b>{amount:.2f} {currency}</b>\\n"
+                     f"الرصيد السابق: {before:.2f} {currency}\\n"
+                     f"الرصيد الحالي: <b>{after:.2f} {currency}</b>")
+            except Exception:
+                pass
+            send(cid,
+                 f"✅ <b>تم تعديل الرصيد بنجاح</b>\\n\\nالمستخدم: <code>{esc(target)}</code>\\n"
+                 f"العملية: {action_label}\\nالمحفظة: {wallet_name}\\nالعملة: {currency}\\n"
+                 f"المبلغ: <b>{amount:.2f}</b>\\nالرصيد السابق: {before:.2f}\\nالرصيد الحالي: <b>{after:.2f}</b>",
+                 [[{"text": "💳 تعديل مستخدم آخر", "callback_data": "admin_balance_start"}],
+                  [{"text": "⬅ لوحة الأدمن", "callback_data": "admin_back"}]])
+        except ValueError:
+            send(cid, "⚠️ الحساب اتغير في نفس اللحظة بسبب عملية أخرى. لم يتم اعتماد التعديل؛ ارجع وابحث عن المستخدم من جديد.")
+        except Exception as exc:
+            print("[ADMIN_BALANCE_ADJUST_ERROR] " + type(exc).__name__, flush=True)
+            send(cid, "❌ تعذر حفظ تعديل الرصيد بشكل مؤكد. لم يتم إظهار نجاح العملية؛ افحص قاعدة البيانات قبل إعادة المحاولة.")
+        return
     if step == "search_user":
         target = text.strip(); u = get_user(target) if target.isdigit() else None; clear_state(uid)
         if u: send(cid, f"👤 <b>مستخدم {esc(target)}</b>\n💰 EGP: {esc(wallet_money(wallet_balance(u, 'EGP'), 'EGP'))}\n💵 USD: {esc(wallet_money(wallet_balance(u, 'USD'), 'USD'))}")
