@@ -13,6 +13,11 @@
       "path": "/account-market-escrow-release",
       "schedule": "*/15 * * * *",
       "requestMethod": "GET"
+    },
+    "supplier-catalog-refresh": {
+      "path": "/supplier-catalog-refresh",
+      "schedule": "0 */6 * * *",
+      "requestMethod": "GET"
     }
   }
 }
