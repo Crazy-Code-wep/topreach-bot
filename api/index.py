@@ -6095,7 +6095,7 @@ def ensure_qstash_schedule():
     schedule_id = "topreach-supplier-fx-refresh-v1"
     headers = {
         "Authorization": "Bearer " + token, "Content-Type": "application/json",
-        "Upstash-Cron": "0 */6 * * *", "Upstash-Schedule-Id": schedule_id,
+        "Upstash-Cron": "0 */6 * * *", "Upstash-Schedule-Id": schedule_id, "Upstash-Retries": "5",
     }
     response = requests.post(
         "https://qstash.upstash.io/v2/schedules/" + quote(destination, safe=":/"),
@@ -6118,6 +6118,8 @@ def ensure_qstash_schedule():
         raise RuntimeError("الجدولة المسجلة في QStash لا تطابق التوقيت المطلوب.")
     if str(matched.get("destination") or "").rstrip("/") != destination:
         raise RuntimeError("وجهة الجدولة المسجلة في QStash لا تطابق QSTASH_WORKER_URL.")
+    if matched.get("isPaused") is True:
+        raise RuntimeError("جدولة TopReach موجودة لكنها متوقفة مؤقتًا داخل QStash.")
     return {"schedule_id": schedule_id, "cron": "0 */6 * * *", "destination": destination}
 
 
