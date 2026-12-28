@@ -3461,6 +3461,7 @@ def api_settings_kb():
     return [[{"text":"🔑 إضافة / تغيير API Key","callback_data":"api_set_key"}],
             [{"text":"🧪 اختبار الاتصال والرصيد","callback_data":"api_test"},{"text":"🔄 مزامنة الخدمات + سعر الدولار الآن","callback_data":"api_fetch"}],
             [{"text":"📅 إعداد / فحص جدولة QStash","callback_data":"api_qstash_setup"}],
+            [{"text":"🧪 اختبار تشغيل QStash الآن","callback_data":"api_qstash_test"}],
             [{"text":"⚡ استيراد كل الخدمات تلقائيًا","callback_data":"api_import_all"}],
             [{"text":"🧭 تقرير مطابقة الخدمات غير المربوطة","callback_data":"match_report:0"}],
             [{"text":"🔄 تفعيل / تحديث سعر الدولار تلقائيًا","callback_data":"api_auto_fx"}],
@@ -6086,6 +6087,31 @@ def qstash_worker_url():
     return value.rstrip("/")
 
 
+def publish_qstash_test():
+    """Publish a one-off signed QStash delivery to test the real worker path."""
+    token = os.environ.get("QSTASH_TOKEN", "").strip()
+    if not token:
+        raise RuntimeError("متغير QSTASH_TOKEN غير محفوظ في Production.")
+    destination = qstash_worker_url()
+    response = requests.post(
+        "https://qstash.upstash.io/v2/publish/" + quote(destination, safe=":/"),
+        headers={
+            "Authorization": "Bearer " + token,
+            "Content-Type": "application/json",
+            "Upstash-Retries": "5",
+        },
+        json={"job": "topreach_supplier_catalog_and_fx_refresh", "test": True},
+        timeout=(5, 20),
+    )
+    if not response.ok:
+        raise RuntimeError("QStash رفض إرسال الاختبار: HTTP {}".format(response.status_code))
+    payload = response.json()
+    message_id = str(payload.get("messageId") or payload.get("message_id") or "").strip()
+    if not message_id:
+        raise RuntimeError("QStash لم يرجع Message ID للاختبار.")
+    return message_id
+
+
 def ensure_qstash_schedule():
     """Create/update and then verify the fixed QStash six-hour schedule."""
     token = os.environ.get("QSTASH_TOKEN", "").strip()
@@ -7584,6 +7610,21 @@ def handle_cb(uid, cid, mid, data):
                 api_settings_kb())
         except Exception as exc:
             edit(cid,mid,"❌ لم يتم تأكيد إنشاء الجدولة داخل QStash.\nالسبب: "+esc(str(exc)[:300]),api_settings_kb())
+    elif data == "api_qstash_test":
+        if not is_admin(uid):
+            edit(cid,mid,"❌ اختبار QStash متاح للأدمن الرئيسي فقط.")
+            return
+        edit(cid,mid,"⏳ جاري إرسال اختبار حقيقي عبر QStash إلى نقطة التنفيذ...")
+        try:
+            message_id = publish_qstash_test()
+            edit(cid,mid,
+                "✅ تم قبول رسالة الاختبار بواسطة QStash.\n\n"
+                "🆔 Message ID: <code>{}</code>\n"
+                "⏳ انتظر إشعار TopReach في رسائل الأدمن لتأكيد وصول الطلب وتنفيذ تحديث سعر الدولار والكتالوج بنجاح.\n"
+                "إذا فشل التنفيذ، سيعيد QStash المحاولة تلقائيًا.".format(esc(message_id)),
+                api_settings_kb())
+        except Exception as exc:
+            edit(cid,mid,"❌ تعذر إرسال اختبار QStash.\nالسبب: "+esc(str(exc)[:300]),api_settings_kb())
     elif data == "api_set_key":
         save_state(uid,{"step":"api_key"}); edit(cid,mid,"🔑 ابعت API Key الخاص بـ SMMXServer هنا.\n\nالمفتاح هيتخزن في قاعدة بيانات البوت، ومش هيظهر في الرسائل بعد الحفظ.")
     elif data == "api_set_fx":
