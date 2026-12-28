@@ -2052,15 +2052,15 @@ def fmt_full_order(x):
         if supplier_status else "لم تصل حالة بعد"
     )
     return (
-        f"📦 <b>طلب #{x.get('no')}</b>\\n🛒 {esc(x.get('name'))}\\n🔗 {esc(x.get('link'))}"
-        f"\\n📊 الكمية: {esc(x.get('qty'))}{comments_line}\\n💰 سعر العميل: {esc(customer_total)}"
-        f"\\n🔑 كود الخدمة لدى المزود: <code>{esc(x.get('supplier_service_id') or 'غير مربوط')}</code>"
-        f"\\n{cost_line}\\n{expected_profit_line}"
-        f"\\n🧾 رقم طلب المورد: {esc(x.get('supplier_order_id', '—'))}"
-        f"\\n🆔 العميل: <code>{esc(x.get('uid'))}</code>"
-        f"\\n📌 حالة TopReach: {esc(top_status_text)}"
-        f"\\n🔄 حالة SMMXServer: {esc(supplier_status_text)}"
-        f"\\n📈 الربح المحقق: {realized_profit_text}"
+        f"📦 <b>طلب #{x.get('no')}</b>\n🛒 {esc(x.get('name'))}\n🔗 {esc(x.get('link'))}"
+        f"\n📊 الكمية: {esc(x.get('qty'))}{comments_line}\n💰 سعر العميل: {esc(customer_total)}"
+        f"\n🔑 كود الخدمة لدى المزود: <code>{esc(x.get('supplier_service_id') or 'غير مربوط')}</code>"
+        f"\n{cost_line}\n{expected_profit_line}"
+        f"\n🧾 رقم طلب المورد: {esc(x.get('supplier_order_id', '—'))}"
+        f"\n🆔 العميل: <code>{esc(x.get('uid'))}</code>"
+        f"\n📌 حالة TopReach: {esc(top_status_text)}"
+        f"\n🔄 حالة SMMXServer: {esc(supplier_status_text)}"
+        f"\n📈 الربح المحقق: {realized_profit_text}"
     )
 
 def fmt_full_topup(x):
