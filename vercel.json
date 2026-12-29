@@ -1,16 +1,4 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "regions": [
-    "fra1"
-  ],
-  "crons": [
-    {
-      "path": "/supplier-status-sync",
-      "schedule": "*/15 * * * *"
-    },
-    {
-      "path": "/account-market-escrow-release",
-      "schedule": "*/15 * * * *"
-    }
-  ]
+  "regions": ["fra1"]
 }
