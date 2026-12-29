@@ -4926,7 +4926,7 @@ def clean_smmxserver_service_description(value):
             if lines and lines[-1] != "":
                 lines.append("")
             continue
-        if re.search(r"(?i)^\s*[-•]?\s*(?:start\s*time|وقت\s*البدء)\s*[:：]", line):
+        if re.search(r"(?i)^\s*[-•]?\s*(?:start\s*time|starting\s*time|start|وقت\s*البدء|البدء)\s*[:：]", line):
             continue
         lines.append(line)
     while lines and not lines[-1]:
