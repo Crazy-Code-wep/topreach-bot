@@ -6077,29 +6077,55 @@ def run_supplier_catalog_refresh_locked(source="qstash"):
             print("[SUPPLIER_CATALOG_REFRESH_LOCK_RELEASE] failed", flush=True)
 
 
+def qstash_api_base():
+    """Use the regional QStash API URL configured by Upstash when present."""
+    value = os.environ.get("QSTASH_URL", "https://qstash.upstash.io").strip().rstrip("/")
+    parsed = urlparse(value)
+    if parsed.scheme != "https" or not parsed.netloc or parsed.query or parsed.fragment:
+        raise RuntimeError("QSTASH_URL يجب أن يكون رابط HTTPS صالحًا.")
+    return value
+
+
 def qstash_worker_url():
     value = os.environ.get("QSTASH_WORKER_URL", "").strip()
     parsed = urlparse(value)
     if parsed.scheme != "https" or not parsed.netloc or parsed.query or parsed.fragment:
-        raise RuntimeError("QSTASH_WORKER_URL يجب أن يكون رابط HTTPS كاملًا لنقطة /qstash-supplier-refresh بدون query أو fragment.")
+        raise RuntimeError("QSTASH_WORKER_URL يجب أن يكون رابط HTTPS كاملًا لنقطة /qstash-supplier-refresh.")
     if not parsed.path.rstrip("/").endswith("/qstash-supplier-refresh"):
         raise RuntimeError("QSTASH_WORKER_URL يجب أن ينتهي بالمسار /qstash-supplier-refresh.")
     return value.rstrip("/")
 
 
+def qstash_destination(path):
+    base = urlparse(qstash_worker_url())
+    return base.scheme + "://" + base.netloc + "/" + str(path).strip("/")
+
+
+def verify_qstash_request(path):
+    current_key = os.environ.get("QSTASH_CURRENT_SIGNING_KEY", "").strip()
+    next_key = os.environ.get("QSTASH_NEXT_SIGNING_KEY", "").strip()
+    signature = request.headers.get("Upstash-Signature", "")
+    if not current_key or not next_key or not signature:
+        return False
+    try:
+        from qstash import Receiver
+        receiver = Receiver(current_signing_key=current_key, next_signing_key=next_key)
+        raw_body = request.get_data(cache=True, as_text=True)
+        return receiver.verify(body=raw_body, signature=signature, url=qstash_destination(path)) is not False
+    except Exception as exc:
+        print("[QSTASH_SIGNATURE_VERIFY] " + type(exc).__name__, flush=True)
+        return False
+
+
 def publish_qstash_test():
-    """Publish a one-off signed QStash delivery to test the real worker path."""
+    """Publish a one-off signed QStash delivery to test the real catalog worker path."""
     token = os.environ.get("QSTASH_TOKEN", "").strip()
     if not token:
         raise RuntimeError("متغير QSTASH_TOKEN غير محفوظ في Production.")
     destination = qstash_worker_url()
     response = requests.post(
-        "https://qstash.upstash.io/v2/publish/" + quote(destination, safe=":/"),
-        headers={
-            "Authorization": "Bearer " + token,
-            "Content-Type": "application/json",
-            "Upstash-Retries": "5",
-        },
+        qstash_api_base() + "/v2/publish/" + quote(destination, safe=":/"),
+        headers={"Authorization": "Bearer " + token, "Content-Type": "application/json", "Upstash-Retries": "5"},
         json={"job": "topreach_supplier_catalog_and_fx_refresh", "test": True},
         timeout=(5, 20),
     )
@@ -6113,59 +6139,49 @@ def publish_qstash_test():
 
 
 def ensure_qstash_schedule():
-    """Create/update and then verify the fixed QStash six-hour schedule."""
+    """Create/update and verify all recurring TopReach jobs on QStash."""
     token = os.environ.get("QSTASH_TOKEN", "").strip()
     if not token:
         raise RuntimeError("متغير QSTASH_TOKEN غير محفوظ في Production.")
-    destination = qstash_worker_url()
-    schedule_id = "topreach-supplier-fx-refresh-v1"
-    headers = {
-        "Authorization": "Bearer " + token, "Content-Type": "application/json",
-        "Upstash-Cron": "0 */6 * * *", "Upstash-Schedule-Id": schedule_id, "Upstash-Retries": "5",
-    }
-    response = requests.post(
-        "https://qstash.upstash.io/v2/schedules/" + quote(destination, safe=":/"),
-        headers=headers, json={"job": "topreach_supplier_catalog_and_fx_refresh"},
-        timeout=(5, 20),
-    )
-    if not response.ok:
-        raise RuntimeError("QStash رفض إنشاء الجدولة: HTTP {}".format(response.status_code))
-    verify = requests.get("https://qstash.upstash.io/v2/schedules",
-        headers={"Authorization": "Bearer " + token}, timeout=(5, 20))
+    jobs = [
+        ("topreach-supplier-fx-refresh-v1", "0 */6 * * *", qstash_destination("/qstash-supplier-refresh"), "topreach_supplier_catalog_and_fx_refresh"),
+        ("topreach-supplier-status-sync-v1", "*/15 * * * *", qstash_destination("/qstash-supplier-status-sync"), "topreach_supplier_status_sync"),
+        ("topreach-account-market-escrow-release-v1", "*/15 * * * *", qstash_destination("/qstash-account-market-escrow-release"), "topreach_account_market_escrow_release"),
+    ]
+    api = qstash_api_base()
+    for schedule_id, cron, destination, job_name in jobs:
+        response = requests.post(
+            api + "/v2/schedules/" + quote(destination, safe=":/"),
+            headers={"Authorization": "Bearer " + token, "Content-Type": "application/json",
+                     "Upstash-Cron": cron, "Upstash-Schedule-Id": schedule_id, "Upstash-Retries": "5"},
+            json={"job": job_name}, timeout=(5, 20),
+        )
+        if not response.ok:
+            raise RuntimeError("QStash رفض إعداد {}: HTTP {}".format(schedule_id, response.status_code))
+    verify = requests.get(api + "/v2/schedules", headers={"Authorization": "Bearer " + token}, timeout=(5, 20))
     if not verify.ok:
-        raise RuntimeError("تم إرسال إعداد الجدولة لكن تعذر التحقق منها داخل QStash: HTTP {}".format(verify.status_code))
+        raise RuntimeError("تعذر التحقق من الجداول داخل QStash: HTTP {}".format(verify.status_code))
     payload = verify.json()
     schedules = payload if isinstance(payload, list) else payload.get("schedules", []) if isinstance(payload, dict) else []
-    matched = next((item for item in schedules if isinstance(item, dict)
-        and str(item.get("scheduleId") or item.get("schedule_id") or "") == schedule_id), None)
-    if not matched:
-        raise RuntimeError("لم تظهر جدولة TopReach في قائمة QStash بعد إنشائها.")
-    if str(matched.get("cron") or "").strip() != "0 */6 * * *":
-        raise RuntimeError("الجدولة المسجلة في QStash لا تطابق التوقيت المطلوب.")
-    if str(matched.get("destination") or "").rstrip("/") != destination:
-        raise RuntimeError("وجهة الجدولة المسجلة في QStash لا تطابق QSTASH_WORKER_URL.")
-    if matched.get("isPaused") is True:
-        raise RuntimeError("جدولة TopReach موجودة لكنها متوقفة مؤقتًا داخل QStash.")
-    return {"schedule_id": schedule_id, "cron": "0 */6 * * *", "destination": destination}
+    for schedule_id, cron, destination, _job_name in jobs:
+        matched = next((item for item in schedules if isinstance(item, dict)
+            and str(item.get("scheduleId") or item.get("schedule_id") or "") == schedule_id), None)
+        if not matched:
+            raise RuntimeError("لم تظهر الجدولة {} في قائمة QStash.".format(schedule_id))
+        if str(matched.get("cron") or "").strip() != cron:
+            raise RuntimeError("توقيت الجدولة {} لا يطابق المطلوب.".format(schedule_id))
+        if str(matched.get("destination") or "").rstrip("/") != destination:
+            raise RuntimeError("وجهة الجدولة {} غير صحيحة.".format(schedule_id))
+        if matched.get("isPaused") is True:
+            raise RuntimeError("الجدولة {} متوقفة مؤقتًا.".format(schedule_id))
+    return {"schedule_id": "3 QStash schedules verified",
+            "cron": "FX/catalog: 0 */6 * * * | Status/escrow: */15 * * * *",
+            "destination": "3 signed TopReach worker endpoints"}
 
 
 @app.route("/qstash-supplier-refresh", methods=["POST"])
 def qstash_supplier_refresh_endpoint():
-    """QStash-signed worker endpoint. Failed work returns 5xx for QStash retries."""
-    current_key = os.environ.get("QSTASH_CURRENT_SIGNING_KEY", "").strip()
-    next_key = os.environ.get("QSTASH_NEXT_SIGNING_KEY", "").strip()
-    signature = request.headers.get("Upstash-Signature", "")
-    if not current_key or not next_key or not signature:
-        return jsonify({"ok": False, "error": "qstash_signature_configuration_missing"}), 401
-    try:
-        from qstash import Receiver
-        receiver = Receiver(current_signing_key=current_key, next_signing_key=next_key)
-        raw_body = request.get_data(cache=True, as_text=True)
-        valid = receiver.verify(body=raw_body, signature=signature, url=qstash_worker_url())
-        if valid is False:
-            return jsonify({"ok": False, "error": "invalid_qstash_signature"}), 401
-    except Exception as exc:
-        print("[QSTASH_SIGNATURE_VERIFY] " + type(exc).__name__, flush=True)
+    if not verify_qstash_request("/qstash-supplier-refresh"):
         return jsonify({"ok": False, "error": "invalid_qstash_signature"}), 401
     try:
         report = run_supplier_catalog_refresh_locked("qstash")
@@ -6174,11 +6190,64 @@ def qstash_supplier_refresh_endpoint():
         print("[QSTASH_SUPPLIER_REFRESH_FAILED] " + type(exc).__name__, flush=True)
         try:
             notify_admin_event("❌ فشل تحديث الخدمات وسعر الدولار عبر QStash",
-                "العملية لم تُسجل كتحديث ناجح، وسيعيد QStash المحاولة.\nالسبب: <code>{}</code>".format(esc(str(exc)[:250])),
+                "العملية لم تُسجل كتحديث ناجح، وسيعيد QStash المحاولة تلقائيًا.\\nالسبب: <code>{}</code>".format(esc(str(exc)[:250])),
                 "admin_api")
         except Exception:
             pass
         return jsonify({"ok": False, "error": type(exc).__name__}), 503
+
+
+@app.route("/qstash-supplier-status-sync", methods=["POST"])
+def qstash_supplier_status_sync_endpoint():
+    if not verify_qstash_request("/qstash-supplier-status-sync"):
+        return jsonify({"ok": False, "error": "invalid_qstash_signature"}), 401
+    try:
+        result = run_smmxserver_status_sync()
+        if not isinstance(result, dict) or result.get("ok") is False:
+            raise RuntimeError("Supplier status synchronization did not complete.")
+        return jsonify({"ok": True, **result}), 200
+    except Exception as exc:
+        print("[QSTASH_SUPPLIER_STATUS_SYNC_FAILED] " + type(exc).__name__, flush=True)
+        try:
+            notify_admin_event("❌ فشلت مزامنة حالات الطلبات عبر QStash",
+                "سيعيد QStash المحاولة تلقائيًا.\\nالسبب: <code>{}</code>".format(esc(str(exc)[:250])),
+                "admin_orders")
+        except Exception:
+            pass
+        return jsonify({"ok": False, "error": type(exc).__name__}), 503
+
+
+@app.route("/qstash-account-market-escrow-release", methods=["POST"])
+def qstash_account_market_escrow_release_endpoint():
+    if not verify_qstash_request("/qstash-account-market-escrow-release"):
+        return jsonify({"ok": False, "error": "invalid_qstash_signature"}), 401
+    if not redis or REDIS_DOWN:
+        return jsonify({"ok": False, "error": "database_unavailable"}), 503
+    lock_key = "topreach:locks:account_market_escrow_release"
+    lock_token = str(time.time_ns())
+    try:
+        if not redis.set(lock_key, lock_token, ex=300, nx=True):
+            return jsonify({"ok": False, "error": "escrow_release_already_running"}), 503
+        released = account_market.release_due()
+        return jsonify({"ok": True, "released": released, "count": len(released)}), 200
+    except Exception as exc:
+        print("[QSTASH_ACCOUNT_MARKET_ESCROW_FAILED] " + type(exc).__name__, flush=True)
+        try:
+            notify_admin_event("❌ فشلت تسوية مستحقات سوق الحسابات عبر QStash",
+                "سيعيد QStash المحاولة تلقائيًا.\\nالسبب: <code>{}</code>".format(esc(str(exc)[:250])),
+                "market_admin")
+        except Exception:
+            pass
+        return jsonify({"ok": False, "error": type(exc).__name__}), 503
+    finally:
+        try:
+            current = redis.get(lock_key)
+            if isinstance(current, bytes):
+                current = current.decode("utf-8")
+            if str(current or "") == lock_token:
+                redis.delete(lock_key)
+        except Exception:
+            print("[QSTASH_ESCROW_LOCK_RELEASE] failed", flush=True)
 
 
 @app.route("/supplier-status-sync", methods=["GET"])
@@ -7601,11 +7670,11 @@ def handle_cb(uid, cid, mid, data):
         try:
             schedule = ensure_qstash_schedule()
             edit(cid,mid,
-                "✅ <b>تم التحقق من جدولة QStash</b>\n\n"
-                "🆔 Schedule ID: <code>{}</code>\n"
-                "⏱ الجدول: <code>{}</code>\n"
-                "🔗 نقطة التنفيذ: <code>{}</code>\n\n"
-                "سيتم إرسال طلب POST كل 6 ساعات، والتحقق من توقيع QStash قبل التنفيذ.".format(
+                "✅ <b>تم التحقق من جداول QStash الثلاثة</b>\\n\\n"
+                "🆔 <code>{}</code>\\n"
+                "⏱ الجدول: <code>{}</code>\\n"
+                "🔗 <code>{}</code>\\n\\n"
+                "تحديث الدولار والخدمات كل 6 ساعات، ومزامنة الطلبات وتسوية سوق الحسابات كل 15 دقيقة. جميع نقاط التنفيذ تتحقق من توقيع QStash.".format(
                     esc(schedule["schedule_id"]), esc(schedule["cron"]), esc(schedule["destination"])),
                 api_settings_kb())
         except Exception as exc:
