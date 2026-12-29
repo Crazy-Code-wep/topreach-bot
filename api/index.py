@@ -6190,7 +6190,7 @@ def qstash_supplier_refresh_endpoint():
         print("[QSTASH_SUPPLIER_REFRESH_FAILED] " + type(exc).__name__, flush=True)
         try:
             notify_admin_event("❌ فشل تحديث الخدمات وسعر الدولار عبر QStash",
-                "العملية لم تُسجل كتحديث ناجح، وسيعيد QStash المحاولة تلقائيًا.\\nالسبب: <code>{}</code>".format(esc(str(exc)[:250])),
+                "العملية لم تُسجل كتحديث ناجح، وسيعيد QStash المحاولة تلقائيًا.\nالسبب: <code>{}</code>".format(esc(str(exc)[:250])),
                 "admin_api")
         except Exception:
             pass
@@ -6210,7 +6210,7 @@ def qstash_supplier_status_sync_endpoint():
         print("[QSTASH_SUPPLIER_STATUS_SYNC_FAILED] " + type(exc).__name__, flush=True)
         try:
             notify_admin_event("❌ فشلت مزامنة حالات الطلبات عبر QStash",
-                "سيعيد QStash المحاولة تلقائيًا.\\nالسبب: <code>{}</code>".format(esc(str(exc)[:250])),
+                "سيعيد QStash المحاولة تلقائيًا.\nالسبب: <code>{}</code>".format(esc(str(exc)[:250])),
                 "admin_orders")
         except Exception:
             pass
@@ -6234,7 +6234,7 @@ def qstash_account_market_escrow_release_endpoint():
         print("[QSTASH_ACCOUNT_MARKET_ESCROW_FAILED] " + type(exc).__name__, flush=True)
         try:
             notify_admin_event("❌ فشلت تسوية مستحقات سوق الحسابات عبر QStash",
-                "سيعيد QStash المحاولة تلقائيًا.\\nالسبب: <code>{}</code>".format(esc(str(exc)[:250])),
+                "سيعيد QStash المحاولة تلقائيًا.\nالسبب: <code>{}</code>".format(esc(str(exc)[:250])),
                 "market_admin")
         except Exception:
             pass
@@ -7670,10 +7670,10 @@ def handle_cb(uid, cid, mid, data):
         try:
             schedule = ensure_qstash_schedule()
             edit(cid,mid,
-                "✅ <b>تم التحقق من جداول QStash الثلاثة</b>\\n\\n"
-                "🆔 <code>{}</code>\\n"
-                "⏱ الجدول: <code>{}</code>\\n"
-                "🔗 <code>{}</code>\\n\\n"
+                "✅ <b>تم التحقق من جداول QStash الثلاثة</b>\n\n"
+                "🆔 <code>{}</code>\n"
+                "⏱ الجدول: <code>{}</code>\n"
+                "🔗 <code>{}</code>\n\n"
                 "تحديث الدولار والخدمات كل 6 ساعات، ومزامنة الطلبات وتسوية سوق الحسابات كل 15 دقيقة. جميع نقاط التنفيذ تتحقق من توقيع QStash.".format(
                     esc(schedule["schedule_id"]), esc(schedule["cron"]), esc(schedule["destination"])),
                 api_settings_kb())
