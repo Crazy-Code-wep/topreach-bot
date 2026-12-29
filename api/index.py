@@ -3593,25 +3593,48 @@ def send(cid, text, kb=None, bottom=False):
     except Exception as exc:
         print("[TG_SEND_ERROR] response_check_failed=" + type(exc).__name__, flush=True)
 def notify_admin_event(title, details, callback_data="admin_back"):
-    """Send actionable operational alerts to the main admin's private Telegram chat."""
+    """Send actionable operational alerts and expose Telegram delivery failures in logs."""
     admin_chat = str(ADMIN_ID or "").strip()
     if not admin_chat:
+        print("[ADMIN_EVENT_NOTIFY_FAILED] ADMIN_ID is empty", flush=True)
         return False
     message = "🔔 <b>تنبيه إداري جديد - TopReach</b>\n\n" + str(title or "حدث جديد") + "\n" + str(details or "")
     keyboard = [[{"text":"📂 فتح لوحة الإدارة","callback_data":str(callback_data or "admin_back")}]]
-    try:
-        response = tg("sendMessage", {
-            "chat_id": admin_chat,
-            "text": message,
-            "parse_mode": "HTML",
-            "reply_markup": {"inline_keyboard": keyboard},
-            "_skip_localization": True,
-        })
-        payload = response.json() if response is not None else {}
-        return bool(response is not None and response.status_code == 200 and isinstance(payload, dict) and payload.get("ok"))
-    except Exception as exc:
-        print("[ADMIN_EVENT_NOTIFY_ERROR] " + type(exc).__name__, flush=True)
-        return False
+    data = {
+        "chat_id": admin_chat,
+        "text": message,
+        "parse_mode": "HTML",
+        "reply_markup": {"inline_keyboard": keyboard},
+        "_skip_localization": True,
+    }
+    last_status = "no_response"
+    last_description = ""
+    for attempt in range(1, 4):
+        try:
+            response = tg("sendMessage", data)
+            if response is None:
+                last_status = "no_response"
+                last_description = "Telegram request returned no HTTP response"
+            else:
+                try:
+                    payload = response.json()
+                except Exception:
+                    payload = {}
+                if response.status_code == 200 and isinstance(payload, dict) and payload.get("ok"):
+                    return True
+                last_status = str(response.status_code)
+                last_description = str(payload.get("description") or "Telegram rejected the message")[:240]
+                # Retry rate limits and temporary Telegram/server failures only.
+                if response.status_code not in (429, 500, 502, 503, 504):
+                    break
+        except Exception as exc:
+            last_status = type(exc).__name__
+            last_description = "Telegram notification request raised an exception"
+        if attempt < 3:
+            time.sleep(attempt)
+    print("[ADMIN_EVENT_NOTIFY_FAILED] status={} attempts={} description={}".format(
+        last_status, attempt, last_description), flush=True)
+    return False
 
 
 def edit(cid, mid, text, kb=None):
