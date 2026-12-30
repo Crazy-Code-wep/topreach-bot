@@ -6016,7 +6016,42 @@ def wallet_country_mini_app():
     resume_wallet_country_pending_action(uid, user)
     return jsonify({"ok":True,"country":country,"currency":currency})
 
-def run_supplier_catalog_refresh():
+def send_supplier_refresh_alert(operation_id, title, details):
+    """Send one alert per refresh operation; successful Telegram sends are idempotent across QStash retries."""
+    operation_id = str(operation_id or "").strip()
+    if not operation_id:
+        print("[SUPPLIER_REFRESH_ALERT_FAILED] missing_operation_id", flush=True)
+        return False
+    if not redis or REDIS_DOWN:
+        print("[SUPPLIER_REFRESH_ALERT_DEDUPE_UNAVAILABLE]", flush=True)
+        return False
+    digest = hashlib.sha256(operation_id.encode("utf-8")).hexdigest()
+    dedupe_key = "topreach:supplier:catalog_refresh:alert_sent:" + digest
+    try:
+        acquired = redis.set(dedupe_key, "sending", ex=604800, nx=True)
+        if not acquired:
+            print("[SUPPLIER_REFRESH_ALERT_DUPLICATE_SUPPRESSED] operation_id_hash=" + digest[:16], flush=True)
+            return True
+    except Exception as exc:
+        print("[SUPPLIER_REFRESH_ALERT_DEDUPE_ERROR] " + type(exc).__name__, flush=True)
+        return False
+    sent = notify_admin_event(title, details, "admin_api")
+    if sent:
+        try:
+            redis.set(dedupe_key, "sent", ex=604800)
+        except Exception as exc:
+            print("[SUPPLIER_REFRESH_ALERT_DEDUPE_FINALIZE_ERROR] " + type(exc).__name__, flush=True)
+        print("[SUPPLIER_REFRESH_ALERT_SENT] operation_id_hash={} admin_id_configured={}".format(digest[:16], bool(str(ADMIN_ID or "").strip())), flush=True)
+        return True
+    try:
+        redis.delete(dedupe_key)
+    except Exception as exc:
+        print("[SUPPLIER_REFRESH_ALERT_DEDUPE_RELEASE_ERROR] " + type(exc).__name__, flush=True)
+    print("[SUPPLIER_REFRESH_ALERT_NOT_DELIVERED] operation_id_hash={} admin_id_configured={}".format(digest[:16], bool(str(ADMIN_ID or "").strip())), flush=True)
+    return False
+
+
+def run_supplier_catalog_refresh(operation_id=None, source='manual'):
     """Refresh USD/EGP and the live SMMXServer catalog as one verified operation."""
     if not redis or REDIS_DOWN:
         raise RuntimeError("قاعدة البيانات غير متاحة؛ لم يبدأ التحديث.")
@@ -6090,13 +6125,16 @@ def run_supplier_catalog_refresh():
         "↩️ طلبات معلقة تم استردادها: <b>{}</b>\n"
         "⏭ خدمات مستبعدة: <b>{}</b>"
     ).format(report["last_success_at_utc"], fx_rate, len(clean), added, activated, price_updated, removed_count, refunded_count, skipped)
-    notification_sent = notify_admin_event("✅ اكتمل تحديث الخدمات وسعر الدولار", details, "admin_api")
-    report["notification_sent"] = bool(notification_sent)
+    report["notification_sent"] = bool(send_supplier_refresh_alert(
+        operation_id,
+        "✅ اكتمل تحديث الخدمات وسعر الدولار ({})".format("تلقائي عبر QStash" if source == "qstash" else "يدوي"),
+        "حالة التحديث: <b>ناجح</b>\n" + details
+    ))
     db_set_strict("topreach:supplier:catalog_refresh:last_success", report)
     return report
 
 
-def run_supplier_catalog_refresh_locked(source="qstash"):
+def run_supplier_catalog_refresh_locked(source="qstash", operation_id=None):
     """Serialize scheduled and manual refreshes with a Redis lease."""
     if not redis or REDIS_DOWN:
         raise RuntimeError("قاعدة البيانات غير متاحة.")
@@ -6106,7 +6144,9 @@ def run_supplier_catalog_refresh_locked(source="qstash"):
     if not acquired:
         raise RuntimeError("يوجد تحديث آخر قيد التنفيذ؛ أعد المحاولة بعد انتهائه.")
     try:
-        report = run_supplier_catalog_refresh()
+        if not operation_id:
+            operation_id = "{}:{}".format(source, time.time_ns())
+        report = run_supplier_catalog_refresh(operation_id=operation_id, source=source)
         report["source"] = source
         return report
     finally:
@@ -6238,12 +6278,16 @@ def qstash_supplier_refresh_endpoint():
         print("[QSTASH_SUPPLIER_REFRESH_AUTH_FAILED] invalid signature", flush=True)
         return jsonify({"ok": False, "error": "invalid_qstash_signature"}), 401
     attempt_key = "topreach:supplier:catalog_refresh:last_attempt"
+    qstash_message_id = str(request.headers.get("Upstash-Message-Id") or request.headers.get("Upstash-Message-ID") or "").strip()
+    if not qstash_message_id:
+        qstash_message_id = "qstash-fallback:" + hashlib.sha256(request.get_data(cache=True)).hexdigest()
+    operation_id = "qstash:" + qstash_message_id
     started_at = int(time.time())
-    attempt = {"source": "qstash", "status": "running", "started_at": started_at,
+    attempt = {"source": "qstash", "operation_id_hash": hashlib.sha256(operation_id.encode("utf-8")).hexdigest()[:16], "status": "running", "started_at": started_at,
                "started_at_utc": time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(started_at))}
     try:
         db_set_strict(attempt_key, attempt)
-        report = run_supplier_catalog_refresh_locked("qstash")
+        report = run_supplier_catalog_refresh_locked("qstash", operation_id=operation_id)
         finished_at = int(time.time())
         attempt.update({"status": "success", "finished_at": finished_at,
                         "finished_at_utc": time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(finished_at)),
@@ -6264,9 +6308,11 @@ def qstash_supplier_refresh_endpoint():
             print("[QSTASH_SUPPLIER_REFRESH_STATUS_WRITE_FAILED] " + type(status_exc).__name__, flush=True)
         print("[QSTASH_SUPPLIER_REFRESH_FAILED] {}: {}".format(type(exc).__name__, str(exc)[:350]), flush=True)
         try:
-            notify_admin_event("❌ فشل تحديث الخدمات وسعر الدولار عبر QStash",
-                "العملية لم تُسجل كتحديث ناجح، وسيعيد QStash المحاولة تلقائيًا.\nالسبب: <code>{}</code>".format(esc(str(exc)[:250])),
-                "admin_api")
+            send_supplier_refresh_alert(
+                operation_id + ":failure",
+                "❌ فشل تحديث الخدمات وسعر الدولار عبر QStash",
+                "حالة التحديث: <b>فشل</b>\nالجزء المتعذر: تحديث سعر الصرف أو مزامنة الخدمات.\nالسبب: <code>{}</code>".format(esc(str(exc)[:250]))
+            )
         except Exception as notify_exc:
             print("[QSTASH_SUPPLIER_REFRESH_FAILURE_ALERT_FAILED] " + type(notify_exc).__name__, flush=True)
         return jsonify({"ok": False, "error": type(exc).__name__}), 503
@@ -7793,7 +7839,8 @@ def handle_cb(uid, cid, mid, data):
     elif data == "api_fetch":
         edit(cid,mid,"⏳ جاري تحديث سعر الدولار وجلب الخدمات ومزامنة المتجر. لن يتم تعديل بيانات الطلبات السابقة أو هوامش الربح.")
         try:
-            report = run_supplier_catalog_refresh_locked("manual")
+            manual_operation_id = "manual:" + str(time.time_ns())
+            report = run_supplier_catalog_refresh_locked("manual", operation_id=manual_operation_id)
             edit(cid,mid,
                 "✅ <b>اكتملت المزامنة اليدوية</b>\n\n"
                 "💱 سعر الدولار: <b>{:.4f} EGP</b>\n"
@@ -7810,6 +7857,14 @@ def handle_cb(uid, cid, mid, data):
                     report["refunded"], report["skipped"], report["last_success_at_utc"]),
                 api_settings_kb())
         except Exception as exc:
+            try:
+                send_supplier_refresh_alert(
+                    (manual_operation_id if "manual_operation_id" in locals() else "manual-failure:" + str(time.time_ns())) + ":failure",
+                    "❌ فشل التحديث اليدوي للخدمات وسعر الدولار",
+                    "حالة التحديث: <b>فشل</b>\nالجزء المتعذر: تحديث سعر الصرف أو مزامنة الخدمات.\nالسبب: <code>{}</code>".format(esc(str(exc)[:250]))
+                )
+            except Exception as notify_exc:
+                print("[SUPPLIER_REFRESH_MANUAL_FAILURE_ALERT_ERROR] " + type(notify_exc).__name__, flush=True)
             edit(cid,mid,"❌ فشلت المزامنة. لم يتم تسجيل تحديث ناجح.\nالسبب: "+esc(str(exc)[:300]),api_settings_kb())
     elif data == "api_import_all":
         if not supplier_cfg().get("usd_egp"):
