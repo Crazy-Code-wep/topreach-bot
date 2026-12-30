@@ -3435,6 +3435,17 @@ def api_settings_text(balance_override=None, currency_override=None):
     refresh_time = str(last_refresh.get("last_success_at_utc") or "لم يتم تسجيل تحديث ناجح بعد")
     refresh_rate = last_refresh.get("usd_egp")
     refresh_count = last_refresh.get("services_fetched")
+    last_attempt = db_get("topreach:supplier:catalog_refresh:last_attempt", {})
+    if not isinstance(last_attempt, dict):
+        last_attempt = {}
+    attempt_time = str(last_attempt.get("started_at_utc") or "لا توجد محاولة مسجلة")
+    attempt_status = str(last_attempt.get("status") or "unknown")
+    attempt_label = {"running": "⏳ قيد التنفيذ", "success": "✅ اكتملت", "failed": "❌ فشلت"}.get(attempt_status, "غير متاح")
+    attempt_error = str(last_attempt.get("error") or "")[:220]
+    attempt_notice = last_attempt.get("notification_sent")
+    attempt_extra = ("\\n📨 إشعار تيليجرام: " + ("✅ تم الإرسال" if attempt_notice else "❌ لم يصل")) if attempt_status == "success" else ""
+    if attempt_error:
+        attempt_extra += "\\n⚠️ سبب الفشل: " + esc(attempt_error)
     key_state = "✅ محفوظ" if cfg.get("api_key") else "❌ غير مضاف"
     tested = "✅ تم الاختبار" if cfg.get("tested_at") else "لم يتم الاختبار بعد"
     bal = balance_override if balance_override is not None else cfg.get("balance")
@@ -3449,6 +3460,8 @@ def api_settings_text(balance_override=None, currency_override=None):
             f"💱 سعر الدولار بالجنيه: {esc(fx) if fx else 'غير محدد'} ({fx_mode})\n"
             f"🗓 آخر تحديث لسعر الصرف: {fx_time}\n"
              f"🕒 آخر مزامنة ناجحة: {esc(refresh_time)}\n"
+             f"🛰 آخر محاولة تلقائية عبر QStash: {esc(attempt_time)}\\n"
+             f"📍 حالة آخر محاولة: {attempt_label}{attempt_extra}\\n"
              f"📦 عدد الخدمات في آخر مزامنة: {esc(refresh_count) if refresh_count is not None else 'غير متاح'}\n"
              f"💱 سعر الدولار وقت آخر مزامنة: {esc(refresh_rate) if refresh_rate is not None else 'غير متاح'} EGP\n"
             f"🧾 المصدر: <a href='https://www.exchangerate-api.com'>ExchangeRate-API</a>\n"
@@ -6072,7 +6085,9 @@ def run_supplier_catalog_refresh():
         "↩️ طلبات معلقة تم استردادها: <b>{}</b>\n"
         "⏭ خدمات مستبعدة: <b>{}</b>"
     ).format(report["last_success_at_utc"], fx_rate, len(clean), added, activated, price_updated, removed_count, refunded_count, skipped)
-    notify_admin_event("✅ اكتمل تحديث الخدمات وسعر الدولار", details, "admin_api")
+    notification_sent = notify_admin_event("✅ اكتمل تحديث الخدمات وسعر الدولار", details, "admin_api")
+    report["notification_sent"] = bool(notification_sent)
+    db_set_strict("topreach:supplier:catalog_refresh:last_success", report)
     return report
 
 
@@ -6205,20 +6220,41 @@ def ensure_qstash_schedule():
 @app.route("/qstash-supplier-refresh", methods=["POST"])
 def qstash_supplier_refresh_endpoint():
     if not verify_qstash_request("/qstash-supplier-refresh"):
+        print("[QSTASH_SUPPLIER_REFRESH_AUTH_FAILED] invalid signature", flush=True)
         return jsonify({"ok": False, "error": "invalid_qstash_signature"}), 401
+    attempt_key = "topreach:supplier:catalog_refresh:last_attempt"
+    started_at = int(time.time())
+    attempt = {"source": "qstash", "status": "running", "started_at": started_at,
+               "started_at_utc": time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(started_at))}
     try:
+        db_set_strict(attempt_key, attempt)
         report = run_supplier_catalog_refresh_locked("qstash")
+        finished_at = int(time.time())
+        attempt.update({"status": "success", "finished_at": finished_at,
+                        "finished_at_utc": time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(finished_at)),
+                        "services_fetched": int(report.get("services_fetched", 0) or 0),
+                        "notification_sent": bool(report.get("notification_sent", False))})
+        db_set_strict(attempt_key, attempt)
+        print("[QSTASH_SUPPLIER_REFRESH_SUCCESS] services={} notification_sent={}".format(
+            attempt["services_fetched"], attempt["notification_sent"]), flush=True)
         return jsonify({"ok": True, **report}), 200
     except Exception as exc:
-        print("[QSTASH_SUPPLIER_REFRESH_FAILED] " + type(exc).__name__, flush=True)
+        failed_at = int(time.time())
+        attempt.update({"status": "failed", "finished_at": failed_at,
+                        "finished_at_utc": time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(failed_at)),
+                        "error_type": type(exc).__name__, "error": str(exc)[:350]})
+        try:
+            db_set_strict(attempt_key, attempt)
+        except Exception as status_exc:
+            print("[QSTASH_SUPPLIER_REFRESH_STATUS_WRITE_FAILED] " + type(status_exc).__name__, flush=True)
+        print("[QSTASH_SUPPLIER_REFRESH_FAILED] {}: {}".format(type(exc).__name__, str(exc)[:350]), flush=True)
         try:
             notify_admin_event("❌ فشل تحديث الخدمات وسعر الدولار عبر QStash",
-                "العملية لم تُسجل كتحديث ناجح، وسيعيد QStash المحاولة تلقائيًا.\nالسبب: <code>{}</code>".format(esc(str(exc)[:250])),
+                "العملية لم تُسجل كتحديث ناجح، وسيعيد QStash المحاولة تلقائيًا.\\nالسبب: <code>{}</code>".format(esc(str(exc)[:250])),
                 "admin_api")
-        except Exception:
-            pass
+        except Exception as notify_exc:
+            print("[QSTASH_SUPPLIER_REFRESH_FAILURE_ALERT_FAILED] " + type(notify_exc).__name__, flush=True)
         return jsonify({"ok": False, "error": type(exc).__name__}), 503
-
 
 @app.route("/qstash-supplier-status-sync", methods=["POST"])
 def qstash_supplier_status_sync_endpoint():
