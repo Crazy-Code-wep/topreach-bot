@@ -3435,6 +3435,10 @@ def api_settings_text(balance_override=None, currency_override=None):
     refresh_time = str(last_refresh.get("last_success_at_utc") or "لم يتم تسجيل تحديث ناجح بعد")
     refresh_rate = last_refresh.get("usd_egp")
     refresh_count = last_refresh.get("services_fetched")
+    last_auth_failure = db_get("topreach:supplier:catalog_refresh:last_auth_failure", {})
+    if not isinstance(last_auth_failure, dict):
+        last_auth_failure = {}
+    auth_failure_time = str(last_auth_failure.get("failed_at_utc") or "لا يوجد رفض توقيع مسجل")
     last_attempt = db_get("topreach:supplier:catalog_refresh:last_attempt", {})
     if not isinstance(last_attempt, dict):
         last_attempt = {}
@@ -3462,6 +3466,7 @@ def api_settings_text(balance_override=None, currency_override=None):
              f"🕒 آخر مزامنة ناجحة: {esc(refresh_time)}\n"
              f"🛰 آخر محاولة تلقائية عبر QStash: {esc(attempt_time)}\n"
              f"📍 حالة آخر محاولة: {attempt_label}{attempt_extra}\n"
+             f"🔐 آخر رفض توقيع QStash: {esc(auth_failure_time)}\n"
              f"📦 عدد الخدمات في آخر مزامنة: {esc(refresh_count) if refresh_count is not None else 'غير متاح'}\n"
              f"💱 سعر الدولار وقت آخر مزامنة: {esc(refresh_rate) if refresh_rate is not None else 'غير متاح'} EGP\n"
             f"🧾 المصدر: <a href='https://www.exchangerate-api.com'>ExchangeRate-API</a>\n"
@@ -6220,6 +6225,16 @@ def ensure_qstash_schedule():
 @app.route("/qstash-supplier-refresh", methods=["POST"])
 def qstash_supplier_refresh_endpoint():
     if not verify_qstash_request("/qstash-supplier-refresh"):
+        auth_failure = {
+            "source": "qstash",
+            "status": "signature_rejected",
+            "failed_at": int(time.time()),
+            "failed_at_utc": time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime()),
+        }
+        try:
+            db_set_strict("topreach:supplier:catalog_refresh:last_auth_failure", auth_failure)
+        except Exception as status_exc:
+            print("[QSTASH_SUPPLIER_REFRESH_AUTH_STATUS_WRITE_FAILED] " + type(status_exc).__name__, flush=True)
         print("[QSTASH_SUPPLIER_REFRESH_AUTH_FAILED] invalid signature", flush=True)
         return jsonify({"ok": False, "error": "invalid_qstash_signature"}), 401
     attempt_key = "topreach:supplier:catalog_refresh:last_attempt"
