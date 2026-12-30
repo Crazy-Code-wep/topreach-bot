@@ -3443,9 +3443,9 @@ def api_settings_text(balance_override=None, currency_override=None):
     attempt_label = {"running": "⏳ قيد التنفيذ", "success": "✅ اكتملت", "failed": "❌ فشلت"}.get(attempt_status, "غير متاح")
     attempt_error = str(last_attempt.get("error") or "")[:220]
     attempt_notice = last_attempt.get("notification_sent")
-    attempt_extra = ("\\n📨 إشعار تيليجرام: " + ("✅ تم الإرسال" if attempt_notice else "❌ لم يصل")) if attempt_status == "success" else ""
+    attempt_extra = ("\n📨 إشعار تيليجرام: " + ("✅ تم الإرسال" if attempt_notice else "❌ لم يصل")) if attempt_status == "success" else ""
     if attempt_error:
-        attempt_extra += "\\n⚠️ سبب الفشل: " + esc(attempt_error)
+        attempt_extra += "\n⚠️ سبب الفشل: " + esc(attempt_error)
     key_state = "✅ محفوظ" if cfg.get("api_key") else "❌ غير مضاف"
     tested = "✅ تم الاختبار" if cfg.get("tested_at") else "لم يتم الاختبار بعد"
     bal = balance_override if balance_override is not None else cfg.get("balance")
@@ -3460,8 +3460,8 @@ def api_settings_text(balance_override=None, currency_override=None):
             f"💱 سعر الدولار بالجنيه: {esc(fx) if fx else 'غير محدد'} ({fx_mode})\n"
             f"🗓 آخر تحديث لسعر الصرف: {fx_time}\n"
              f"🕒 آخر مزامنة ناجحة: {esc(refresh_time)}\n"
-             f"🛰 آخر محاولة تلقائية عبر QStash: {esc(attempt_time)}\\n"
-             f"📍 حالة آخر محاولة: {attempt_label}{attempt_extra}\\n"
+             f"🛰 آخر محاولة تلقائية عبر QStash: {esc(attempt_time)}\n"
+             f"📍 حالة آخر محاولة: {attempt_label}{attempt_extra}\n"
              f"📦 عدد الخدمات في آخر مزامنة: {esc(refresh_count) if refresh_count is not None else 'غير متاح'}\n"
              f"💱 سعر الدولار وقت آخر مزامنة: {esc(refresh_rate) if refresh_rate is not None else 'غير متاح'} EGP\n"
             f"🧾 المصدر: <a href='https://www.exchangerate-api.com'>ExchangeRate-API</a>\n"
@@ -6250,7 +6250,7 @@ def qstash_supplier_refresh_endpoint():
         print("[QSTASH_SUPPLIER_REFRESH_FAILED] {}: {}".format(type(exc).__name__, str(exc)[:350]), flush=True)
         try:
             notify_admin_event("❌ فشل تحديث الخدمات وسعر الدولار عبر QStash",
-                "العملية لم تُسجل كتحديث ناجح، وسيعيد QStash المحاولة تلقائيًا.\\nالسبب: <code>{}</code>".format(esc(str(exc)[:250])),
+                "العملية لم تُسجل كتحديث ناجح، وسيعيد QStash المحاولة تلقائيًا.\nالسبب: <code>{}</code>".format(esc(str(exc)[:250])),
                 "admin_api")
         except Exception as notify_exc:
             print("[QSTASH_SUPPLIER_REFRESH_FAILURE_ALERT_FAILED] " + type(notify_exc).__name__, flush=True)
@@ -6610,23 +6610,23 @@ def handle(upd):
                     city = str((geo or {}).get("city") or "unknown")
                     org = str((geo or {}).get("org") or "unknown")
                     send(cid,
-                        "🌐 <b>TopReach Server Network Diagnostics</b>\\n"
-                        + "VERCEL_ENV: <code>" + esc(os.environ.get("VERCEL_ENV") or "unset") + "</code>\\n"
-                        + "VERCEL_REGION: <code>" + esc(region) + "</code>\\n"
-                        + "VERCEL_URL: <code>" + esc(deployment) + "</code>\\n"
-                        + "Outbound public IP: <code>" + esc(egress_ip) + "</code>\\n"
-                        + "Detected country: <code>" + esc(country) + " (" + esc(country_code) + ")</code>\\n"
-                        + "Detected city: <code>" + esc(city) + "</code>\\n"
-                        + "Network/ISP: <code>" + esc(org)[:120] + "</code>\\n"
-                        + "Geo lookup source: <code>" + esc(geo_source) + "</code>\\n"
-                        + ("Geo lookup note: <code>" + esc(", ".join(geo_errors)) + "</code>\\n" if geo_errors else "")
+                        "🌐 <b>TopReach Server Network Diagnostics</b>\n"
+                        + "VERCEL_ENV: <code>" + esc(os.environ.get("VERCEL_ENV") or "unset") + "</code>\n"
+                        + "VERCEL_REGION: <code>" + esc(region) + "</code>\n"
+                        + "VERCEL_URL: <code>" + esc(deployment) + "</code>\n"
+                        + "Outbound public IP: <code>" + esc(egress_ip) + "</code>\n"
+                        + "Detected country: <code>" + esc(country) + " (" + esc(country_code) + ")</code>\n"
+                        + "Detected city: <code>" + esc(city) + "</code>\n"
+                        + "Network/ISP: <code>" + esc(org)[:120] + "</code>\n"
+                        + "Geo lookup source: <code>" + esc(geo_source) + "</code>\n"
+                        + ("Geo lookup note: <code>" + esc(", ".join(geo_errors)) + "</code>\n" if geo_errors else "")
                         + "ده فحص شبكة فقط؛ لم يتم الاتصال بـ Binance ولم يتم الوصول للمفاتيح أو تعديلها."
                     )
                 except Exception as exc:
                     send(cid,
-                        "❌ تعذر استخراج بيانات شبكة السيرفر.\\n"
-                        + "VERCEL_REGION: <code>" + esc(region) + "</code>\\n"
-                        + "VERCEL_URL: <code>" + esc(deployment) + "</code>\\n"
+                        "❌ تعذر استخراج بيانات شبكة السيرفر.\n"
+                        + "VERCEL_REGION: <code>" + esc(region) + "</code>\n"
+                        + "VERCEL_URL: <code>" + esc(deployment) + "</code>\n"
                         + "Error: <code>" + esc(type(exc).__name__ + ": " + str(exc)[:160]) + "</code>"
                     )
             return
@@ -6637,27 +6637,27 @@ def handle(upd):
                 # Safe runtime diagnostics: never print or return credential values.
                 key_present, secret_present = binance_api_credentials_status()
                 diag = (
-                    "🔎 <b>Binance Runtime Diagnostics</b>\\n"
-                    + "VERCEL_ENV: <code>" + esc(os.environ.get("VERCEL_ENV") or "unset") + "</code>\\n"
-                    + "VERCEL_URL: <code>" + esc(os.environ.get("VERCEL_URL") or "unset") + "</code>\\n"
-                    + "GIT_COMMIT: <code>" + esc((os.environ.get("VERCEL_GIT_COMMIT_SHA") or "unset")[:12]) + "</code>\\n"
-                    + "Binance API Key present: <code>" + ("YES" if key_present else "NO") + "</code>\\n"
-                    + "Binance Secret Key present: <code>" + ("YES" if secret_present else "NO") + "</code>\\n\\n"
+                    "🔎 <b>Binance Runtime Diagnostics</b>\n"
+                    + "VERCEL_ENV: <code>" + esc(os.environ.get("VERCEL_ENV") or "unset") + "</code>\n"
+                    + "VERCEL_URL: <code>" + esc(os.environ.get("VERCEL_URL") or "unset") + "</code>\n"
+                    + "GIT_COMMIT: <code>" + esc((os.environ.get("VERCEL_GIT_COMMIT_SHA") or "unset")[:12]) + "</code>\n"
+                    + "Binance API Key present: <code>" + ("YES" if key_present else "NO") + "</code>\n"
+                    + "Binance Secret Key present: <code>" + ("YES" if secret_present else "NO") + "</code>\n\n"
                 )
                 try:
                     history = binance_pay_signed_history()
                     send(cid, diag
-                        + "✅ <b>Binance API connection: OK</b>\\n"
-                        + "تم الاتصال بسجل Binance Pay بنجاح.\\n"
-                        + "عدد السجلات المسترجعة: <code>" + str(len(history)) + "</code>\\n"
+                        + "✅ <b>Binance API connection: OK</b>\n"
+                        + "تم الاتصال بسجل Binance Pay بنجاح.\n"
+                        + "عدد السجلات المسترجعة: <code>" + str(len(history)) + "</code>\n"
                         + "لم يتم فحص Order ID ولم يتم إضافة أي رصيد."
                     )
                 except Exception as exc:
                     detail = "{}: {}".format(type(exc).__name__, str(exc)[:240])
                     print("[BINANCE_PAY_DIAGNOSTIC] " + detail, flush=True)
                     send(cid, diag
-                        + "❌ <b>Binance API connection: FAILED</b>\\n"
-                        + "<code>" + esc(detail) + "</code>\\n"
+                        + "❌ <b>Binance API connection: FAILED</b>\n"
+                        + "<code>" + esc(detail) + "</code>\n"
                         + "لم يتم إجراء أي تحويل أو إضافة أي رصيد."
                     )
         elif text.startswith("/langdebug"):
@@ -6671,11 +6671,11 @@ def handle(upd):
                 else:
                     target_user = get_user(target_uid)
                     send(cid,
-                        "🔎 <b>تشخيص لغة Telegram</b>\\n"
-                        + "User ID: <code>" + esc(target_uid) + "</code>\\n"
-                        + "آخر language_code وصل من Telegram: <code>" + esc(target_user.get("last_telegram_language_code") or "لا توجد بيانات") + "</code>\\n"
-                        + "لغة البوت الحالية: <code>" + esc(target_user.get("language") or "غير محددة") + "</code>\\n"
-                        + "مصدر اللغة: <code>" + esc(target_user.get("language_source") or "غير محدد") + "</code>\\n"
+                        "🔎 <b>تشخيص لغة Telegram</b>\n"
+                        + "User ID: <code>" + esc(target_uid) + "</code>\n"
+                        + "آخر language_code وصل من Telegram: <code>" + esc(target_user.get("last_telegram_language_code") or "لا توجد بيانات") + "</code>\n"
+                        + "لغة البوت الحالية: <code>" + esc(target_user.get("language") or "غير محددة") + "</code>\n"
+                        + "مصدر اللغة: <code>" + esc(target_user.get("language_source") or "غير محدد") + "</code>\n"
                         + "آخر تحديث: <code>" + esc(str(target_user.get("last_telegram_language_seen_at") or "لا يوجد")) + "</code>"
                     )
         elif text.startswith("/start"):
@@ -6887,12 +6887,12 @@ def handle_cb(uid, cid, mid, data):
             except Exception:
                 pass
         report = (
-            "👥 <b>إحصائيات مستخدمي TopReach</b>\\n\\n"
-            + f"📊 إجمالي المستخدمين المسجلين: <b>{total}</b>\\n"
-            + f"🇪🇬 المستخدمون المصريون: <b>{egyptian}</b>\\n"
-            + f"🌍 المستخدمون الأجانب: <b>{foreign}</b>\\n"
-            + f"🆕 المستخدمون الجدد اليوم: <b>{today}</b>\\n\\n"
-            + f"❔ لم يتم التحقق من دولتهم: <b>{unknown}</b>\\n"
+            "👥 <b>إحصائيات مستخدمي TopReach</b>\n\n"
+            + f"📊 إجمالي المستخدمين المسجلين: <b>{total}</b>\n"
+            + f"🇪🇬 المستخدمون المصريون: <b>{egyptian}</b>\n"
+            + f"🌍 المستخدمون الأجانب: <b>{foreign}</b>\n"
+            + f"🆕 المستخدمون الجدد اليوم: <b>{today}</b>\n\n"
+            + f"❔ لم يتم التحقق من دولتهم: <b>{unknown}</b>\n"
             + "ملاحظة: لا يمكن تحديد تاريخ انضمام الحسابات القديمة التي لا تحتوي على تاريخ تسجيل؛ إحصائية اليوم تعتمد على تاريخ التسجيل المحفوظ للحساب."
         )
         edit(cid, mid, report, [[{"text":"🔄 تحديث الإحصائيات","callback_data":"admin_user_stats"}], [{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}]])
@@ -6901,9 +6901,9 @@ def handle_cb(uid, cid, mid, data):
         if not is_admin(uid):
             edit(cid, mid, "❌ إعدادات Binance API متاحة للأدمن الرئيسي فقط."); return
         key_ok, secret_ok = binance_api_credentials_status()
-        edit(cid, mid, "🟡 <b>إعدادات Binance API</b>\\n\\n"
-             + "API Key: " + ("✅ محفوظ" if key_ok else "❌ غير محفوظ") + "\\n"
-             + "Secret Key: " + ("✅ محفوظ" if secret_ok else "❌ غير محفوظ") + "\\n\\n"
+        edit(cid, mid, "🟡 <b>إعدادات Binance API</b>\n\n"
+             + "API Key: " + ("✅ محفوظ" if key_ok else "❌ غير محفوظ") + "\n"
+             + "Secret Key: " + ("✅ محفوظ" if secret_ok else "❌ غير محفوظ") + "\n\n"
              + "🔒 المفاتيح لا تظهر بعد حفظها، ولا تدخل في النسخ الاحتياطية. استخدم صلاحية القراءة فقط ولا تفعّل السحب.",
              [[{"text":"✏️ إدخال / تغيير API Key","callback_data":"binance_cred_key"}],
               [{"text":"✏️ إدخال / تغيير Secret Key","callback_data":"binance_cred_secret"}],
@@ -6915,7 +6915,7 @@ def handle_cb(uid, cid, mid, data):
             edit(cid, mid, "❌ الإعداد متاح للأدمن الرئيسي فقط."); return
         field = "key" if data == "binance_cred_key" else "secret"
         save_state(uid, {"step":"binance_credential_input", "field":field})
-        edit(cid, mid, "ابعت " + ("API Key" if field == "key" else "Secret Key") + " في رسالة خاصة هنا.\\nلن أعرض المفتاح بعد الحفظ.")
+        edit(cid, mid, "ابعت " + ("API Key" if field == "key" else "Secret Key") + " في رسالة خاصة هنا.\nلن أعرض المفتاح بعد الحفظ.")
         return
     if data == "binance_cred_test":
         if not is_admin(uid):
@@ -6926,10 +6926,10 @@ def handle_cb(uid, cid, mid, data):
                  [[{"text":"⬅ إعدادات Binance API","callback_data":"admin_binance_credentials"}]])
         except Exception as exc:
             # Surface only Binance's sanitized error code/message; never log credentials or signatures.
-            detail = str(exc).replace("\\n", " ").replace("\\r", " ")[:220]
+            detail = str(exc).replace("\n", " ").replace("\\r", " ")[:220]
             print("[BINANCE_ADMIN_TEST] " + type(exc).__name__ + ": " + detail, flush=True)
-            edit(cid, mid, "❌ فشل الاتصال بـ Binance API.\\n\\n"
-                 + "تفاصيل الخطأ: <code>" + esc(detail) + "</code>\\n\\n"
+            edit(cid, mid, "❌ فشل الاتصال بـ Binance API.\n\n"
+                 + "تفاصيل الخطأ: <code>" + esc(detail) + "</code>\n\n"
                  + "لم يتم فحص أي طلب ولم تتم إضافة أي رصيد.",
                  [[{"text":"🔁 إعادة الاختبار","callback_data":"binance_cred_test"}],
                   [{"text":"⬅ إعدادات Binance API","callback_data":"admin_binance_credentials"}]])
@@ -8662,10 +8662,10 @@ def handle_text(uid, cid, text, message_id=None):
                 raise RuntimeError("Credential persistence verification failed.")
             clear_state(uid)
             key_ok, secret_ok = binance_api_credentials_status()
-            send(cid, "✅ تم حفظ المفتاح والتحقق من تخزينه.\\n"
-                 + "API Key: " + ("محفوظ" if key_ok else "غير محفوظ") + "\\n"
+            send(cid, "✅ تم حفظ المفتاح والتحقق من تخزينه.\n"
+                 + "API Key: " + ("محفوظ" if key_ok else "غير محفوظ") + "\n"
                  + "Secret Key: " + ("محفوظ" if secret_ok else "غير محفوظ")
-                 + "\\nبعد إدخال المفتاحين اضغط «اختبار الاتصال».",
+                 + "\nبعد إدخال المفتاحين اضغط «اختبار الاتصال».",
                  [[{"text":"🟡 إعدادات Binance API","callback_data":"admin_binance_credentials"}]])
         except Exception as exc:
             print("[BINANCE_CREDENTIAL_SAVE] " + type(exc).__name__, flush=True)
@@ -8724,7 +8724,7 @@ def handle_text(uid, cid, text, message_id=None):
             messages={"binance_unavailable":"⚠️ تعذر الاتصال بـ Binance حاليًا. لم يتم إضافة أي رصيد. حاول لاحقًا.","order_not_found":"❌ لم نعثر على Order ID في سجل Binance Pay. تأكد من الرقم وأن التحويل مكتمل.","wrong_receiver":"❌ التحويل ليس واردًا إلى حساب TopReach.","not_incoming_usdt":"❌ العملية ليست تحويل USDT واردًا.","amount_mismatch":"❌ مبلغ التحويل لا يطابق المبلغ المطلوب.","unsupported_order_type":"❌ نوع العملية غير مدعوم للشحن التلقائي.","missing_transaction_id":"⚠️ بيانات العملية غير مكتملة؛ لم تتم إضافة الرصيد."}
             if verified.get("code") == "binance_unavailable":
                 diagnostic = str(verified.get("detail") or "No diagnostic detail")[:300]
-                try: send(ADMIN_ID, "⚠️ <b>Binance API connection diagnostic</b>\\n<code>" + esc(diagnostic) + "</code>\\nلم يتم إضافة أي رصيد.")
+                try: send(ADMIN_ID, "⚠️ <b>Binance API connection diagnostic</b>\n<code>" + esc(diagnostic) + "</code>\nلم يتم إضافة أي رصيد.")
                 except Exception: pass
             send(cid,messages.get(verified.get("code"),"❌ تعذر التحقق من العملية. لم يتم إضافة أي رصيد.")); return
         txid=verified["transaction_id"]
