@@ -6028,7 +6028,7 @@ def send_supplier_refresh_alert(operation_id, title, details):
     digest = hashlib.sha256(operation_id.encode("utf-8")).hexdigest()
     dedupe_key = "topreach:supplier:catalog_refresh:alert_sent:" + digest
     try:
-        acquired = redis.set(dedupe_key, "sending", ex=604800, nx=True)
+        acquired = redis.set(dedupe_key, "sending", ex=120, nx=True)
         if not acquired:
             print("[SUPPLIER_REFRESH_ALERT_DUPLICATE_SUPPRESSED] operation_id_hash=" + digest[:16], flush=True)
             return True
@@ -6288,6 +6288,8 @@ def qstash_supplier_refresh_endpoint():
     try:
         db_set_strict(attempt_key, attempt)
         report = run_supplier_catalog_refresh_locked("qstash", operation_id=operation_id)
+        if not report.get("notification_sent"):
+            raise RuntimeError("تم تحديث البيانات، لكن تعذر تأكيد إرسال إشعار النجاح إلى Telegram؛ سيعيد QStash المحاولة.")
         finished_at = int(time.time())
         attempt.update({"status": "success", "finished_at": finished_at,
                         "finished_at_utc": time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(finished_at)),
