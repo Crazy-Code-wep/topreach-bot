@@ -6030,8 +6030,16 @@ def send_supplier_refresh_alert(operation_id, title, details):
     try:
         acquired = redis.set(dedupe_key, "sending", ex=120, nx=True)
         if not acquired:
-            print("[SUPPLIER_REFRESH_ALERT_DUPLICATE_SUPPRESSED] operation_id_hash=" + digest[:16], flush=True)
-            return True
+            existing_state = redis.get(dedupe_key)
+            if isinstance(existing_state, bytes):
+                existing_state = existing_state.decode("utf-8", errors="replace")
+            if str(existing_state or "") == "sent":
+                print("[SUPPLIER_REFRESH_ALERT_DUPLICATE_SUPPRESSED] operation_id_hash=" + digest[:16] + " state=sent", flush=True)
+                return True
+            # Another invocation is still attempting delivery. Do not report success:
+            # the caller must retry instead of silently losing the Telegram alert.
+            print("[SUPPLIER_REFRESH_ALERT_ALREADY_IN_PROGRESS] operation_id_hash=" + digest[:16], flush=True)
+            return False
     except Exception as exc:
         print("[SUPPLIER_REFRESH_ALERT_DEDUPE_ERROR] " + type(exc).__name__, flush=True)
         return False
