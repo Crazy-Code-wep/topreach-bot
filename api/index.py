@@ -6190,14 +6190,40 @@ def qstash_destination(path):
 def verify_qstash_request(path):
     current_key = os.environ.get("QSTASH_CURRENT_SIGNING_KEY", "").strip()
     next_key = os.environ.get("QSTASH_NEXT_SIGNING_KEY", "").strip()
-    signature = request.headers.get("Upstash-Signature", "")
+    signature = request.headers.get("Upstash-Signature", "").strip()
     if not current_key or not next_key or not signature:
+        print("[QSTASH_SIGNATURE_VERIFY] missing_credentials_or_header current_key={} next_key={} signature={}".format(
+            bool(current_key), bool(next_key), bool(signature)), flush=True)
         return False
     try:
         from qstash import Receiver
         receiver = Receiver(current_signing_key=current_key, next_signing_key=next_key)
         raw_body = request.get_data(cache=True, as_text=True)
-        return receiver.verify(body=raw_body, signature=signature, url=qstash_destination(path)) is not False
+
+        # QStash signs the exact destination URL in the JWT "sub" claim.
+        # Prefer the configured schedule URL, but also check the actual public
+        # request URLs so a previously configured Vercel alias remains verifiable.
+        candidates = []
+        try:
+            candidates.append(qstash_destination(path))
+        except Exception as url_exc:
+            print("[QSTASH_SIGNATURE_URL_CONFIG_ERROR] " + type(url_exc).__name__, flush=True)
+        for candidate in (request.url, request.base_url):
+            if candidate and candidate not in candidates:
+                candidates.append(candidate)
+
+        for candidate in candidates:
+            try:
+                receiver.verify(body=raw_body, signature=signature, url=candidate)
+                print("[QSTASH_SIGNATURE_VERIFIED] url_source={}".format(
+                    "configured" if candidate == candidates[0] else "incoming_request"), flush=True)
+                return True
+            except Exception:
+                continue
+
+        print("[QSTASH_SIGNATURE_REJECTED] checked_url_candidates={} request_host={} request_path={}".format(
+            len(candidates), request.host[:120], request.path[:160]), flush=True)
+        return False
     except Exception as exc:
         print("[QSTASH_SIGNATURE_VERIFY] " + type(exc).__name__, flush=True)
         return False
