@@ -545,6 +545,11 @@ def load_services_storage(default=None):
             part = _db_backend_get(f"topreach:services:chunk:{value.get('version')}:{index}")
             if isinstance(part, bytes):
                 part = part.decode("utf-8")
+            if isinstance(part, str):
+                try:
+                    part = json.loads(part)
+                except (TypeError, ValueError):
+                    pass
             if not isinstance(part, str):
                 raise RuntimeError("جزء مفقود من كتالوج المنتجات المحفوظ.")
             parts.append(base64.b64decode(part))
