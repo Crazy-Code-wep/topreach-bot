@@ -6011,47 +6011,169 @@ def wallet_country_mini_app():
     resume_wallet_country_pending_action(uid, user)
     return jsonify({"ok":True,"country":country,"currency":currency})
 
-def send_supplier_refresh_alert(operation_id, title, details):
-    """Send one alert per refresh operation; successful Telegram sends are idempotent across QStash retries."""
+ADMIN_NOTIFICATION_PREFIX = "topreach:admin:notification:event:"
+ADMIN_NOTIFICATION_RETRY_DELAYS = (900, 1800, 3600, 7200, 14400, 28800, 43200, 86400)
+
+
+def _load_admin_notification(key):
+    raw = redis.get(key) if redis else None
+    if isinstance(raw, bytes):
+        raw = raw.decode("utf-8", errors="replace")
+    if not raw:
+        return None
+    try:
+        value = json.loads(raw) if isinstance(raw, str) else raw
+    except (TypeError, ValueError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _save_admin_notification(key, record):
+    if not redis or REDIS_DOWN:
+        raise RuntimeError("Redis is unavailable; notification state cannot be persisted.")
+    redis.set(key, json.dumps(record, ensure_ascii=False, separators=(",", ":")), ex=90 * 86400)
+
+
+def _deliver_admin_notification(key):
+    """Deliver one durable admin notification without coupling it to the business job."""
+    if not redis or REDIS_DOWN:
+        print("[ADMIN_NOTIFICATION_RETRY_UNAVAILABLE] redis_unavailable", flush=True)
+        return False
+    lock_key = key + ":lock"
+    lock_token = str(time.time_ns())
+    try:
+        if not redis.set(lock_key, lock_token, nx=True, ex=90):
+            print("[ADMIN_NOTIFICATION_ALREADY_DELIVERING]", flush=True)
+            return False
+        record = _load_admin_notification(key)
+        if not record:
+            print("[ADMIN_NOTIFICATION_RECORD_INVALID]", flush=True)
+            return False
+        if record.get("state") == "sent":
+            return True
+        now = int(time.time())
+        if int(record.get("next_retry_at") or 0) > now:
+            return False
+        attempts = int(record.get("attempts") or 0) + 1
+        record.update({"state": "sending", "attempts": attempts, "last_attempt_at": now})
+        _save_admin_notification(key, record)
+        print("[TELEGRAM_SEND_STARTED] notification_id=" + str(record.get("id", ""))[:16] + " attempt=" + str(attempts), flush=True)
+        delivered = notify_admin_event(
+            record.get("title", "TopReach notification"),
+            record.get("details", ""),
+            record.get("callback_data", "admin_api"),
+        )
+        if delivered:
+            record.update({"state": "sent", "sent_at": int(time.time()), "next_retry_at": 0, "last_error": ""})
+            _save_admin_notification(key, record)
+            print("[TELEGRAM_SEND_SUCCESS] notification_id=" + str(record.get("id", ""))[:16] + " attempt=" + str(attempts), flush=True)
+            return True
+        delay = ADMIN_NOTIFICATION_RETRY_DELAYS[min(attempts - 1, len(ADMIN_NOTIFICATION_RETRY_DELAYS) - 1)]
+        exhausted = attempts >= len(ADMIN_NOTIFICATION_RETRY_DELAYS)
+        record.update({
+            "state": "failed",
+            "last_error": "Telegram sendMessage did not return ok=true",
+            "next_retry_at": 0 if exhausted else int(time.time()) + delay,
+            "failed_at": int(time.time()),
+        })
+        _save_admin_notification(key, record)
+        if exhausted:
+            print("[ADMIN_NOTIFICATION_RETRY_EXHAUSTED] notification_id={} attempts={}".format(str(record.get("id", ""))[:16], attempts), flush=True)
+        else:
+            print("[NOTIFICATION_RETRY_SCHEDULED] notification_id={} attempt={} delay_seconds={}".format(str(record.get("id", ""))[:16], attempts, delay), flush=True)
+        return False
+    except Exception as exc:
+        print("[ADMIN_NOTIFICATION_DELIVERY_ERROR] " + type(exc).__name__, flush=True)
+        return False
+    finally:
+        try:
+            current = redis.get(lock_key) if redis else None
+            if isinstance(current, bytes):
+                current = current.decode("utf-8", errors="replace")
+            if str(current or "") == lock_token:
+                redis.delete(lock_key)
+        except Exception as exc:
+            print("[ADMIN_NOTIFICATION_LOCK_RELEASE_FAILED] " + type(exc).__name__, flush=True)
+
+
+def enqueue_admin_notification(operation_id, title, details, callback_data="admin_api"):
+    """Persist an idempotent notification before attempting Telegram delivery."""
     operation_id = str(operation_id or "").strip()
     if not operation_id:
-        print("[SUPPLIER_REFRESH_ALERT_FAILED] missing_operation_id", flush=True)
+        print("[ADMIN_NOTIFICATION_QUEUE_FAILED] missing_operation_id", flush=True)
         return False
     if not redis or REDIS_DOWN:
-        print("[SUPPLIER_REFRESH_ALERT_DEDUPE_UNAVAILABLE]", flush=True)
+        print("[ADMIN_NOTIFICATION_QUEUE_FAILED] redis_unavailable", flush=True)
         return False
     digest = hashlib.sha256(operation_id.encode("utf-8")).hexdigest()
-    dedupe_key = "topreach:supplier:catalog_refresh:alert_sent:" + digest
+    key = ADMIN_NOTIFICATION_PREFIX + digest
+    record = {
+        "id": digest,
+        "state": "pending",
+        "title": str(title or "TopReach notification"),
+        "details": str(details or ""),
+        "callback_data": str(callback_data or "admin_api"),
+        "attempts": 0,
+        "created_at": int(time.time()),
+        "next_retry_at": int(time.time()),
+        "last_error": "",
+    }
     try:
-        acquired = redis.set(dedupe_key, "sending", ex=120, nx=True)
-        if not acquired:
-            existing_state = redis.get(dedupe_key)
-            if isinstance(existing_state, bytes):
-                existing_state = existing_state.decode("utf-8", errors="replace")
-            if str(existing_state or "") == "sent":
-                print("[SUPPLIER_REFRESH_ALERT_DUPLICATE_SUPPRESSED] operation_id_hash=" + digest[:16] + " state=sent", flush=True)
+        created = redis.set(key, json.dumps(record, ensure_ascii=False, separators=(",", ":")), nx=True, ex=90 * 86400)
+        if not created:
+            existing = _load_admin_notification(key)
+            if existing and existing.get("state") == "sent":
+                print("[ADMIN_NOTIFICATION_DUPLICATE_SUPPRESSED] notification_id=" + digest[:16], flush=True)
                 return True
-            # Another invocation is still attempting delivery. Do not report success:
-            # the caller must retry instead of silently losing the Telegram alert.
-            print("[SUPPLIER_REFRESH_ALERT_ALREADY_IN_PROGRESS] operation_id_hash=" + digest[:16], flush=True)
-            return False
+            if not existing:
+                raise RuntimeError("Existing notification record is unreadable.")
+        else:
+            print("[ADMIN_NOTIFICATION_QUEUED] notification_id=" + digest[:16], flush=True)
+        return _deliver_admin_notification(key)
     except Exception as exc:
-        print("[SUPPLIER_REFRESH_ALERT_DEDUPE_ERROR] " + type(exc).__name__, flush=True)
+        print("[ADMIN_NOTIFICATION_QUEUE_FAILED] " + type(exc).__name__, flush=True)
         return False
-    sent = notify_admin_event(title, details, "admin_api")
-    if sent:
-        try:
-            redis.set(dedupe_key, "sent", ex=604800)
-        except Exception as exc:
-            print("[SUPPLIER_REFRESH_ALERT_DEDUPE_FINALIZE_ERROR] " + type(exc).__name__, flush=True)
-        print("[SUPPLIER_REFRESH_ALERT_SENT] operation_id_hash={} admin_id_configured={}".format(digest[:16], bool(str(ADMIN_ID or "").strip())), flush=True)
-        return True
+
+
+def process_pending_admin_notifications(limit=20):
+    """Retry persisted failed notifications independently of catalog refresh execution."""
+    if not redis or REDIS_DOWN:
+        print("[ADMIN_NOTIFICATION_RETRY_UNAVAILABLE] redis_unavailable", flush=True)
+        return {"checked": 0, "sent": 0, "pending": 0}
+    cursor = 0
+    checked = sent = pending = 0
     try:
-        redis.delete(dedupe_key)
+        while checked < max(1, int(limit)):
+            cursor, keys = redis.scan(cursor=cursor, match=ADMIN_NOTIFICATION_PREFIX + "*", count=100)
+            for raw_key in keys or []:
+                key = raw_key.decode("utf-8") if isinstance(raw_key, bytes) else str(raw_key)
+                if key.endswith(":lock"):
+                    continue
+                record = _load_admin_notification(key)
+                if not record or record.get("state") == "sent":
+                    continue
+                if int(record.get("next_retry_at") or 0) > int(time.time()):
+                    pending += 1
+                    continue
+                checked += 1
+                if _deliver_admin_notification(key):
+                    sent += 1
+                else:
+                    pending += 1
+                if checked >= max(1, int(limit)):
+                    break
+            if int(cursor) == 0:
+                break
+        print("[ADMIN_NOTIFICATION_RETRY_SCAN] checked={} sent={} pending={}".format(checked, sent, pending), flush=True)
+        return {"checked": checked, "sent": sent, "pending": pending}
     except Exception as exc:
-        print("[SUPPLIER_REFRESH_ALERT_DEDUPE_RELEASE_ERROR] " + type(exc).__name__, flush=True)
-    print("[SUPPLIER_REFRESH_ALERT_NOT_DELIVERED] operation_id_hash={} admin_id_configured={}".format(digest[:16], bool(str(ADMIN_ID or "").strip())), flush=True)
-    return False
+        print("[ADMIN_NOTIFICATION_RETRY_SCAN_FAILED] " + type(exc).__name__, flush=True)
+        return {"checked": checked, "sent": sent, "pending": pending, "error": type(exc).__name__}
+
+
+def send_supplier_refresh_alert(operation_id, title, details):
+    """Queue the refresh result durably, then attempt immediate Telegram delivery."""
+    return enqueue_admin_notification(operation_id, title, details, "admin_api")
 
 
 def run_supplier_catalog_refresh(operation_id=None, source='manual'):
@@ -6317,15 +6439,15 @@ def qstash_supplier_refresh_endpoint():
     try:
         db_set_strict(attempt_key, attempt)
         report = run_supplier_catalog_refresh_locked("qstash", operation_id=operation_id)
-        if not report.get("notification_sent"):
-            raise RuntimeError("تم تحديث البيانات، لكن تعذر تأكيد إرسال إشعار النجاح إلى Telegram؛ سيعيد QStash المحاولة.")
+        # Notification delivery has its own durable retry queue. Never rerun a
+        # completed catalog refresh merely because Telegram is temporarily unavailable.
         finished_at = int(time.time())
         attempt.update({"status": "success", "finished_at": finished_at,
                         "finished_at_utc": time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(finished_at)),
                         "services_fetched": int(report.get("services_fetched", 0) or 0),
                         "notification_sent": bool(report.get("notification_sent", False))})
         db_set_strict(attempt_key, attempt)
-        print("[QSTASH_SUPPLIER_REFRESH_SUCCESS] services={} notification_sent={}".format(
+        print("[QSTASH_SUPPLIER_REFRESH_SUCCESS] services={} notification_queued_or_sent={}".format(
             attempt["services_fetched"], attempt["notification_sent"]), flush=True)
         return jsonify({"ok": True, **report}), 200
     except Exception as exc:
@@ -6352,11 +6474,12 @@ def qstash_supplier_refresh_endpoint():
 def qstash_supplier_status_sync_endpoint():
     if not verify_qstash_request("/qstash-supplier-status-sync"):
         return jsonify({"ok": False, "error": "invalid_qstash_signature"}), 401
+    notification_retry = process_pending_admin_notifications(limit=20)
     try:
         result = run_smmxserver_status_sync()
         if not isinstance(result, dict) or result.get("ok") is False:
             raise RuntimeError("Supplier status synchronization did not complete.")
-        return jsonify({"ok": True, **result}), 200
+        return jsonify({"ok": True, "notification_retry": notification_retry, **result}), 200
     except Exception as exc:
         print("[QSTASH_SUPPLIER_STATUS_SYNC_FAILED] " + type(exc).__name__, flush=True)
         try:
