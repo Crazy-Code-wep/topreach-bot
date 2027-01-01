@@ -505,7 +505,7 @@ def ar_service_text(value):
 def get_services():
     global SERVICES_MEM, SERVICES_MEM_TS
     now = time.monotonic()
-    pricing_cfg = db_get("topreach:supplier:smmxserver", {})
+    pricing_cfg = db_get("topreach:supplier:smmkk", {})
     pricing_migration_needed = isinstance(pricing_cfg, dict) and not pricing_cfg.get("fixed_profit_pricing_v1")
     retail_profit_migration_needed = isinstance(pricing_cfg, dict) and not pricing_cfg.get("retail_profit_3_egp_v1")
     google_reviews_profit_migration_needed = isinstance(pricing_cfg, dict) and not pricing_cfg.get("google_reviews_profit_50_40_v1")
@@ -521,7 +521,7 @@ def get_services():
     migrated_prices = 0
     for x in p:
         if not isinstance(x, dict): continue
-        if pricing_migration_needed and x.get("supplier") == "smmxserver":
+        if pricing_migration_needed and x.get("supplier") == "smmkk":
             try:
                 cost_value = float(x.get("cost", 0) or 0)
                 if cost_value > 0:
@@ -533,7 +533,7 @@ def get_services():
                 pass
         # One-time update of existing automatically priced supplier services.
         # Manually overridden prices are intentionally preserved.
-        if retail_profit_migration_needed and x.get("supplier") == "smmxserver" and x.get("supplier_price_mode") != "manual":
+        if retail_profit_migration_needed and x.get("supplier") == "smmkk" and x.get("supplier_price_mode") != "manual":
             try:
                 cost_value = float(x.get("cost", 0) or 0)
                 if cost_value > 0:
@@ -544,7 +544,7 @@ def get_services():
                 pass
         # One-time migration: update existing automatically priced Google review services.
         # Keep any admin-entered manual price unchanged.
-        if google_reviews_profit_migration_needed and x.get("supplier") == "smmxserver" and x.get("supplier_price_mode") != "manual" and is_google_reviews_service(x):
+        if google_reviews_profit_migration_needed and x.get("supplier") == "smmkk" and x.get("supplier_price_mode") != "manual" and is_google_reviews_service(x):
             try:
                 cost_value = float(x.get("cost", 0) or 0)
                 if cost_value > 0:
@@ -560,7 +560,7 @@ def get_services():
         sub = clean_text(old_sub)
         name = clean_text(old_name)
         hidden_was_missing = "hidden" not in x
-        if x.get("supplier") == "smmxserver":
+        if x.get("supplier") == "smmkk":
             name = ar_service_text(name)
             sub = ar_service_text(sub)
             # Rebuild the customer-facing platform/section from the saved
@@ -607,7 +607,7 @@ def get_services():
         pricing_cfg["google_reviews_profit_50_40_v1"] = True
         pricing_cfg["google_reviews_profit_migrated_at"] = int(time.time())
     if pricing_migration_needed or retail_profit_migration_needed or google_reviews_profit_migration_needed:
-        db_set("topreach:supplier:smmxserver", pricing_cfg)
+        db_set("topreach:supplier:smmkk", pricing_cfg)
     return SERVICES_MEM
 def save_services(p):
     global SERVICES_MEM, SERVICES_MEM_TS
@@ -1199,8 +1199,8 @@ if not pending_target or tostring(pending_target.uid or '') ~= ARGV[2]
 end
 local action = ARGV[3]
 if action == 'completed' and target.status ~= 'processing' then return cjson.encode({ok=false,code='not_processing'}) end
--- Provider orders may only be financially completed after SMMXServer confirms completion.
-if action == 'completed' and tostring(target.supplier or '') == 'smmxserver' then
+-- Provider orders may only be financially completed after SMMKK confirms completion.
+if action == 'completed' and tostring(target.supplier or '') == 'smmkk' then
   local supplier_id = tostring(target.supplier_order_id or '')
   local supplier_status = string.lower(tostring(target.supplier_status or ''))
   if supplier_id == '' or (supplier_status ~= 'completed' and supplier_status ~= 'complete') then
@@ -1208,7 +1208,7 @@ if action == 'completed' and tostring(target.supplier or '') == 'smmxserver' the
   end
 end
 if action == 'refunded_service_removed' and target.status ~= 'pending' then return cjson.encode({ok=false,code='not_untouched_pending'}) end
-if action == 'refunded' and tostring(target.supplier or '') == 'smmxserver' then
+if action == 'refunded' and tostring(target.supplier or '') == 'smmkk' then
   local supplier_id = tostring(target.supplier_order_id or '')
   local status = string.lower(tostring(target.supplier_status or ''))
   if (target.status == 'waiting_supplier' or target.status == 'processing') and supplier_id == '' then
@@ -1339,7 +1339,7 @@ end
 if not target or tostring(target.uid or '') ~= ARGV[2] then
   return cjson.encode({ok=false,code='order_missing'})
 end
-if tostring(target.supplier or '') ~= 'smmxserver' or tostring(target.supplier_order_id or '') == '' then
+if tostring(target.supplier or '') ~= 'smmkk' or tostring(target.supplier_order_id or '') == '' then
   return cjson.encode({ok=false,code='supplier_order_missing'})
 end
 target.supplier_status = ARGV[3]
@@ -1379,11 +1379,11 @@ return cjson.encode({ok=true,order=target})
         REDIS_DOWN = True
         raise
 
-def run_smmxserver_status_sync():
-    """Poll active SMMXServer orders and settle only supplier-confirmed outcomes."""
+def run_smmkk_status_sync():
+    """Poll active SMMKK orders and settle only supplier-confirmed outcomes."""
     if not redis or REDIS_DOWN:
         raise RuntimeError("Database unavailable; supplier status sync refused.")
-    lock_key = "topreach:locks:smmxserver_status_sync"
+    lock_key = "topreach:locks:smmkk_status_sync"
     lock_token = str(time.time_ns())
     acquired = redis.set(lock_key, lock_token, ex=240, nx=True)
     if not acquired:
@@ -1400,7 +1400,7 @@ def run_smmxserver_status_sync():
             dict(x) for x in pending
             if isinstance(x, dict)
             and str(x.get("status") or "").lower() == "processing"
-            and str(x.get("supplier") or "").lower() == "smmxserver"
+            and str(x.get("supplier") or "").lower() == "smmkk"
             and str(x.get("supplier_order_id") or "").strip()
         ]
         # Rotate the queue so a long-running order cannot starve later orders.
@@ -1554,7 +1554,7 @@ if target.status ~= 'pending' and target.status ~= 'waiting_supplier' then
 end
 local supplier = tostring(target.supplier or '')
 local supplier_id = tostring(target.supplier_order_id or '')
-if supplier == 'smmxserver' and supplier_id == '' then
+if supplier == 'smmkk' and supplier_id == '' then
   return cjson.encode({ok=false,code='supplier_submission_unconfirmed'})
 end
 if target.status == 'pending' and supplier ~= '' and supplier ~= 'manual' then
@@ -1624,8 +1624,8 @@ end
 if not target or tostring(target.uid or '') ~= ARGV[2] then
   return cjson.encode({ok=false,code='order_missing'})
 end
-if tostring(target.supplier or '') ~= 'smmxserver' then
-  return cjson.encode({ok=false,code='not_smmxserver_order'})
+if tostring(target.supplier or '') ~= 'smmkk' then
+  return cjson.encode({ok=false,code='not_smmkk_order'})
 end
 local existing_id = tostring(target.supplier_order_id or '')
 if ARGV[3] == 'attached' then
@@ -2059,7 +2059,7 @@ def fmt_full_order(x):
         f"\n🧾 رقم طلب المورد: {esc(x.get('supplier_order_id', '—'))}"
         f"\n🆔 العميل: <code>{esc(x.get('uid'))}</code>"
         f"\n📌 حالة TopReach: {esc(top_status_text)}"
-        f"\n🔄 حالة SMMXServer: {esc(supplier_status_text)}"
+        f"\n🔄 حالة SMMKK: {esc(supplier_status_text)}"
         f"\n📈 الربح المحقق: {realized_profit_text}"
     )
 
@@ -2147,8 +2147,8 @@ def tg(m, d):
     except requests.exceptions.RequestException:
         return None
 
-# --- SMMXServer API integration (manual by default) ---
-SMMXServer_URL = "https://smmxserver.com/api/v2"
+# --- SMMKK API integration (manual by default) ---
+SMMKK_URL = "https://smmkk.com/api/v2"
 
 # Payment configuration is kept separate from provider credentials and is editable by the main admin.
 def payment_cfg():
@@ -2349,8 +2349,18 @@ def verify_binance_pay_order(order_id, expected_usdt, receiver_uid):
     return {"ok": True, "order": row, "transaction_id": str(row["transactionId"]), "amount_usdt": amount}
 
 def supplier_cfg():
-    v = db_get("topreach:supplier:smmxserver", None)
+    # One-time switch from SMMXServer to SMMKK. Never reuse the previous
+    # provider API key or catalog because service IDs and credentials differ.
+    migration_key = "topreach:migrations:smmkk_provider_switch_v1"
+    v = db_get("topreach:supplier:smmkk", None)
     if isinstance(v, dict):
+        if not db_get(migration_key, False):
+            v = dict(v)
+            v.pop("api_key", None)
+            v.pop("services_fetched_at", None)
+            db_set("topreach:supplier:smmkk:services", [])
+            db_set("topreach:supplier:smmkk", v)
+            db_set(migration_key, True)
         return v
     # One-time provider switch: preserve exchange-rate preferences only.
     # Never reuse the old API key or old service catalog.
@@ -2364,7 +2374,7 @@ def supplier_cfg():
         old.pop("api_key", None)
         old["disabled"] = True
         db_set("topreach:supplier:pdsmmpanel", old)
-    db_set("topreach:supplier:smmxserver", migrated)
+    db_set("topreach:supplier:smmkk", migrated)
     marker = "topreach:migrations:disable_pdsmmpanel_products_v1"
     if not db_get(marker, False):
         products = db_get("topreach:services", [])
@@ -2381,14 +2391,14 @@ def supplier_cfg():
                 save_services(products)
         db_set(marker, True)
     return migrated
-def save_supplier_cfg(v): db_set("topreach:supplier:smmxserver", v)
+def save_supplier_cfg(v): db_set("topreach:supplier:smmkk", v)
 
 def save_supplier_cfg_durable(v):
     """Persist supplier settings with a fresh Redis write/read check.
     Retry the backend even when REDIS_DOWN is stale from a transient failure.
     """
     global REDIS_DOWN
-    key = "topreach:supplier:smmxserver"
+    key = "topreach:supplier:smmkk"
     raw = json.dumps(v, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
     if not redis:
         raise RuntimeError("Upstash Redis is not configured.")
@@ -2409,7 +2419,7 @@ def save_supplier_cfg_durable(v):
 
 def purge_legacy_supplier_data():
     """One-time removal of legacy JTSMMPANEL data; preserve customers and wallet balances."""
-    marker = "topreach:migrations:smmxserver_only_v1"
+    marker = "topreach:migrations:smmkk_only_v1"
     if db_get(marker, False):
         return {"orders": 0, "refunded": 0, "services": 0}
     all_orders = get_list("topreach:all_orders")
@@ -2436,7 +2446,7 @@ def purge_legacy_supplier_data():
     save_list("topreach:all_orders", [x for x in all_orders if not (isinstance(x, dict) and str(x.get("supplier", "")).strip().lower() == "jtsmmpanel")])
     save_list("topreach:pending_orders", [x for x in pending if not (isinstance(x, dict) and (str(x.get("supplier", "")).strip().lower() == "jtsmmpanel" or str(x.get("no")) in legacy_nos))])
     services = get_services()
-    retained = [x for x in services if isinstance(x, dict) and x.get("supplier") == "smmxserver"]
+    retained = [x for x in services if isinstance(x, dict) and x.get("supplier") == "smmkk"]
     removed_services = len(services) - len(retained)
     save_services(retained)
     for key in ("topreach:supplier:jtsmmpanel", "topreach:supplier:jtsmmpanel:services", "topreach:jtsmmpanel:services"):
@@ -2515,7 +2525,7 @@ def supplier_description_diagnostics(rows):
 
 def supplier_catalog_index():
     """Exact provider service IDs from the latest successfully fetched catalog."""
-    catalog = db_get("topreach:supplier:smmxserver:services", [])
+    catalog = db_get("topreach:supplier:smmkk:services", [])
     if not isinstance(catalog, list):
         return {}
     return {str(row.get("service")).strip(): row for row in catalog
@@ -2541,12 +2551,12 @@ def supplier_request(action, **params):
             "User-Agent": "curl/8",
             "Accept": "application/json, */*",
         }
-        r = requests.post(SMMXServer_URL, data=payload, headers=headers, timeout=25)
+        r = requests.post(SMMKK_URL, data=payload, headers=headers, timeout=25)
     except requests.exceptions.Timeout:
-        raise ValueError("انتهت مهلة الاتصال بمورد SMMXServer قبل وصول رد. لم نعد إرسال الطلب تلقائيًا لتجنب التكرار.")
+        raise ValueError("انتهت مهلة الاتصال بمورد SMMKK قبل وصول رد. لم نعد إرسال الطلب تلقائيًا لتجنب التكرار.")
     except requests.exceptions.RequestException as e:
         # Do not include request payload or API key in diagnostic messages.
-        raise ValueError(f"تعذر الاتصال بمورد SMMXServer: {type(e).__name__}")
+        raise ValueError(f"تعذر الاتصال بمورد SMMKK: {type(e).__name__}")
     if not r.ok:
         # Preserve a short, sanitized response preview to distinguish API rejection
         # from a CDN/WAF/hosting block. Never expose the configured API key.
@@ -2555,7 +2565,7 @@ def supplier_request(action, **params):
         if not preview:
             preview = "لا يوجد نص في رد السيرفر"
         raise ValueError(
-            f"SMMXServer رفض الطلب: HTTP {r.status_code}. "
+            f"SMMKK رفض الطلب: HTTP {r.status_code}. "
             f"Content-Type: {content_type}. تفاصيل الرد: {preview}"
         )
     try: data = r.json()
@@ -2567,16 +2577,16 @@ def supplier_request(action, **params):
     return data
 
 
-def submit_smmxserver_order_after_approval(order):
-    """Submit one admin-approved SMMXServer order exactly once."""
+def submit_smmkk_order_after_approval(order):
+    """Submit one admin-approved SMMKK order exactly once."""
     if not isinstance(order, dict):
         return {"ok": False, "code": "order_missing"}
     no = str(order.get("no") or "").strip()
     uid = str(order.get("uid") or "").strip()
     if not no or not uid:
         return {"ok": False, "code": "order_missing"}
-    if str(order.get("supplier") or "").lower() != "smmxserver":
-        return {"ok": False, "code": "not_smmxserver_order"}
+    if str(order.get("supplier") or "").lower() != "smmkk":
+        return {"ok": False, "code": "not_smmkk_order"}
     if str(order.get("supplier_order_id") or "").strip():
         return {"ok": True, "duplicate": True, "order": order}
     if str(order.get("status") or "").lower() != "pending":
@@ -2584,7 +2594,7 @@ def submit_smmxserver_order_after_approval(order):
     service = next((x for x in get_services() if str(x.get("id")) == str(order.get("sid"))), None)
     if not service or service.get("hidden"):
         return {"ok": False, "code": "service_unavailable"}
-    if str(service.get("supplier") or "").lower() != "smmxserver":
+    if str(service.get("supplier") or "").lower() != "smmkk":
         return {"ok": False, "code": "service_supplier_mismatch"}
     service_id = str(order.get("supplier_service_id") or service.get("supplier_service_id") or "").strip()
     if not service_id or service_id != str(service.get("supplier_service_id") or "").strip():
@@ -2617,7 +2627,7 @@ def submit_smmxserver_order_after_approval(order):
         add_params["quantity"] = quantity
 
     # A permanent per-order claim prevents duplicate supplier orders if the
-    # request times out or the server crashes after SMMXServer accepted it.
+    # request times out or the server crashes after SMMKK accepted it.
     claim_key = "topreach:supplier_submission_claim:" + no
     if not redis or REDIS_DOWN:
         return {"ok": False, "code": "database_unavailable"}
@@ -2677,7 +2687,7 @@ def refresh_usd_egp(force=False, recalculate=True):
         # canonical value used for all automatic supplier conversions.
         cached_rate = float(cfg.get("usd_egp") or cfg.get("usd_egp_market_rate") or 0)
         if cached_rate > 0 and recalculate:
-            recalculate_smmxserver_service_costs(cached_rate)
+            recalculate_smmkk_service_costs(cached_rate)
         return True, None
     try:
         response = requests.get("https://open.er-api.com/v6/latest/USD", timeout=10)
@@ -2701,12 +2711,12 @@ def refresh_usd_egp(force=False, recalculate=True):
         # Callers performing a full catalog import can defer repricing until
         # the freshly fetched supplier catalog has passed validation.
         if recalculate:
-            recalculate_smmxserver_service_costs(rate)
+            recalculate_smmkk_service_costs(rate)
         return True, None
     except Exception as e:
         return False, str(e)[:180]
-def recalculate_smmxserver_service_costs(rate=None):
-    """Repair stored SMMXServer costs from their original USD rates."""
+def recalculate_smmkk_service_costs(rate=None):
+    """Repair stored SMMKK costs from their original USD rates."""
     cfg = supplier_cfg()
     if rate is None:
         rate = cfg.get("usd_egp") or cfg.get("usd_egp_market_rate")
@@ -2720,7 +2730,7 @@ def recalculate_smmxserver_service_costs(rate=None):
     changed = False
     updated = 0
     for item in services:
-        if not isinstance(item, dict) or item.get("supplier") != "smmxserver":
+        if not isinstance(item, dict) or item.get("supplier") != "smmkk":
             continue
         # Do not overwrite products that have no original USD rate recorded.
         if "supplier_rate_usd" not in item:
@@ -2984,11 +2994,11 @@ def _provider_follower_candidate(provider):
     return any(word in hay for word in generic) and any(word in hay for word in facebook)
 
 def unmatched_service_matches(local_item, limit=10):
-    catalog = db_get("topreach:supplier:smmxserver:services", [])
+    catalog = db_get("topreach:supplier:smmkk:services", [])
     cfg = supplier_cfg()
     try: fx = float(cfg.get("usd_egp", 0) or 0)
     except (TypeError, ValueError): fx = 0
-    used = {str(z.get("supplier_service_id") or "") for z in get_services() if z.get("supplier") == "smmxserver"}
+    used = {str(z.get("supplier_service_id") or "") for z in get_services() if z.get("supplier") == "smmkk"}
     local_platform = canonical_platform(local_item.get("platform", "")).lower()
     local_text = " ".join(str(local_item.get(k, "") or "") for k in ("name", "sub", "desc"))
     local_intent = _service_intent(local_text)
@@ -3028,9 +3038,9 @@ def unmatched_service_matches(local_item, limit=10):
         result.append((score, provider, platform, sub, rate, cost, minimum, maximum))
     return result
 def unmatched_service_match_diagnostics(local_item):
-    catalog = db_get("topreach:supplier:smmxserver:services", [])
+    catalog = db_get("topreach:supplier:smmkk:services", [])
     services = get_services()
-    used = {str(z.get("supplier_service_id") or "") for z in services if z.get("supplier") == "smmxserver"}
+    used = {str(z.get("supplier_service_id") or "") for z in services if z.get("supplier") == "smmkk"}
     local_platform = canonical_platform(local_item.get("platform", "")).lower()
     counts = {"total": len(catalog) if isinstance(catalog, list) else 0, "unused": 0, "same_or_unknown_platform": 0, "follower_candidates": 0, "positive_rate": 0}
     samples = []
@@ -3057,20 +3067,20 @@ def unmatched_service_match_diagnostics(local_item):
     return counts, samples
 
 def unmatched_local_services():
-    # Only unlinked local service records are candidates for explicit SMMXServer matching.
+    # Only unlinked local service records are candidates for explicit SMMKK matching.
     return [
         z for z in get_services()
-        if z.get("supplier") != "smmxserver"
+        if z.get("supplier") != "smmkk"
         and not str(z.get("supplier_service_id") or "").strip()
     ]
 
 def refund_pending_orders_before_service_removal(service_records):
-    """Refund untouched SMMXServer orders before their service records disappear."""
+    """Refund untouched SMMKK orders before their service records disappear."""
     removed_provider_ids = {
         str(item.get("supplier_service_id") or "").strip()
         for item in service_records
         if isinstance(item, dict)
-        and str(item.get("supplier") or "").strip().lower() == "smmxserver"
+        and str(item.get("supplier") or "").strip().lower() == "smmkk"
         and str(item.get("supplier_service_id") or "").strip()
     }
     if not removed_provider_ids:
@@ -3106,7 +3116,7 @@ def refund_pending_orders_for_removed_services(removed_service_ids):
         )
         if (not no or not order_sid or order_sid not in removed_ids
                 or queued_sid != order_sid
-                or order_supplier != "smmxserver" or queued_supplier != "smmxserver"
+                or order_supplier != "smmkk" or queued_supplier != "smmkk"
                 or order_status != "pending" or queued_status != "pending"
                 or has_supplier_order_id):
             continue
@@ -3139,7 +3149,7 @@ def import_all_supplier_services(replace_all=False):
     if not fetched_at or time.time() - fetched_at > 86400:
         raise ValueError("قائمة المورد غير محدثة. اضغط «جلب خدمات المورد» أولًا، ثم أعد الاستيراد.")
 
-    catalog = db_get("topreach:supplier:smmxserver:services", [])
+    catalog = db_get("topreach:supplier:smmkk:services", [])
     if not isinstance(catalog, list) or not catalog:
         raise ValueError("قائمة خدمات المورد فارغة. لم يتم حذف أو استبدال أي منتج.")
 
@@ -3158,7 +3168,7 @@ def import_all_supplier_services(replace_all=False):
     # not the local store row ID. Preserve them across a full catalog rebuild.
     admin_descriptions_by_supplier_id = {}
     for existing in existing_services:
-        if not isinstance(existing, dict) or str(existing.get("supplier") or "").lower() != "smmxserver":
+        if not isinstance(existing, dict) or str(existing.get("supplier") or "").lower() != "smmkk":
             continue
         provider_id = str(existing.get("supplier_service_id") or "").strip()
         if not provider_id:
@@ -3181,7 +3191,7 @@ def import_all_supplier_services(replace_all=False):
     removed_service_ids = {
         str(item.get("supplier_service_id") or "").strip()
         for item in existing_services
-        if isinstance(item, dict) and item.get("supplier") == "smmxserver"
+        if isinstance(item, dict) and item.get("supplier") == "smmkk"
         and str(item.get("supplier_service_id") or "").strip()
         and str(item.get("supplier_service_id") or "").strip() not in live_service_ids
     }
@@ -3191,7 +3201,7 @@ def import_all_supplier_services(replace_all=False):
         refunded_removed_orders = refund_pending_orders_for_removed_services(removed_service_ids)
         services = [
             item for item in services
-            if not (isinstance(item, dict) and item.get("supplier") == "smmxserver"
+            if not (isinstance(item, dict) and item.get("supplier") == "smmkk"
                     and str(item.get("supplier_service_id") or "").strip() in removed_service_ids)
         ]
     fx = float(cfg.get("usd_egp", 0) or 0)
@@ -3207,7 +3217,7 @@ def import_all_supplier_services(replace_all=False):
 
     # An old or unknown supplier ID must never remain orderable.
     for item in services:
-        if item.get("supplier") != "smmxserver":
+        if item.get("supplier") != "smmkk":
             continue
         linked_id = str(item.get("supplier_service_id") or "").strip()
         if not linked_id or linked_id not in catalog_by_id:
@@ -3230,7 +3240,7 @@ def import_all_supplier_services(replace_all=False):
 
         # Only exact ID equality can identify an existing linked product.
         linked = next((z for z in services
-                       if z.get("supplier") == "smmxserver"
+                       if z.get("supplier") == "smmkk"
                        and str(z.get("supplier_service_id") or "").strip() == sid), None)
 
         try:
@@ -3337,7 +3347,7 @@ def import_all_supplier_services(replace_all=False):
             "desc": supplier_service_description(provider),
             "supplier_provider_description": supplier_service_description(provider),
             "hidden": not supported_default,
-            "supplier": "smmxserver",
+            "supplier": "smmkk",
             "supplier_service_id": sid,
             "supplier_provider_name": raw_name,
             "supplier_provider_category": raw_category,
@@ -3461,8 +3471,8 @@ def api_settings_text(balance_override=None, currency_override=None):
     fx_mode = "تلقائي كل 6 ساعات عبر QStash (سعر السوق)" if cfg.get("usd_egp_auto") else "يدوي"
     fx_updated = int(cfg.get("usd_egp_updated_at", 0) or 0)
     fx_time = time.strftime("%Y-%m-%d", time.gmtime(fx_updated)) if fx_updated else "غير متاح"
-    return ("🔌 <b>إدارة المورد - SMMXServer</b>\n\n"
-            f"🔑 API Key: {key_state}\n🌐 API URL: <code>{SMMXServer_URL}</code>\n"
+    return ("🔌 <b>إدارة المورد - SMMKK</b>\n\n"
+            f"🔑 API Key: {key_state}\n🌐 API URL: <code>{SMMKK_URL}</code>\n"
             f"💱 سعر الدولار بالجنيه: {esc(fx) if fx else 'غير محدد'} ({fx_mode})\n"
             f"🗓 آخر تحديث لسعر الصرف: {fx_time}\n"
              f"🕒 آخر مزامنة ناجحة: {esc(refresh_time)}\n"
@@ -3490,7 +3500,7 @@ def api_settings_kb():
             [{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}]]
 def api_services_page(page=0, uid=None):
     lang = user_lang(str(uid)) if uid is not None else "ar"
-    catalog=db_get("topreach:supplier:smmxserver:services", [])
+    catalog=db_get("topreach:supplier:smmkk:services", [])
     if not isinstance(catalog,list): catalog=[]
     size=12; start=page*size; chunk=catalog[start:start+size]
     kb=[]
@@ -3504,7 +3514,7 @@ def api_services_page(page=0, uid=None):
     if start+size<len(catalog): nav.append({"text":"التالي ➡","callback_data":f"api_page:{page+1}"})
     if nav: kb.append(nav)
     kb.append([{"text":"⬅ إعدادات المورد","callback_data":"admin_api"}])
-    body = (f"📥 <b>SMMXServer Services</b>\nSaved services: {len(catalog)}\nChoose a service to view its details and link it to your store.\nPage: {page+1}" if lang == "en" else f"📥 <b>خدمات SMMXServer</b>\nإجمالي الخدمات المحفوظة: {len(catalog)}\nاختر خدمة لعرض تفاصيلها وربطها بمتجرك.\nالصفحة: {page+1}")
+    body = (f"📥 <b>SMMKK Services</b>\nSaved services: {len(catalog)}\nChoose a service to view its details and link it to your store.\nPage: {page+1}" if lang == "en" else f"📥 <b>خدمات SMMKK</b>\nإجمالي الخدمات المحفوظة: {len(catalog)}\nاختر خدمة لعرض تفاصيلها وربطها بمتجرك.\nالصفحة: {page+1}")
     return kb, body
 def main_menu_kb(uid=None):
     en = user_lang(str(uid)) == "en" if uid is not None else False
@@ -4303,7 +4313,7 @@ def tr_text(value, lang):
         ("استعلام حالة الطلب من المورد", "Check order status with supplier"),
         ("رد رصيد العميل بعد إلغاء المورد", "Refund customer after supplier cancellation"),
         ("اكتمل التنفيذ وتسجيل التكلفة", "Mark completed and record cost"),
-        ("نتيجة إرسال الطلب للمورد غير مؤكدة. راجع لوحة SMMXServer قبل تغيير الحالة أو رد الرصيد؛ المبلغ سيظل محجوزًا.", "Supplier submission is unconfirmed. Check the SMMXServer panel before changing the status or issuing a refund; funds will remain on hold."),
+        ("نتيجة إرسال الطلب للمورد غير مؤكدة. راجع لوحة SMMKK قبل تغيير الحالة أو رد الرصيد؛ المبلغ سيظل محجوزًا.", "Supplier submission is unconfirmed. Check the SMMKK panel before changing the status or issuing a refund; funds will remain on hold."),
         ("تعذر تحديث حالة الطلب بسبب مشكلة في قاعدة البيانات. لم يتم تأكيد التغيير.", "Could not update the order status due to a database error. The change was not confirmed."),
         ("لا يمكن تأكيد التنفيذ قبل التأكد من تسجيل الطلب لدى المورد.", "Processing cannot be confirmed until the supplier confirms that the order was registered."),
         ("لا يمكن تغيير حالة الطلب؛ ربما تمت معالجته بالفعل.", "The order status cannot be changed; it may already have been processed."),
@@ -4313,7 +4323,7 @@ def tr_text(value, lang):
         ("قيد التنفيذ الآن.", "is now processing."),
         ("تم تحديث الطلب إلى قيد التنفيذ.", "Order status updated to processing."),
         ("لا يوجد طلب API قيد التنفيذ برقم مورد صالح.", "There is no processing API order with a valid supplier order ID."),
-        ("هذا الطلب تابع للمورد السابق. لن نرسل رقمه إلى SMMXServer؛ راجع الطلب من لوحة المورد القديم.", "This order belongs to the previous supplier. Its ID will not be sent to SMMXServer; check it in the previous supplier's panel."),
+        ("هذا الطلب تابع للمورد السابق. لن نرسل رقمه إلى SMMKK؛ راجع الطلب من لوحة المورد القديم.", "This order belongs to the previous supplier. Its ID will not be sent to SMMKK; check it in the previous supplier's panel."),
         ("تعذر حفظ حالة المورد في قاعدة البيانات. لم يتم تغيير التسوية المالية.", "Could not save the supplier status to the database. No wallet settlement was changed."),
         ("المورد أكد اكتمال الطلب، لكن لم يرسل تكلفة فعلية ولا توجد تكلفة تقديرية محفوظة. ابعت التكلفة الفعلية بالجنيه لتسوية الطلب بأمان.", "The supplier marked the order complete but provided no actual cost, and no estimated cost is saved. Send the actual cost in EGP to settle the order safely."),
         ("المورد أفاد باكتمال التنفيذ، لكن تسوية المحفظة لم تتم. الطلب لم يُغلق ماليًا؛ راجع السجل قبل أي إجراء.", "The supplier reported completion, but wallet settlement failed. The order is not financially closed; review the ledger before taking action."),
@@ -4324,11 +4334,11 @@ def tr_text(value, lang):
         ("ابعت التكلفة الفعلية التي دفعتها للمورد للطلب", "Send the actual amount paid to the supplier for order"),
         ("اكتب 0 إذا لم تدفع تكلفة.", "Enter 0 if you did not pay a cost."),
         ("الطلب غير قابل للاسترداد أو تمت معالجته.", "This order cannot be refunded or has already been processed."),
-        ("لا يمكن رد الرصيد الآن؛ نتيجة الإرسال للمورد غير مؤكدة وقد يكون الطلب وصل بالفعل. راجع سجل SMMXServer أولًا وسجّل نتيجة مؤكدة قبل أي استرداد.", "A refund cannot be issued yet because supplier submission is unconfirmed and the order may have been received. Check SMMXServer and confirm the outcome before refunding."),
+        ("لا يمكن رد الرصيد الآن؛ نتيجة الإرسال للمورد غير مؤكدة وقد يكون الطلب وصل بالفعل. راجع سجل SMMKK أولًا وسجّل نتيجة مؤكدة قبل أي استرداد.", "A refund cannot be issued yet because supplier submission is unconfirmed and the order may have been received. Check SMMKK and confirm the outcome before refunding."),
         ("لا يمكن رد رصيد العميل الآن: طلب المورد ما زال قائمًا، والتوثيق الذي أرسلته لا يحتوي على عملية إلغاء للطلب. استعلم عن الحالة أولًا أو راجع المورد يدويًا.", "The customer cannot be refunded yet: the supplier order is still active, and the evidence provided does not show a cancellation. Check the status or contact the supplier first."),
         ("لم يتم الاسترداد. العملية لم تُنفذ لحماية الرصيد", "No refund was issued. The operation was blocked to protect the balance"),
         ("تم الإلغاء وإرجاع الرصيد.", "Order canceled and balance refunded."),
-        ("ابعت API Key الخاص بـ SMMXServer هنا.", "Send your SMMXServer API key here."),
+        ("ابعت API Key الخاص بـ SMMKK هنا.", "Send your SMMKK API key here."),
         ("المفتاح هيتخزن في قاعدة بيانات البوت، ومش هيظهر في الرسائل بعد الحفظ.", "The key will be stored in the bot database and will not be shown in messages after saving."),
         ("ابعت سعر تحويل 1 دولار أمريكي إلى الجنيه المصري.", "Send the USD-to-EGP exchange rate."),
         ("سيتم إيقاف التحديث التلقائي والاعتماد على السعر الذي تدخله.", "Automatic updates will be disabled and the rate you enter will be used."),
@@ -4357,13 +4367,13 @@ def tr_text(value, lang):
         ("مفاتيح أول خدمة:", "First service keys:"),
         ("تعذر جلب الخدمات:", "Could not fetch services:"),
         ("حدّث سعر الدولار أولًا حتى تُحسب تكلفة وسعر بيع الخدمات بالجنيه بشكل صحيح.", "Update the USD exchange rate first so supplier costs and EGP selling prices can be calculated correctly."),
-        ("جاري جلب قائمة SMMXServer الحية ومطابقة أكوادها قبل إعادة بناء المتجر...", "Fetching the live SMMXServer catalog and validating service IDs before rebuilding the store..."),
+        ("جاري جلب قائمة SMMKK الحية ومطابقة أكوادها قبل إعادة بناء المتجر...", "Fetching the live SMMKK catalog and validating service IDs before rebuilding the store..."),
         ("من فضلك انتظر حتى تظهر نتيجة العملية.", "Please wait for the operation to finish."),
         ("تم جلب", "Fetched"),
         ("خدمة مباشرة من المورد.", "live services from the supplier."),
         ("جاري إعادة بناء المتجر باستخدام أكواد المورد الأصلية فقط...", "Rebuilding the store using only original supplier service IDs..."),
         ("تم بناء المتجر من قائمة المورد الحية", "Store rebuilt from the live supplier catalog"),
-        ("تم جلب القائمة من SMMXServer مباشرة قبل الاستيراد.", "The catalog was fetched directly from SMMXServer before import."),
+        ("تم جلب القائمة من SMMKK مباشرة قبل الاستيراد.", "The catalog was fetched directly from SMMKK before import."),
         ("خدمات المورد الصالحة:", "Valid supplier services:"),
         ("منتجات جديدة:", "New services:"),
         ("أكواد المنتجات المستوردة المطابقة للقائمة الحية:", "Imported service IDs matching the live catalog:"),
@@ -4471,7 +4481,7 @@ def tr_text(value, lang):
         ("تم استلام طلبك", "Your order has been received"),
         ("بنجاح، وجارٍ تجهيز طلبك.", "successfully and is being prepared."),
         ("المبلغ المحجوز:", "Amount held:"),
-        ("معرف خدمة المورد غير موجود في أحدث قائمة SMMXServer. تم إيقاف الإرسال لحماية الطلب.", "The supplier service ID is missing from the latest SMMXServer catalog. Submission was stopped to protect your order."),
+        ("معرف خدمة المورد غير موجود في أحدث قائمة SMMKK. تم إيقاف الإرسال لحماية الطلب.", "The supplier service ID is missing from the latest SMMKK catalog. Submission was stopped to protect your order."),
         ("استجابة المورد لم تتضمن رقم الطلب.", "The supplier response did not include an order ID."),
         ("استجابة غير متوقعة من المورد.", "Unexpected response from supplier."),
         ("تعذر تأكيد بدء التنفيذ حاليًا. طلبك قيد المراجعة، ورصيدك ما زال محجوزًا لحين تحديث الحالة.", "We could not confirm processing yet. Your order is under review and your funds remain on hold until the status is updated."),
@@ -4511,7 +4521,7 @@ def tr_text(value, lang):
         ("سعر التحويل غير منطقي. اكتب قيمة أكبر من صفر.", "Invalid exchange rate. Enter a value greater than zero."),
         ("تم حفظ سعر الدولار:", "USD exchange rate saved:"),
         ("اكتب سعر بيع أكبر من صفر بالجنيه لكل 1000.", "Enter a selling price greater than zero in EGP per 1,000."),
-        ("لم يتم استيراد الخدمة: معرفها غير موجود في أحدث قائمة خدمات جرى جلبها من SMMXServer. حدّث القائمة ثم أعد المحاولة.", "Service not imported: its ID is missing from the latest SMMXServer catalog. Refresh the catalog and try again."),
+        ("لم يتم استيراد الخدمة: معرفها غير موجود في أحدث قائمة خدمات جرى جلبها من SMMKK. حدّث القائمة ثم أعد المحاولة.", "Service not imported: its ID is missing from the latest SMMKK catalog. Refresh the catalog and try again."),
         ("حدود الخدمة في قائمة المورد غير صالحة. لم يتم استيرادها.", "The service has invalid limits in the supplier catalog and was not imported."),
         ("الخدمة دي مربوطة بالفعل بمتجرك.", "This service is already linked to your store."),
         ("تم استيراد وربط الخدمة (مخفية لحين المراجعة):", "Service imported and linked (hidden pending review):"),
@@ -4569,7 +4579,7 @@ def tr_text(value, lang):
         ("اتحفظت الخدمة", "Service saved"),
         ("تمت إضافة", "Added"),
         ("تم رفض طلب شحنك", "Your top-up request was rejected"),
-        ("إدارة المورد - SMMXServer", "Supplier Management - SMMXServer"),
+        ("إدارة المورد - SMMKK", "Supplier Management - SMMKK"),
         ("محفوظ", "Saved"),
         ("غير مضاف", "Not added"),
         ("تم الاختبار", "Tested"),
@@ -4705,7 +4715,7 @@ def tr_text(value, lang):
         ("فتح طلبات الشحن للمراجعة", "Open top-ups for review"),
         ("طلب تزويد جديد", "New service order"),
         ("طلب تلقائي", "Automatic order"),
-        ("أُرسل إلى SMMXServer.", "was submitted to SMMXServer."),
+        ("أُرسل إلى SMMKK.", "was submitted to SMMKK."),
         ("سبب:", "Reason:"),
         ("راجع الطلب في لوحة الأدمن وحالة المورد قبل إعادة الإرسال.", "Review the order in the admin panel and check the supplier status before resubmitting."),
         ("الخدمة غير مدعومة تلقائيًا", "This service is not supported for automatic processing"),
@@ -4943,7 +4953,7 @@ def generated_service_description(service, lang="ar"):
 
 
 
-def clean_smmxserver_service_description(value):
+def clean_smmkk_service_description(value):
     """Convert supplier HTML to readable plain text and remove conflicting start-time lines."""
     source = str(value or "").strip()
     if not source:
@@ -4975,7 +4985,7 @@ def clean_smmxserver_service_description(value):
 
 def translate_supplier_description_to_arabic(value):
     """Translate supplier text for Arabic customers while retaining the original source."""
-    source = clean_smmxserver_service_description(value)
+    source = clean_smmkk_service_description(value)
     if not source or re.search(r"[\u0600-\u06FF]", source):
         return source
     try:
@@ -4992,22 +5002,22 @@ def translate_supplier_description_to_arabic(value):
         ).strip()
         if not translated or not re.search(r"[\u0600-\u06FF]", translated):
             return ""
-        return clean_smmxserver_service_description(translated)[:1500]
+        return clean_smmkk_service_description(translated)[:1500]
     except Exception:
         return ""
 
 
-def fetch_smmxserver_service_description(service_id):
-    """Fetch the original public description for one SMMXServer service on demand."""
+def fetch_smmkk_service_description(service_id):
+    """Fetch the original public description for one SMMKK service on demand."""
     sid = str(service_id or "").strip()
     if not sid.isdigit():
         return ""
-    url = f"https://smmxserver.com/services/get-service-description/{sid}"
+    url = f"https://smmkk.com/services/get-service-description/{sid}"
     headers = {
         "User-Agent": "Mozilla/5.0",
         "Accept": "application/json, text/plain, */*",
         "X-Requested-With": "XMLHttpRequest",
-        "Referer": "https://smmxserver.com/",
+        "Referer": "https://smmkk.com/",
     }
     try:
         response = requests.get(url, headers=headers, timeout=(3, 7))
@@ -5018,16 +5028,16 @@ def fetch_smmxserver_service_description(service_id):
     if not isinstance(payload, dict):
         return ""
     description = payload.get("description")
-    return clean_smmxserver_service_description(description)[:1500] if isinstance(description, str) else ""
+    return clean_smmkk_service_description(description)[:1500] if isinstance(description, str) else ""
 
 
-def ensure_smmxserver_service_description(service):
+def ensure_smmkk_service_description(service):
     """Populate only a missing provider description; preserve every admin-written description."""
-    if not isinstance(service, dict) or service.get("supplier") != "smmxserver":
+    if not isinstance(service, dict) or service.get("supplier") != "smmkk":
         return False
     if str(service.get("admin_description") or "").strip() or str(service.get("admin_description_en") or "").strip():
         return False
-    existing_provider_description = clean_smmxserver_service_description(service.get("supplier_provider_description") or "")
+    existing_provider_description = clean_smmkk_service_description(service.get("supplier_provider_description") or "")
     if existing_provider_description:
         if not str(service.get("supplier_provider_description_ar") or "").strip():
             translated_existing = translate_supplier_description_to_arabic(existing_provider_description)
@@ -5038,7 +5048,7 @@ def ensure_smmxserver_service_description(service):
                     item for item in services
                     if isinstance(item, dict)
                     and str(item.get("id")) == str(service.get("id"))
-                    and item.get("supplier") == "smmxserver"
+                    and item.get("supplier") == "smmkk"
                     and str(item.get("supplier_service_id") or "").strip() == str(service.get("supplier_service_id") or "").strip()
                 ), None)
                 if target is not None and not str(target.get("admin_description") or "").strip():
@@ -5048,13 +5058,13 @@ def ensure_smmxserver_service_description(service):
                     service.update(target)
         return False
     current_description = str(service.get("desc") or "").strip()
-    if current_description and not current_description.startswith("خدمة مستوردة من SMMXServer"):
+    if current_description and not current_description.startswith("خدمة مستوردة من SMMKK"):
         # A legacy/custom description in the main field is treated as admin-owned.
         return False
     provider_id = str(service.get("supplier_service_id") or "").strip()
     if not provider_id or service.get("supplier_id_unverified"):
         return False
-    description = fetch_smmxserver_service_description(provider_id)
+    description = fetch_smmkk_service_description(provider_id)
     if not description:
         return False
     services = get_services()
@@ -5062,7 +5072,7 @@ def ensure_smmxserver_service_description(service):
         item for item in services
         if isinstance(item, dict)
         and str(item.get("id")) == str(service.get("id"))
-        and item.get("supplier") == "smmxserver"
+        and item.get("supplier") == "smmkk"
         and str(item.get("supplier_service_id") or "").strip() == provider_id
     ), None)
     if target is None:
@@ -5074,7 +5084,7 @@ def ensure_smmxserver_service_description(service):
     internal_fallback = (
         not current_description
         or current_description == old_provider_description
-        or current_description.startswith("خدمة مستوردة من SMMXServer")
+        or current_description.startswith("خدمة مستوردة من SMMKK")
     )
     target["supplier_provider_description"] = description
     translated_description = translate_supplier_description_to_arabic(description)
@@ -5090,9 +5100,9 @@ def service_card(s, uid=None):
     currency = user_currency(uid) if uid is not None else "EGP"
     lang = user_lang(uid) if uid is not None else "ar"
     shown_price = wallet_money(service_unit_price(s, currency), currency)
-    # For SMMXServer, use the supplier's description when present.
+    # For SMMKK, use the supplier's description when present.
     # The TopReach sentence is only a display fallback when the supplier has no description.
-    internal_markers = ("خدمة مستوردة", "smmxserver", "زيادة سعر افتراضية", "معرف المورد")
+    internal_markers = ("خدمة مستوردة", "smmkk", "زيادة سعر افتراضية", "معرف المورد")
     admin_desc = str(s.get("admin_description") or "").strip()
     if admin_desc:
         if lang == "en":
@@ -5100,12 +5110,12 @@ def service_card(s, uid=None):
             desc = admin_desc_en or (admin_desc if not re.search(r"[\u0600-\u06FF]", admin_desc) else "")
         else:
             desc = admin_desc
-    elif s.get("supplier") == "smmxserver":
+    elif s.get("supplier") == "smmkk":
         provider_desc = str(s.get("supplier_provider_description") or "").strip()
         local_desc = str(s.get("desc") or "").strip()
         if not provider_desc and local_desc and not any(marker.lower() in local_desc.lower() for marker in internal_markers):
             provider_desc = local_desc
-        provider_desc = clean_smmxserver_service_description(provider_desc)
+        provider_desc = clean_smmkk_service_description(provider_desc)
         if lang == "ar" and provider_desc:
             desc = str(s.get("supplier_provider_description_ar") or "").strip()
             if not desc:
@@ -5123,10 +5133,10 @@ def service_card(s, uid=None):
         if any(marker.lower() in desc.lower() for marker in internal_markers):
             desc = ""
     # Only expose a provider code when this exact ID exists in a freshly fetched
-    # SMMXServer catalog. Legacy/local IDs must never be presented as supplier IDs.
+    # SMMKK catalog. Legacy/local IDs must never be presented as supplier IDs.
     service_code = str(s.get("supplier_service_id") or "").strip()
     verified_provider_code = (
-        s.get("supplier") == "smmxserver"
+        s.get("supplier") == "smmkk"
         and not s.get("supplier_id_unverified")
         and service_code
         and supplier_service_is_current(service_code)
@@ -5144,7 +5154,7 @@ def service_card(s, uid=None):
     # Generate a factual description automatically when neither the admin nor provider
     # supplied one. This is rendered dynamically for the whole catalog, so no 6,000
     # per-service manual edits or bulk writes are required.
-    display_desc = clean_smmxserver_service_description(desc) if desc else generated_service_description(s, lang)
+    display_desc = clean_smmkk_service_description(desc) if desc else generated_service_description(s, lang)
     display_desc = customer_safe_catalog_text(display_desc, generated_service_description(s, lang))
     display_platform = tr_text(ar_platform(s["platform"]), lang)
     if lang == "en" and re.search(r"[\u0600-\u06FF]", display_platform):
@@ -5370,7 +5380,7 @@ def localized_catalog_text(value, lang="ar", fallback=None):
 
 def provider_display_sub(item, lang="ar"):
     """Return a localized label without changing stored category/callback keys."""
-    if item.get("supplier") == "smmxserver":
+    if item.get("supplier") == "smmkk":
         raw_name = str(item.get("supplier_provider_name") or item.get("name") or "")
         raw_category = str(item.get("supplier_provider_category") or "")
         raw_sub = str(item.get("sub") or "")
@@ -5385,7 +5395,7 @@ def provider_display_sub(item, lang="ar"):
         raw_sub = str(item.get("sub") or "خدمات متنوعة")
         localized = ar_service_text(raw_sub) if re.search(r"[A-Za-z]", raw_sub) else raw_sub
         return "خدمات متنوعة" if re.search(r"[A-Za-z]", localized) else localized
-    if item.get("supplier") != "smmxserver":
+    if item.get("supplier") != "smmkk":
         localized = tr_text(str(item.get("sub") or "Other Services"), "en")
         return "Other Services" if re.search(r"[\u0600-\u06FF]", localized) else localized
     raw_name = str(item.get("supplier_provider_name") or item.get("name") or "")
@@ -5428,8 +5438,8 @@ def customer_safe_catalog_text(value, fallback=""):
     """Keep supplier identities and internal routing details out of customer-visible catalog text."""
     source = str(value or "")
     blocked = re.compile(
-        r"(?i)smmxserver|\bsupplier\b|\bprovider\b|\bvendor\b|"
-        r"المورّد|المورد|المزوّد|المزود|مزود الخدمة|مقدم الخدمة|smmxserver\.com"
+        r"(?i)smmkk|\bsupplier\b|\bprovider\b|\bvendor\b|"
+        r"المورّد|المورد|المزوّد|المزود|مزود الخدمة|مقدم الخدمة|smmkk\.com"
     )
     kept = [line.strip() for line in source.splitlines() if line.strip() and not blocked.search(line)]
     cleaned = "\n".join(kept).strip()
@@ -5437,7 +5447,7 @@ def customer_safe_catalog_text(value, fallback=""):
 
 
 def provider_display_name(item, lang="ar"):
-    raw = str(item.get("supplier_provider_name") or item.get("name") or "Service") if item.get("supplier") == "smmxserver" else str(item.get("name") or "")
+    raw = str(item.get("supplier_provider_name") or item.get("name") or "Service") if item.get("supplier") == "smmkk" else str(item.get("name") or "")
     fallback = (f"Service #{str(item.get('id') or '').strip()}" if lang == "en" else f"خدمة رقم {str(item.get('id') or '').strip()}") if item.get("id") else ("Service" if lang == "en" else "خدمة")
     safe_raw = customer_safe_catalog_text(raw, fallback)
     if safe_raw == fallback and raw.strip() != fallback:
@@ -5683,10 +5693,10 @@ def customer_smm_api():
         )
 
         cfg = supplier_cfg()
-        if cfg.get("mode") == "automatic" and item.get("supplier") == "smmxserver" and item.get("api_enabled") and item.get("supplier_service_id") and service_provider_kind(item) in ("default", "custom_comments"):
+        if cfg.get("mode") == "automatic" and item.get("supplier") == "smmkk" and item.get("api_enabled") and item.get("supplier_service_id") and service_provider_kind(item) in ("default", "custom_comments"):
             try:
                 if not supplier_service_is_current(item.get("supplier_service_id")):
-                    raise ValueError("معرف خدمة المورد غير موجود في أحدث قائمة SMMXServer. تم إيقاف الإرسال لحماية الطلب.")
+                    raise ValueError("معرف خدمة المورد غير موجود في أحدث قائمة SMMKK. تم إيقاف الإرسال لحماية الطلب.")
                 add_params = {"service": str(item.get("supplier_service_id")), "link": link}
                 if service_provider_kind(item) == "custom_comments":
                     comments = normalize_custom_comments(str(payload.get("comments") or ""))
@@ -5741,10 +5751,10 @@ def customer_smm_api():
         if not order:
             return api_json_error("Order not found", 404)
         if action == "status":
-            # When the order was accepted by SMMXServer, return its live status
+            # When the order was accepted by SMMKK, return its live status
             # instead of only echoing the last locally saved state.
             supplier_id = str(order.get("supplier_order_id", "")).strip()
-            if supplier_id and order.get("supplier") == "smmxserver":
+            if supplier_id and order.get("supplier") == "smmkk":
                 try:
                     provider_result = supplier_request("status", order=supplier_id)
                     if not isinstance(provider_result, dict):
@@ -5779,7 +5789,7 @@ def customer_smm_api():
                 "remains": str(order.get("remains", 0))
             })
         supplier_id = str(order.get("supplier_order_id", "")).strip()
-        if not supplier_id or order.get("supplier") != "smmxserver":
+        if not supplier_id or order.get("supplier") != "smmkk":
             return api_json_error("This order does not support this action", 409)
         service = next((x for x in services if str(x.get("id")) == str(order.get("sid"))), {})
         if action == "refill" and not service.get("refill", False):
@@ -6189,7 +6199,7 @@ def send_supplier_refresh_alert(operation_id, title, details):
 
 
 def run_supplier_catalog_refresh(operation_id=None, source='manual'):
-    """Refresh USD/EGP and the live SMMXServer catalog as one verified operation."""
+    """Refresh USD/EGP and the live SMMKK catalog as one verified operation."""
     if not redis or REDIS_DOWN:
         raise RuntimeError("قاعدة البيانات غير متاحة؛ لم يبدأ التحديث.")
     # Validate the live supplier response before changing FX settings or any
@@ -6235,7 +6245,7 @@ def run_supplier_catalog_refresh(operation_id=None, source='manual'):
     fx_rate = float(cfg.get("usd_egp", 0) or 0)
     if fx_rate <= 0:
         raise RuntimeError("لا يوجد سعر USD/EGP صالح؛ تعذر استيراد الخدمات بأمان.")
-    db_set_strict("topreach:supplier:smmxserver:services", clean)
+    db_set_strict("topreach:supplier:smmkk:services", clean)
     cfg = supplier_cfg()
     cfg["services_fetched_at"] = int(time.time())
     cfg["services_invalid_limits"] = 0
@@ -6493,7 +6503,7 @@ def qstash_supplier_status_sync_endpoint():
         return jsonify({"ok": False, "error": "invalid_qstash_signature"}), 401
     notification_retry = process_pending_admin_notifications(limit=3)
     try:
-        result = run_smmxserver_status_sync()
+        result = run_smmkk_status_sync()
         if not isinstance(result, dict) or result.get("ok") is False:
             raise RuntimeError("Supplier status synchronization did not complete.")
         return jsonify({"ok": True, "notification_retry": notification_retry, **result}), 200
@@ -6548,7 +6558,7 @@ def supplier_status_sync_endpoint():
     if not expected or not hmac.compare_digest(supplied, "Bearer " + expected):
         return jsonify({"ok": False, "error": "unauthorized"}), 401
     try:
-        result = run_smmxserver_status_sync()
+        result = run_smmkk_status_sync()
         return jsonify(result), 200
     except Exception as exc:
         print("[SUPPLIER_SYNC_FATAL] " + type(exc).__name__, flush=True)
@@ -7749,7 +7759,7 @@ def handle_cb(uid, cid, mid, data):
         if not x: edit(cid, mid, "الطلب غير موجود."); return
         kb = []
         if x.get("status") == "pending":
-            if str(x.get("supplier") or "").lower() == "smmxserver" and not x.get("supplier_order_id"):
+            if str(x.get("supplier") or "").lower() == "smmkk" and not x.get("supplier_order_id"):
                 service = next((z for z in get_services() if str(z.get("id")) == str(x.get("sid"))), {})
                 if service.get("api_enabled") and service_provider_kind(service) in ("default", "custom_comments"):
                     kb.append([{"text":"✅ موافقة وإرسال للمزود تلقائيًا", "callback_data":f"ao_submit:{no}"}])
@@ -7759,11 +7769,11 @@ def handle_cb(uid, cid, mid, data):
                 kb.append([{"text":"📨 تم إرسال الطلب للمورد / قيد التنفيذ", "callback_data":f"ao_proc:{no}"}])
             kb.append([{"text":"❌ إلغاء + رد الرصيد", "callback_data":f"ao_refund:{no}"}])
         elif x.get("status") == "waiting_supplier":
-            if not (x.get("supplier") == "smmxserver" and not x.get("supplier_order_id")):
+            if not (x.get("supplier") == "smmkk" and not x.get("supplier_order_id")):
                 kb.append([{"text":"📨 تأكيد بدء التنفيذ", "callback_data":f"ao_proc:{no}"}])
                 kb.append([{"text":"❌ إلغاء + رد الرصيد", "callback_data":f"ao_refund:{no}"}])
         elif x.get("status") == "processing":
-            is_supplier_order=x.get("supplier") == "smmxserver" and x.get("supplier_order_id")
+            is_supplier_order=x.get("supplier") == "smmkk" and x.get("supplier_order_id")
             if is_supplier_order:
                 kb.append([{"text":"🔄 استعلام حالة الطلب من المورد","callback_data":f"ao_api_status:{no}"}])
                 if str(x.get("supplier_status","")).strip().lower() in ("canceled","cancelled","refunded","failed"):
@@ -7774,8 +7784,8 @@ def handle_cb(uid, cid, mid, data):
             kb.append([{"text":"✅ اكتمل التنفيذ وتسجيل التكلفة", "callback_data":f"ao_done:{no}"}])
         kb.append([{"text":"⬅ سجل الطلبات", "callback_data":"admin_orders"}])
         order_text = fmt_full_order(x)
-        if x.get("status") == "waiting_supplier" and x.get("supplier") == "smmxserver" and not x.get("supplier_order_id"):
-            order_text += "\n\n⚠️ نتيجة إرسال الطلب للمورد غير مؤكدة. راجع لوحة SMMXServer قبل تغيير الحالة أو رد الرصيد؛ المبلغ سيظل محجوزًا."
+        if x.get("status") == "waiting_supplier" and x.get("supplier") == "smmkk" and not x.get("supplier_order_id"):
+            order_text += "\n\n⚠️ نتيجة إرسال الطلب للمورد غير مؤكدة. راجع لوحة SMMKK قبل تغيير الحالة أو رد الرصيد؛ المبلغ سيظل محجوزًا."
         edit(cid, mid, order_text, kb)
     elif data.startswith("ao_submit:"):
         no = data.split(":", 1)[1]
@@ -7787,13 +7797,13 @@ def handle_cb(uid, cid, mid, data):
         if str(order.get("status") or "").lower() != "pending":
             edit(cid, mid, "⚠️ الطلب لم يعد في حالة انتظار الموافقة. افتح تفاصيله للتأكد من حالته.", [[{"text":"⬅ الطلب","callback_data":f"ao_view:{no}"}]])
             return
-        if str(order.get("supplier") or "").lower() != "smmxserver":
-            edit(cid, mid, "⚠️ الطلب ليس تابعًا لـ SMMXServer.")
+        if str(order.get("supplier") or "").lower() != "smmkk":
+            edit(cid, mid, "⚠️ الطلب ليس تابعًا لـ SMMKK.")
             return
         if order.get("supplier_order_id"):
             edit(cid, mid, "✅ الطلب مسجل بالفعل لدى المزود.", [[{"text":"⬅ الطلب","callback_data":f"ao_view:{no}"}]])
             return
-        result = submit_smmxserver_order_after_approval(order)
+        result = submit_smmkk_order_after_approval(order)
         if result.get("ok"):
             updated = result.get("order") or order
             if not result.get("duplicate"):
@@ -7805,7 +7815,7 @@ def handle_cb(uid, cid, mid, data):
                     else f"✅ Your order #{no} has been approved and is now being processed.\n🔄 We will send status updates automatically."
                 )
                 send(customer_uid, customer_message)
-                send(ADMIN_ID, f"🤖 تمت الموافقة على الطلب #{no} وإرساله تلقائيًا إلى SMMXServer.\nرقم طلب المزود: <code>{esc(result.get('supplier_order_id') or updated.get('supplier_order_id'))}</code>")
+                send(ADMIN_ID, f"🤖 تمت الموافقة على الطلب #{no} وإرساله تلقائيًا إلى SMMKK.\nرقم طلب المزود: <code>{esc(result.get('supplier_order_id') or updated.get('supplier_order_id'))}</code>")
             edit(cid, mid, "✅ تمت الموافقة وإرسال الطلب للمزود بنجاح.", [[{"text":"⬅ تفاصيل الطلب","callback_data":f"ao_view:{no}"}], [{"text":"⬅ سجل الطلبات","callback_data":"admin_orders"}]])
             return
         messages = {
@@ -7818,8 +7828,8 @@ def handle_cb(uid, cid, mid, data):
             "invalid_custom_comments": "تعذر التحقق من عدد التعليقات المخصصة.",
             "invalid_quantity": "كمية الطلب غير صحيحة.",
             "database_unavailable": "قاعدة البيانات غير متاحة؛ لم يتم إرسال الطلب.",
-            "submission_already_attempted": "⚠️ سبق بدء محاولة إرسال لهذا الطلب ونتيجتها غير محسومة. راجع سجل SMMXServer قبل أي إجراء لتجنب تكرار الطلب.",
-            "submission_uncertain": "⚠️ لم نتمكن من تأكيد نتيجة الإرسال. الطلب تحت المراجعة ورصيد العميل ما زال محجوزًا. راجع سجل SMMXServer قبل إعادة أي محاولة.",
+            "submission_already_attempted": "⚠️ سبق بدء محاولة إرسال لهذا الطلب ونتيجتها غير محسومة. راجع سجل SMMKK قبل أي إجراء لتجنب تكرار الطلب.",
+            "submission_uncertain": "⚠️ لم نتمكن من تأكيد نتيجة الإرسال. الطلب تحت المراجعة ورصيد العميل ما زال محجوزًا. راجع سجل SMMKK قبل إعادة أي محاولة.",
             "invalid_order_status": "حالة الطلب لا تسمح بالإرسال.",
         }
         detail = messages.get(result.get("code"), "تعذر إرسال الطلب للمزود.")
@@ -7851,8 +7861,8 @@ def handle_cb(uid, cid, mid, data):
         no=data.split(":",1)[1]; orders=get_list("topreach:all_orders"); x=next((z for z in orders if str(z.get("no"))==no),None)
         if not x or x.get("status")!="processing" or not x.get("supplier_order_id"):
             edit(cid,mid,"لا يوجد طلب API قيد التنفيذ برقم مورد صالح."); return
-        if x.get("supplier") != "smmxserver":
-            edit(cid,mid,"⚠️ هذا الطلب تابع للمورد السابق. لن نرسل رقمه إلى SMMXServer؛ راجع الطلب من لوحة المورد القديم."); return
+        if x.get("supplier") != "smmkk":
+            edit(cid,mid,"⚠️ هذا الطلب تابع للمورد السابق. لن نرسل رقمه إلى SMMKK؛ راجع الطلب من لوحة المورد القديم."); return
         try:
             result=supplier_request("status",order=str(x.get("supplier_order_id")))
             info = result if isinstance(result, dict) and "status" in result else (result.get(str(x.get("supplier_order_id")), {}) if isinstance(result, dict) else {})
@@ -7867,7 +7877,7 @@ def handle_cb(uid, cid, mid, data):
                         reported_cost = round(supplier_charge_usd * fx, 2)
                 except (TypeError, ValueError, OverflowError):
                     reported_cost = None
-            # If SMMXServer omits "charge", use the order's stored estimate.
+            # If SMMKK omits "charge", use the order's stored estimate.
             # A reported charge of 0 is valid and must not be replaced by an estimate.
             cost_source = "supplier_charge" if reported_cost is not None else None
             if reported_cost is None and supplier_status.strip().lower() in ("completed", "complete"):
@@ -7933,9 +7943,9 @@ def handle_cb(uid, cid, mid, data):
         no=data[10:]; orders=get_list("topreach:all_orders"); x=next((z for z in orders if str(z.get('no'))==no),None)
         if not x or x.get("status") in ("completed", "refunded", "refunded_service_removed"):
             edit(cid,mid,"الطلب غير قابل للاسترداد أو تمت معالجته."); return
-        if x.get("supplier") == "smmxserver" and x.get("status") == "waiting_supplier" and not x.get("supplier_order_id"):
-            edit(cid,mid,"⚠️ لا يمكن رد الرصيد الآن؛ نتيجة الإرسال للمورد غير مؤكدة وقد يكون الطلب وصل بالفعل. راجع سجل SMMXServer أولًا وسجّل نتيجة مؤكدة قبل أي استرداد."); return
-        if x.get("supplier") == "smmxserver" and x.get("supplier_order_id") and str(x.get("supplier_status","")).strip().lower() not in ("canceled","cancelled","refunded","failed"):
+        if x.get("supplier") == "smmkk" and x.get("status") == "waiting_supplier" and not x.get("supplier_order_id"):
+            edit(cid,mid,"⚠️ لا يمكن رد الرصيد الآن؛ نتيجة الإرسال للمورد غير مؤكدة وقد يكون الطلب وصل بالفعل. راجع سجل SMMKK أولًا وسجّل نتيجة مؤكدة قبل أي استرداد."); return
+        if x.get("supplier") == "smmkk" and x.get("supplier_order_id") and str(x.get("supplier_status","")).strip().lower() not in ("canceled","cancelled","refunded","failed"):
             edit(cid,mid,"⚠️ لا يمكن رد رصيد العميل الآن: طلب المورد ما زال قائمًا، والتوثيق الذي أرسلته لا يحتوي على عملية إلغاء للطلب. استعلم عن الحالة أولًا أو راجع المورد يدويًا."); return
         amount=float(x.get("total",0))
         settled = settle_order_atomic(no, "refunded", reason="admin_cancel")
@@ -7986,7 +7996,7 @@ def handle_cb(uid, cid, mid, data):
         except Exception as exc:
             edit(cid,mid,"❌ تعذر إرسال اختبار QStash.\nالسبب: "+esc(str(exc)[:300]),api_settings_kb())
     elif data == "api_set_key":
-        save_state(uid,{"step":"api_key"}); edit(cid,mid,"🔑 ابعت API Key الخاص بـ SMMXServer هنا.\n\nالمفتاح هيتخزن في قاعدة بيانات البوت، ومش هيظهر في الرسائل بعد الحفظ.")
+        save_state(uid,{"step":"api_key"}); edit(cid,mid,"🔑 ابعت API Key الخاص بـ SMMKK هنا.\n\nالمفتاح هيتخزن في قاعدة بيانات البوت، ومش هيظهر في الرسائل بعد الحفظ.")
     elif data == "api_set_fx":
         save_state(uid,{"step":"api_fx"}); edit(cid,mid,"💱 ابعت سعر تحويل 1 دولار أمريكي إلى الجنيه المصري.\nمثال: 50.00\n\nسيتم إيقاف التحديث التلقائي والاعتماد على السعر الذي تدخله.")
     elif data == "api_auto_fx":
@@ -8041,7 +8051,7 @@ def handle_cb(uid, cid, mid, data):
         if not supplier_cfg().get("usd_egp"):
             edit(cid,mid,"⚠️ حدّث سعر الدولار أولًا حتى تُحسب تكلفة وسعر بيع الخدمات بالجنيه بشكل صحيح.",[[{"text":"🔄 تحديث سعر الدولار","callback_data":"api_auto_fx"}],[{"text":"⬅ إعدادات المورد","callback_data":"admin_api"}]])
             return
-        edit(cid,mid,"⏳ جاري جلب قائمة SMMXServer الحية ومطابقة أكوادها قبل إعادة بناء المتجر...\nمن فضلك انتظر حتى تظهر نتيجة العملية.")
+        edit(cid,mid,"⏳ جاري جلب قائمة SMMKK الحية ومطابقة أكوادها قبل إعادة بناء المتجر...\nمن فضلك انتظر حتى تظهر نتيجة العملية.")
         try:
             # Never rebuild from a previously cached list: request the provider's
             # current API catalog immediately before replacing the local products.
@@ -8088,7 +8098,7 @@ def handle_cb(uid, cid, mid, data):
                 fresh_catalog.append(entry)
             if not fresh_catalog:
                 raise ValueError("كل سجلات المورد بها أكواد أو أسعار أو حدود غير صالحة؛ لم يتم تغيير المتجر.")
-            db_set("topreach:supplier:smmxserver:services", fresh_catalog)
+            db_set("topreach:supplier:smmkk:services", fresh_catalog)
             fresh_cfg = supplier_cfg()
             fresh_cfg["services_fetched_at"] = int(time.time())
             fresh_cfg["services_invalid_limits"] = invalid_rows
@@ -8096,14 +8106,14 @@ def handle_cb(uid, cid, mid, data):
             catalog = fresh_catalog
             edit(cid,mid,f"⏳ تم جلب {len(catalog)} خدمة مباشرة من المورد. جاري إعادة بناء المتجر باستخدام أكواد المورد الأصلية فقط...")
             added, skipped, margin, activated, catalog_total, price_updated, auto_linked, _removed, _refunded = import_all_supplier_services(replace_all=True)
-            current_services = [x for x in get_services() if x.get("supplier") == "smmxserver"]
+            current_services = [x for x in get_services() if x.get("supplier") == "smmkk"]
             current_total = len(current_services)
             imported_provider_ids = {str(x.get("supplier_service_id") or "").strip() for x in current_services}
             live_provider_ids = {str(x.get("service") or "").strip() for x in fresh_catalog}
             mismatch_count = sum(1 for x in current_services if str(x.get("supplier_service_id") or "").strip() not in live_provider_ids)
             if mismatch_count:
                 raise RuntimeError("اكتشف النظام أكوادًا غير مطابقة للقائمة الحية؛ تم إيقاف تأكيد الاستيراد.")
-            edit(cid,mid,f"✅ <b>تم بناء المتجر من قائمة المورد الحية</b>\n\n🔄 تم جلب القائمة من SMMXServer مباشرة قبل الاستيراد.\n📥 خدمات المورد الصالحة: {len(fresh_catalog)}\n🆕 منتجات جديدة: {added}\n⏭ خدمات مستبعدة لبيانات غير صالحة: {skipped + invalid_rows}\n🔎 أكواد المنتجات المستوردة المطابقة للقائمة الحية: {current_total}\n❌ أكواد غير مطابقة: 0\n\n💰 التسعير: العميل العادي = تكلفة المورد + 3 ج / 1000، وموزع API = تكلفة المورد + 2 ج / 1000.\n👁 الأنواع غير المدعومة تظل مخفية.\n\n🔒 لم يتم المساس بحسابات العملاء أو الأرصدة أو الطلبات السابقة.",[[{"text":"🛍 إدارة الخدمات","callback_data":"admin_products"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
+            edit(cid,mid,f"✅ <b>تم بناء المتجر من قائمة المورد الحية</b>\n\n🔄 تم جلب القائمة من SMMKK مباشرة قبل الاستيراد.\n📥 خدمات المورد الصالحة: {len(fresh_catalog)}\n🆕 منتجات جديدة: {added}\n⏭ خدمات مستبعدة لبيانات غير صالحة: {skipped + invalid_rows}\n🔎 أكواد المنتجات المستوردة المطابقة للقائمة الحية: {current_total}\n❌ أكواد غير مطابقة: 0\n\n💰 التسعير: العميل العادي = تكلفة المورد + 3 ج / 1000، وموزع API = تكلفة المورد + 2 ج / 1000.\n👁 الأنواع غير المدعومة تظل مخفية.\n\n🔒 لم يتم المساس بحسابات العملاء أو الأرصدة أو الطلبات السابقة.",[[{"text":"🛍 إدارة الخدمات","callback_data":"admin_products"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
         except Exception as e:
             edit(cid,mid,"❌ فشل الاستيراد من القائمة الحية: "+esc(str(e)[:350])+"\n\nلم يتم تأكيد اكتمال العملية. لم يتم اعتماد أكواد غير متطابقة.",[[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}],[{"text":"📥 جلب خدمات المورد","callback_data":"api_fetch"}]])
     elif data.startswith("match_report:"):
@@ -8129,7 +8139,7 @@ def handle_cb(uid, cid, mid, data):
         try: page=max(0,int(parts[2])) if len(parts)>2 else 0
         except: page=0
         local=next((z for z in get_services() if str(z.get("id"))==local_id),None)
-        if not local or local.get("supplier") == "smmxserver":
+        if not local or local.get("supplier") == "smmkk":
             edit(cid,mid,"الخدمة المحلية غير موجودة أو مرتبطة بالفعل بالمورد الجديد.",[[{"text":"⬅ التقرير","callback_data":"match_report:0"}]]); return
         matches=unmatched_service_matches(local,10)
         kb=[]
@@ -8169,9 +8179,9 @@ def handle_cb(uid, cid, mid, data):
         if not is_admin(uid): edit(cid,mid,"❌ غير مسموح."); return
         parts=data.split(":"); local_id=parts[1] if len(parts)>1 else ""; sid=parts[2] if len(parts)>2 else ""
         local=next((z for z in get_services() if str(z.get("id"))==local_id),None)
-        catalog=db_get("topreach:supplier:smmxserver:services",[])
+        catalog=db_get("topreach:supplier:smmkk:services",[])
         provider=next((z for z in catalog if str(z.get("service"))==sid),None)
-        if not local or not provider or local.get("supplier") == "smmxserver":
+        if not local or not provider or local.get("supplier") == "smmkk":
             edit(cid,mid,"تعذر العثور على الخدمة أو أنها مرتبطة بالفعل بالمورد الجديد."); return
         matches=unmatched_service_matches(local,100)
         chosen=next((z for z in matches if str(z[1].get("service"))==sid),None)
@@ -8185,9 +8195,9 @@ def handle_cb(uid, cid, mid, data):
         if not is_admin(uid): edit(cid,mid,"❌ غير مسموح."); return
         parts=data.split(":"); local_id=parts[1] if len(parts)>1 else ""; sid=parts[2] if len(parts)>2 else ""
         services=get_services(); local=next((z for z in services if str(z.get("id"))==local_id),None)
-        catalog=db_get("topreach:supplier:smmxserver:services",[])
+        catalog=db_get("topreach:supplier:smmkk:services",[])
         provider=next((z for z in catalog if str(z.get("service"))==sid),None)
-        if not local or not provider or local.get("supplier") == "smmxserver" or any(z is not local and z.get("supplier")=="smmxserver" and str(z.get("supplier_service_id"))==sid for z in services):
+        if not local or not provider or local.get("supplier") == "smmkk" or any(z is not local and z.get("supplier")=="smmkk" and str(z.get("supplier_service_id"))==sid for z in services):
             edit(cid,mid,"⚠️ تعذر الربط: الخدمة غير متاحة أو مرتبطة بالفعل."); return
         cfg=supplier_cfg()
         try:
@@ -8199,8 +8209,8 @@ def handle_cb(uid, cid, mid, data):
         except (TypeError,ValueError):
             edit(cid,mid,"⚠️ لا يمكن الربط قبل تحديد سعر الدولار والتأكد من بيانات المورد."); return
         provider_type=str(provider.get("type") or "Default")
-        local.update({"supplier":"smmxserver","supplier_service_id":sid,"supplier_rate_usd":rate,"cost":cost,"price":supplier_sale_price(cost, minimum_profit=3.0, item={**local, "name": provider.get("name", local.get("name")), "category": provider.get("category", "")}),"min":minimum,"max":maximum,"provider_type":provider_type,"refill":bool(provider.get("refill",False)),"cancel":bool(provider.get("cancel",False)),"api_enabled":service_provider_kind({"provider_type": provider_type}) in ("default", "custom_comments"),"hidden":service_provider_kind({"provider_type": provider_type}) == "unsupported","needs_review":service_provider_kind({"provider_type": provider_type}) == "unsupported","supplier_price_mode":"auto","supplier_linked_at":int(time.time())})
-        local["desc"]=(str(local.get("desc") or "")[:350]+f"\nربط SMMXServer من تقرير المطابقة: {sid}").strip()
+        local.update({"supplier":"smmkk","supplier_service_id":sid,"supplier_rate_usd":rate,"cost":cost,"price":supplier_sale_price(cost, minimum_profit=3.0, item={**local, "name": provider.get("name", local.get("name")), "category": provider.get("category", "")}),"min":minimum,"max":maximum,"provider_type":provider_type,"refill":bool(provider.get("refill",False)),"cancel":bool(provider.get("cancel",False)),"api_enabled":service_provider_kind({"provider_type": provider_type}) in ("default", "custom_comments"),"hidden":service_provider_kind({"provider_type": provider_type}) == "unsupported","needs_review":service_provider_kind({"provider_type": provider_type}) == "unsupported","supplier_price_mode":"auto","supplier_linked_at":int(time.time())})
+        local["desc"]=(str(local.get("desc") or "")[:350]+f"\nربط SMMKK من تقرير المطابقة: {sid}").strip()
         save_services(services)
         edit(cid,mid,f"✅ <b>تم الربط بنجاح</b>\nالخدمة: {esc(local.get('name'))} (#{esc(local_id)})\nكود المورد: <code>{esc(sid)}</code>\nتكلفة المورد: {cost:.4f} ج / 1000\nسعر العميل الجديد: {float(local.get('price',0) or 0):.2f} ج / 1000",[[{"text":"⬅ تقرير المطابقة","callback_data":"match_report:0"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]])
     elif data.startswith("api_page:"):
@@ -8208,7 +8218,7 @@ def handle_cb(uid, cid, mid, data):
         except: page=0
         kb,msg=api_services_page(page, uid); edit(cid,mid,msg,kb)
     elif data.startswith("api_svc:"):
-        sid=data.split(":",1)[1]; catalog=db_get("topreach:supplier:smmxserver:services",[])
+        sid=data.split(":",1)[1]; catalog=db_get("topreach:supplier:smmkk:services",[])
         x=next((z for z in catalog if str(z.get("service"))==sid),None)
         if not x: edit(cid,mid,"الخدمة غير موجودة في القائمة المحفوظة."); return
         cfg=supplier_cfg(); fx=float(cfg.get("usd_egp",0) or 0); cost=supplier_rate_egp(x.get("rate",0))
@@ -8238,12 +8248,12 @@ def handle_cb(uid, cid, mid, data):
         sid=parts[1] if len(parts)>1 else ""
         try: page=max(0,int(parts[2])) if len(parts)>2 else 0
         except: page=0
-        catalog=db_get("topreach:supplier:smmxserver:services",[])
+        catalog=db_get("topreach:supplier:smmkk:services",[])
         provider=next((z for z in catalog if str(z.get("service"))==sid),None)
         if not provider: edit(cid,mid,"خدمة المورد غير موجودة.",[[{"text":"⬅ قائمة المورد","callback_data":"api_page:0"}]]); return
         services=get_services()
-        linked_ids={str(z.get("supplier_service_id")) for z in services if z.get("supplier")=="smmxserver"}
-        choices=[z for z in services if z.get("supplier") != "smmxserver" and not str(z.get("supplier_service_id") or "").strip()]
+        linked_ids={str(z.get("supplier_service_id")) for z in services if z.get("supplier")=="smmkk"}
+        choices=[z for z in services if z.get("supplier") != "smmkk" and not str(z.get("supplier_service_id") or "").strip()]
         size=10; start=page*size; chunk=choices[start:start+size]
         kb=[]
         for item in chunk:
@@ -8259,15 +8269,15 @@ def handle_cb(uid, cid, mid, data):
         parts=data.split(":")
         if len(parts)<3: edit(cid,mid,"بيانات الربط غير مكتملة."); return
         sid, local_id=parts[1],parts[2]
-        catalog=db_get("topreach:supplier:smmxserver:services",[])
+        catalog=db_get("topreach:supplier:smmkk:services",[])
         provider=next((z for z in catalog if str(z.get("service"))==sid),None)
         services=get_services()
         target=next((z for z in services if str(z.get("id"))==local_id),None)
         if not provider or not target:
             edit(cid,mid,"تعذر العثور على خدمة المورد أو الخدمة المحلية."); return
-        if target.get("supplier") == "smmxserver" and str(target.get("supplier_service_id") or ""):
+        if target.get("supplier") == "smmkk" and str(target.get("supplier_service_id") or ""):
             edit(cid,mid,"⚠️ الخدمة المحلية مرتبطة بالفعل بالمورد الجديد."); return
-        if any(z is not target and z.get("supplier")=="smmxserver" and str(z.get("supplier_service_id"))==sid for z in services):
+        if any(z is not target and z.get("supplier")=="smmkk" and str(z.get("supplier_service_id"))==sid for z in services):
             edit(cid,mid,"⚠️ خدمة المورد دي مربوطة بالفعل بخدمة أخرى في متجرك."); return
         cfg=supplier_cfg()
         try:
@@ -8277,7 +8287,7 @@ def handle_cb(uid, cid, mid, data):
             cost=round(rate_usd*fx,4)
         except (TypeError,ValueError):
             edit(cid,mid,"⚠️ لا يمكن الربط قبل تحديد سعر الدولار والتأكد من سعر المورد."); return
-        target["supplier"]="smmxserver"
+        target["supplier"]="smmkk"
         target["supplier_service_id"]=sid
         target["supplier_rate_usd"]=rate_usd
         target["cost"]=cost
@@ -8291,11 +8301,11 @@ def handle_cb(uid, cid, mid, data):
         target["needs_review"]=service_provider_kind({"provider_type": provider_type}) == "unsupported"
         target["supplier_price_mode"]="auto"
         target["supplier_linked_at"]=int(time.time())
-        target["desc"]=(str(target.get("desc") or "")[:350]+f"\nربط SMMXServer: {sid}").strip()
+        target["desc"]=(str(target.get("desc") or "")[:350]+f"\nربط SMMKK: {sid}").strip()
         save_services(services)
         edit(cid,mid,f"✅ <b>تم ربط الخدمة بنجاح</b>\n\n🛍 خدمة متجرك: {esc(target.get('name'))} (#{esc(local_id)})\n🔗 معرف المورد: <code>{esc(sid)}</code>\n💸 تكلفة المورد: {cost:.4f} ج / 1000\n💰 سعر البيع الجديد: {float(target.get('price',0) or 0):.2f} ج / 1000\n\nأصبح بإمكان API حساب سعر الموزع من تكلفة المورد، ويمكن إرسال الطلب للمورد عند تفعيل الوضع التلقائي.",[[{"text":"⬅ إعدادات المورد","callback_data":"admin_api"}],[{"text":"🛍 إدارة الخدمات","callback_data":"admin_products"}]])
     elif data.startswith("api_import:"):
-        sid=data.split(":",1)[1]; catalog=db_get("topreach:supplier:smmxserver:services",[]); x=next((z for z in catalog if str(z.get("service"))==sid),None)
+        sid=data.split(":",1)[1]; catalog=db_get("topreach:supplier:smmkk:services",[]); x=next((z for z in catalog if str(z.get("service"))==sid),None)
         if not x: edit(cid,mid,"الخدمة غير موجودة."); return
         save_state(uid,{"step":"api_import_price","provider_service":x}); edit(cid,mid,f"➕ استيراد الخدمة: {esc(x.get('name'))}\n\nابعت سعر البيع الذي سيظهر للعميل لكل 1000 بالجنيه المصري.")
     elif data.startswith("api_mode:"):
@@ -8509,7 +8519,7 @@ def handle_cb(uid, cid, mid, data):
         # Fetch the supplier's original description only when this service is opened.
         # A description entered by the TopReach admin always takes precedence.
         try:
-            ensure_smmxserver_service_description(s)
+            ensure_smmkk_service_description(s)
         except Exception:
             pass
         key = __import__("hashlib").sha1((str(s["platform"]) + "\0" + str(s.get("sub", ""))).encode("utf-8")).hexdigest()[:12]
@@ -8626,7 +8636,7 @@ def handle_cb(uid, cid, mid, data):
         cfg = supplier_cfg()
         approval_required = (
             cfg.get("mode") != "automatic"
-            and str(s.get("supplier") or "").lower() == "smmxserver"
+            and str(s.get("supplier") or "").lower() == "smmkk"
             and bool(s.get("api_enabled"))
             and service_provider_kind(s) in ("default", "custom_comments")
         )
@@ -8650,10 +8660,10 @@ def handle_cb(uid, cid, mid, data):
         clear_state(uid)
         edit(cid, mid, intro + f"\n\n🛒 {esc(provider_display_name(s, user_lang(uid)))}\n🔗 {esc(st['link'])}\n📊 الكمية: {esc(st['qty'])}\n💰 المبلغ المحجوز: {esc(wallet_money(wallet_total, cur))}")
 
-        if cfg.get("mode")=="automatic" and s.get("supplier")=="smmxserver" and s.get("api_enabled") and s.get("supplier_service_id") and service_provider_kind(s) in ("default", "custom_comments"):
+        if cfg.get("mode")=="automatic" and s.get("supplier")=="smmkk" and s.get("api_enabled") and s.get("supplier_service_id") and service_provider_kind(s) in ("default", "custom_comments"):
             try:
                 if not supplier_service_is_current(s.get("supplier_service_id")):
-                    raise ValueError("معرف خدمة المورد غير موجود في أحدث قائمة SMMXServer. تم إيقاف الإرسال لحماية الطلب.")
+                    raise ValueError("معرف خدمة المورد غير موجود في أحدث قائمة SMMKK. تم إيقاف الإرسال لحماية الطلب.")
                 add_params = {"service": str(s.get("supplier_service_id")), "link": st["link"]}
                 if service_provider_kind(s) == "custom_comments":
                     add_params["comments"] = st.get("comments", "")
@@ -8675,7 +8685,7 @@ def handle_cb(uid, cid, mid, data):
                     if not attached.get("ok"):
                         raise RuntimeError("المورد قبل الطلب لكن تعذر حفظ رقم المورد ذريًا: " + str(attached.get("code", "unknown")))
                     edit(cid,mid,f"🔄 <b>طلبك #{no} قيد التنفيذ الآن.</b>\n\n🛒 {esc(provider_display_name(s, user_lang(uid)))}\n💰 المبلغ المحجوز: {esc(wallet_money(wallet_total, cur))}")
-                    send(ADMIN_ID,f"🤖 طلب تلقائي #{no} أُرسل إلى SMMXServer.\nمعرف المورد: {esc(result.get('order'))}\nالخدمة: {esc(provider_display_name(s, user_lang(uid)))}\nالكمية: {esc(st['qty'])}")
+                    send(ADMIN_ID,f"🤖 طلب تلقائي #{no} أُرسل إلى SMMKK.\nمعرف المورد: {esc(result.get('order'))}\nالخدمة: {esc(provider_display_name(s, user_lang(uid)))}\nالكمية: {esc(st['qty'])}")
                 else:
                     raise ValueError(str(result.get("error","استجابة المورد لم تتضمن رقم الطلب.")) if isinstance(result,dict) else "استجابة غير متوقعة من المورد.")
             except Exception as e:
@@ -8693,7 +8703,7 @@ def handle_cb(uid, cid, mid, data):
                     "admin_orders",
                 )
         else:
-            if s.get("supplier") == "smmxserver" and service_provider_kind(s) == "unsupported":
+            if s.get("supplier") == "smmkk" and service_provider_kind(s) == "unsupported":
                 notify_admin_event(
                     "⚠️ طلب تزويد يحتاج تنفيذًا يدويًا",
                     f"رقم الطلب: <b>#{esc(no)}</b>\nالعميل: <code>{esc(uid)}</code>\nالخدمة: {esc(provider_display_name(s, user_lang(uid)))}\nكود خدمة المورد: <code>{esc(s.get('supplier_service_id'))}</code>\nنوع الخدمة: <code>{esc(s.get('provider_type'))}</code>",
@@ -9229,7 +9239,7 @@ def handle_text(uid, cid, text, message_id=None):
             v = valid_amount(text)
             if v is None: send(cid, "اكتب رقم أكبر من صفر"); return
             s["price"] = v
-            if s.get("supplier") == "smmxserver":
+            if s.get("supplier") == "smmkk":
                 s["supplier_price_mode"] = "manual"
         elif step == "edit_cost":
             try: v=float(text.strip())
@@ -9379,7 +9389,7 @@ def handle_text(uid, cid, text, message_id=None):
         x=st.get("provider_service") or {}; sid=str(x.get("service","")).strip(); servs=get_services()
         live_row=supplier_catalog_index().get(sid)
         if not live_row:
-            clear_state(uid); send(cid,"❌ لم يتم استيراد الخدمة: معرفها غير موجود في أحدث قائمة خدمات جرى جلبها من SMMXServer. حدّث القائمة ثم أعد المحاولة.",[[{"text":"📥 جلب خدمات المورد","callback_data":"api_fetch"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]]); return
+            clear_state(uid); send(cid,"❌ لم يتم استيراد الخدمة: معرفها غير موجود في أحدث قائمة خدمات جرى جلبها من SMMKK. حدّث القائمة ثم أعد المحاولة.",[[{"text":"📥 جلب خدمات المورد","callback_data":"api_fetch"}],[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]]); return
         x=live_row
         try:
             min_num=float(x.get("min")); max_num=float(x.get("max"))
@@ -9387,7 +9397,7 @@ def handle_text(uid, cid, text, message_id=None):
             provider_min, provider_max = int(min_num), int(max_num)
         except (TypeError, ValueError, OverflowError):
             clear_state(uid); send(cid,"❌ حدود الخدمة في قائمة المورد غير صالحة. لم يتم استيرادها."); return
-        if any(str(z.get("supplier_service_id"))==sid and z.get("supplier")=="smmxserver" for z in servs):
+        if any(str(z.get("supplier_service_id"))==sid and z.get("supplier")=="smmkk" for z in servs):
             clear_state(uid); send(cid,"⚠️ الخدمة دي مربوطة بالفعل بمتجرك.",[[{"text":"🔌 إعدادات المورد","callback_data":"admin_api"}]]); return
         category=str(x.get("category") or "خدمات أخرى")
         platform,raw_sub=split_supplier_category(category,x.get("type") or "خدمات")
@@ -9405,7 +9415,7 @@ def handle_text(uid, cid, text, message_id=None):
         nid=str(max([int(z.get("id",999)) for z in servs if str(z.get("id"," ")).isdigit()]+[999])+1)
         provider_type = str(x.get("type") or "Default")
         provider_description = supplier_service_description(x)
-        imported_service = {"id":nid,"name":name,"platform":platform,"sub":imported_sub,"price":v,"cost":supplier_rate_egp(provider_rate),"supplier_rate_usd":provider_rate,"min":provider_min,"max":provider_max,"desc":provider_description or f"خدمة مستوردة من SMMXServer | النوع: {ar_service_text(provider_type)} | ID: {sid}","supplier_provider_description":provider_description,"hidden":True,"supplier":"smmxserver","supplier_service_id":sid,"supplier_provider_name":raw_provider_name,"provider_type":provider_type,"refill":bool(x.get("refill",False)),"cancel":bool(x.get("cancel",False)),"api_enabled":service_provider_kind({"provider_type": provider_type}) in ("default", "custom_comments"),"needs_review":service_provider_kind({"provider_type": provider_type}) == "unsupported"}
+        imported_service = {"id":nid,"name":name,"platform":platform,"sub":imported_sub,"price":v,"cost":supplier_rate_egp(provider_rate),"supplier_rate_usd":provider_rate,"min":provider_min,"max":provider_max,"desc":provider_description or f"خدمة مستوردة من SMMKK | النوع: {ar_service_text(provider_type)} | ID: {sid}","supplier_provider_description":provider_description,"hidden":True,"supplier":"smmkk","supplier_service_id":sid,"supplier_provider_name":raw_provider_name,"provider_type":provider_type,"refill":bool(x.get("refill",False)),"cancel":bool(x.get("cancel",False)),"api_enabled":service_provider_kind({"provider_type": provider_type}) in ("default", "custom_comments"),"needs_review":service_provider_kind({"provider_type": provider_type}) == "unsupported"}
         average_time = str(x.get("average_time") or "").strip()
         if average_time:
             imported_service["average_time"] = average_time
