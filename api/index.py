@@ -3368,7 +3368,7 @@ def import_all_supplier_services(replace_all=False):
             # duplicate rows otherwise retain stale limits and fail verification.
             for duplicate_link in services:
                 if (isinstance(duplicate_link, dict)
-                        and duplicate_link.get("supplier") == "smmkk"
+                        and str(duplicate_link.get("supplier") or "").strip().lower() == "smmkk"
                         and str(duplicate_link.get("supplier_service_id") or "").strip() == sid):
                     duplicate_link["min"] = minimum
                     duplicate_link["max"] = maximum
@@ -3529,6 +3529,11 @@ def import_all_supplier_services(replace_all=False):
     for saved in stored:
         if not isinstance(saved, dict):
             raise RuntimeError("تم العثور على سجل منتج غير صالح بعد الحفظ.")
+        # Only SMMKK-linked products are governed by this live supplier
+        # catalog. A manually-created or other-provider product may carry an
+        # unrelated supplier_service_id and must not block this sync.
+        if str(saved.get("supplier") or "").strip().lower() != "smmkk":
+            continue
         sid = str(saved.get("supplier_service_id") or "").strip()
         provider = expected_by_id.get(sid)
         if not provider:
