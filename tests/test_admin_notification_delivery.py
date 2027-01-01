@@ -93,5 +93,10 @@ class AdminNotificationDeliveryTests(unittest.TestCase):
         persist.assert_not_called()
 
 
+    def test_missing_redis_is_not_reported_as_durably_queued(self):
+        with patch.object(bot, "redis", None):
+            self.assertFalse(bot.admin_notification_is_persisted("refresh-without-redis"))
+
+
 if __name__ == "__main__":
     unittest.main()
