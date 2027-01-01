@@ -2525,7 +2525,7 @@ def supplier_description_diagnostics(rows):
 
 def supplier_catalog():
     """Read the SMMKK catalog, supporting compact storage for large catalogs."""
-    raw = supplier_catalog()
+    raw = db_get("topreach:supplier:smmkk:services", [])
     if isinstance(raw, str) and raw.startswith("zlib64:"):
         try:
             decoded = zlib.decompress(base64.b64decode(raw[7:])).decode("utf-8")
