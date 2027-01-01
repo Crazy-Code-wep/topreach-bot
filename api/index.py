@@ -533,6 +533,30 @@ def ar_service_text(value):
     text = re.sub(" +", " ", text).strip(" •-")
     return text or "خدمة تزويد"
 @log_slow("get_services")
+def load_services_storage(default=None):
+    """Load either legacy list storage or a verified chunked catalog."""
+    value = db_get("topreach:services", default)
+    if isinstance(value, dict) and value.get("__topreach_chunked_services_v1__") is True:
+        count = int(value.get("chunks", 0) or 0)
+        if count < 1 or count > 1000:
+            raise RuntimeError("بيانات تقسيم كتالوج المنتجات غير صالحة.")
+        parts = []
+        for index in range(count):
+            part = _db_backend_get(f"topreach:services:chunk:{value.get('version')}:{index}")
+            if isinstance(part, bytes):
+                part = part.decode("utf-8")
+            if not isinstance(part, str):
+                raise RuntimeError("جزء مفقود من كتالوج المنتجات المحفوظ.")
+            parts.append(base64.b64decode(part))
+        raw = b"".join(parts)
+        if hashlib.sha256(raw).hexdigest() != str(value.get("sha256") or ""):
+            raise RuntimeError("فشل التحقق من سلامة أجزاء كتالوج المنتجات.")
+        decoded = json.loads(raw.decode("utf-8"))
+        if not isinstance(decoded, list) or len(decoded) != int(value.get("items", -1)):
+            raise RuntimeError("عدد المنتجات المحفوظة لا يطابق بيان الكتالوج.")
+        return decoded
+    return value
+
 def get_services():
     global SERVICES_MEM, SERVICES_MEM_TS
     now = time.monotonic()
@@ -542,7 +566,7 @@ def get_services():
     google_reviews_profit_migration_needed = isinstance(pricing_cfg, dict) and not pricing_cfg.get("google_reviews_profit_50_40_v1")
     if not pricing_migration_needed and not retail_profit_migration_needed and not google_reviews_profit_migration_needed and SERVICES_MEM is not None and now - SERVICES_MEM_TS < SERVICES_CACHE_TTL:
         return SERVICES_MEM
-    p = db_get("topreach:services", None)
+    p = load_services_storage(None)
     if not isinstance(p, list) or not p:
         SERVICES_MEM = []
         SERVICES_MEM_TS = now
@@ -642,9 +666,36 @@ def get_services():
     return SERVICES_MEM
 def save_services(p):
     global SERVICES_MEM, SERVICES_MEM_TS
-    db_set("topreach:services", p)
-    # Keep the in-process cache in sync with the persisted product catalog.
-    SERVICES_MEM = p if isinstance(p, list) else []
+    if not isinstance(p, list):
+        raise ValueError("Invalid services catalog.")
+    raw = json.dumps(p, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+    # Keep each Upstash REST request comfortably below its 10 MB request limit.
+    chunk_size = 700 * 1024
+    if len(raw) > chunk_size:
+        if not redis or REDIS_DOWN:
+            raise RuntimeError("قاعدة البيانات غير متاحة؛ لم يتم حفظ كتالوج المنتجات المقسم.")
+        digest = hashlib.sha256(raw).hexdigest()
+        version = digest[:24]
+        chunks = [raw[i:i + chunk_size] for i in range(0, len(raw), chunk_size)]
+        for index, chunk in enumerate(chunks):
+            db_set_strict(f"topreach:services:chunk:{version}:{index}", base64.b64encode(chunk).decode("ascii"))
+        manifest = {
+            "__topreach_chunked_services_v1__": True,
+            "version": version,
+            "chunks": len(chunks),
+            "items": len(p),
+            "sha256": digest,
+            "bytes": len(raw),
+        }
+        # Publish the manifest last: readers see either the previous complete
+        # catalog or this fully-written, verified catalog, never partial chunks.
+        db_set_strict("topreach:services", manifest)
+        loaded = load_services_storage(None)
+        if not isinstance(loaded, list) or len(loaded) != len(p):
+            raise RuntimeError("فشل التحقق النهائي من كتالوج المنتجات المقسم.")
+    else:
+        db_set("topreach:services", p)
+    SERVICES_MEM = p
     SERVICES_MEM_TS = time.monotonic()
 def get_hidden():
     v = db_get("topreach:hidden_plats", [])
@@ -2408,7 +2459,7 @@ def supplier_cfg():
     db_set("topreach:supplier:smmkk", migrated)
     marker = "topreach:migrations:disable_pdsmmpanel_products_v1"
     if not db_get(marker, False):
-        products = db_get("topreach:services", [])
+        products = load_services_storage([])
         changed = False
         if isinstance(products, list):
             for item in products:
@@ -3444,11 +3495,7 @@ def import_all_supplier_services(replace_all=False):
 
     # Verify the persisted product list, not only the in-process cache.
     try:
-        stored = _db_backend_get("topreach:services")
-        if isinstance(stored, bytes):
-            stored = stored.decode("utf-8")
-        if isinstance(stored, str):
-            stored = json.loads(stored)
+        stored = load_services_storage([])
     except Exception as exc:
         REDIS_DOWN = True
         raise RuntimeError("تعذرت قراءة كتالوج المنتجات من قاعدة البيانات للتحقق من الحفظ: " + type(exc).__name__)
