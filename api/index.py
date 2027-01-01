@@ -580,7 +580,19 @@ def get_services():
     changed = False
     migrated_prices = 0
     for x in p:
-        if not isinstance(x, dict): continue
+        if not isinstance(x, dict):
+            continue
+        # Never expose products belonging to retired suppliers in the live
+        # storefront, even if a previous one-time migration did not run.
+        supplier_name = str(x.get("supplier") or "").strip().lower()
+        if supplier_name in {"smmxserver", "pdsmmpanel", "jtsmmpanel"}:
+            if not x.get("hidden") or x.get("api_enabled", True) or not x.get("supplier_disabled"):
+                x["hidden"] = True
+                x["api_enabled"] = False
+                x["needs_review"] = True
+                x["supplier_disabled"] = True
+                changed = True
+            continue
         if pricing_migration_needed and x.get("supplier") == "smmkk":
             try:
                 cost_value = float(x.get("cost", 0) or 0)
