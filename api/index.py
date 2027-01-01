@@ -3490,7 +3490,7 @@ def import_all_supplier_services(replace_all=False):
 
         sale_price = supplier_sale_price(cost_egp, minimum_profit=minimum_profit, item={"name": name, "platform": platform, "sub": sub, "category": raw_category})
         new_service = {
-            "id": str(next_id),
+            "id": sid if replace_all else str(next_id),
             "name": name,
             "platform": platform,
             "sub": sub,
