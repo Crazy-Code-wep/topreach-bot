@@ -6173,6 +6173,16 @@ def process_pending_admin_notifications(limit=20):
         return {"checked": checked, "sent": sent, "pending": pending, "error": type(exc).__name__}
 
 
+def admin_notification_is_persisted(operation_id):
+    """Distinguish a queued-but-undelivered alert from a failure to persist it."""
+    operation_id = str(operation_id or "").strip()
+    if not operation_id or not redis or REDIS_DOWN:
+        return False
+    digest = hashlib.sha256(operation_id.encode("utf-8")).hexdigest()
+    record = _load_admin_notification(ADMIN_NOTIFICATION_PREFIX + digest)
+    return bool(record and record.get("state") in ("pending", "sending", "failed", "sent"))
+
+
 def send_supplier_refresh_alert(operation_id, title, details):
     """Queue the refresh result durably, then attempt immediate Telegram delivery."""
     return enqueue_admin_notification(operation_id, title, details, "admin_api")
@@ -6444,8 +6454,10 @@ def qstash_supplier_refresh_endpoint():
     try:
         db_set_strict(attempt_key, attempt)
         report = run_supplier_catalog_refresh_locked("qstash", operation_id=operation_id)
-        # Notification delivery has its own durable retry queue. Never rerun a
-        # completed catalog refresh merely because Telegram is temporarily unavailable.
+        # Telegram delivery failures are retried independently. Only retry the
+        # catalog job if Redis could not durably queue the notification at all.
+        if not admin_notification_is_persisted(operation_id):
+            raise RuntimeError("تعذر حفظ إشعار التحديث في قائمة إعادة المحاولة؛ سيعيد QStash المحاولة.")
         finished_at = int(time.time())
         attempt.update({"status": "success", "finished_at": finished_at,
                         "finished_at_utc": time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(finished_at)),
