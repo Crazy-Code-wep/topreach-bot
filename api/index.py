@@ -2665,7 +2665,7 @@ def submit_smmxserver_order_after_approval(order):
         return {"ok": False, "code": "submission_uncertain", "error": str(exc)[:240]}
 
 
-def refresh_usd_egp(force=False):
+def refresh_usd_egp(force=False, recalculate=True):
     """Refresh the cached USD/EGP reference rate at most once per provider update."""
     cfg = supplier_cfg()
     now = int(time.time())
@@ -2676,7 +2676,7 @@ def refresh_usd_egp(force=False):
         # usd_egp is the rate shown in supplier settings and is the single
         # canonical value used for all automatic supplier conversions.
         cached_rate = float(cfg.get("usd_egp") or cfg.get("usd_egp_market_rate") or 0)
-        if cached_rate > 0:
+        if cached_rate > 0 and recalculate:
             recalculate_smmxserver_service_costs(cached_rate)
         return True, None
     try:
@@ -2698,8 +2698,10 @@ def refresh_usd_egp(force=False):
         cfg["usd_egp_next_update"] = int(data.get("time_next_update_unix") or (now + 86400))
         cfg["usd_egp_source"] = "ExchangeRate-API"
         save_supplier_cfg(cfg)
-        # Recalculate every linked service using the newly saved market rate.
-        recalculate_smmxserver_service_costs(rate)
+        # Callers performing a full catalog import can defer repricing until
+        # the freshly fetched supplier catalog has passed validation.
+        if recalculate:
+            recalculate_smmxserver_service_costs(rate)
         return True, None
     except Exception as e:
         return False, str(e)[:180]
@@ -3610,7 +3612,7 @@ def send(cid, text, kb=None, bottom=False):
             print(f"[TG_SEND_ERROR] status={response.status_code} ok={payload.get('ok') if isinstance(payload, dict) else 'unknown'} description={description}", flush=True)
     except Exception as exc:
         print("[TG_SEND_ERROR] response_check_failed=" + type(exc).__name__, flush=True)
-def notify_admin_event(title, details, callback_data="admin_back"):
+def notify_admin_event(title, details, callback_data="admin_back", max_attempts=3, timeout=10):
     """Deliver admin alerts over an isolated HTTP request and verify Telegram's result."""
     admin_chat = str(ADMIN_ID or "").strip()
     if not re.fullmatch(r"-?\d+", admin_chat):
@@ -3626,10 +3628,11 @@ def notify_admin_event(title, details, callback_data="admin_back"):
     }
     last_status = "no_response"
     last_description = ""
-    for attempt in range(1, 4):
+    attempts_limit = max(1, min(3, int(max_attempts or 1)))
+    for attempt in range(1, attempts_limit + 1):
         try:
             # Keep operational notifications independent from the shared bot HTTP session.
-            response = requests.post(API + "/sendMessage", json=data, timeout=10)
+            response = requests.post(API + "/sendMessage", json=data, timeout=timeout)
             try:
                 payload = response.json()
             except Exception:
@@ -3644,7 +3647,7 @@ def notify_admin_event(title, details, callback_data="admin_back"):
         except Exception as exc:
             last_status = type(exc).__name__
             last_description = "Telegram notification request raised an exception"
-        if attempt < 3:
+        if attempt < attempts_limit:
             time.sleep(attempt)
     print("[ADMIN_EVENT_NOTIFY_FAILED] status={} attempts={} description={}".format(
         last_status, attempt, last_description), flush=True)
@@ -6063,6 +6066,8 @@ def _deliver_admin_notification(key):
             record.get("title", "TopReach notification"),
             record.get("details", ""),
             record.get("callback_data", "admin_api"),
+            max_attempts=1,
+            timeout=(2, 4),
         )
         if delivered:
             record.update({"state": "sent", "sent_at": int(time.time()), "next_retry_at": 0, "last_error": ""})
@@ -6177,13 +6182,8 @@ def run_supplier_catalog_refresh(operation_id=None, source='manual'):
     """Refresh USD/EGP and the live SMMXServer catalog as one verified operation."""
     if not redis or REDIS_DOWN:
         raise RuntimeError("قاعدة البيانات غير متاحة؛ لم يبدأ التحديث.")
-    fx_ok, fx_error = refresh_usd_egp(force=True)
-    if not fx_ok:
-        raise RuntimeError("تعذر تحديث سعر USD/EGP: " + str(fx_error or "مصدر الصرف غير متاح"))
-    cfg = supplier_cfg()
-    fx_rate = float(cfg.get("usd_egp", 0) or 0)
-    if fx_rate <= 0:
-        raise RuntimeError("لا يوجد سعر USD/EGP صالح؛ تعذر استيراد الخدمات بأمان.")
+    # Validate the live supplier response before changing FX settings or any
+    # locally stored service prices. A provider outage must not partially refresh FX.
     result = supplier_request("services")
     if not isinstance(result, list) or not result:
         raise ValueError("استجابة قائمة الخدمات فارغة أو غير صالحة.")
@@ -6218,6 +6218,13 @@ def run_supplier_catalog_refresh(operation_id=None, source='manual'):
         clean.append(entry)
     if not clean or invalid_limits or invalid_rows:
         raise ValueError("قائمة المورد غير مكتملة أو تحتوي بيانات غير صالحة ({} حدود/أسعار غير صحيحة، {} صفوف غير صالحة أو مكررة). لم يتم استبدال قائمة الخدمات المحفوظة.".format(invalid_limits, invalid_rows))
+    fx_ok, fx_error = refresh_usd_egp(force=True, recalculate=False)
+    if not fx_ok:
+        raise RuntimeError("تعذر تحديث سعر USD/EGP: " + str(fx_error or "مصدر الصرف غير متاح"))
+    cfg = supplier_cfg()
+    fx_rate = float(cfg.get("usd_egp", 0) or 0)
+    if fx_rate <= 0:
+        raise RuntimeError("لا يوجد سعر USD/EGP صالح؛ تعذر استيراد الخدمات بأمان.")
     db_set_strict("topreach:supplier:smmxserver:services", clean)
     cfg = supplier_cfg()
     cfg["services_fetched_at"] = int(time.time())
@@ -6471,7 +6478,7 @@ def qstash_supplier_refresh_endpoint():
 def qstash_supplier_status_sync_endpoint():
     if not verify_qstash_request("/qstash-supplier-status-sync"):
         return jsonify({"ok": False, "error": "invalid_qstash_signature"}), 401
-    notification_retry = process_pending_admin_notifications(limit=20)
+    notification_retry = process_pending_admin_notifications(limit=3)
     try:
         result = run_smmxserver_status_sync()
         if not isinstance(result, dict) or result.get("ok") is False:
