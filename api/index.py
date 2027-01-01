@@ -3308,28 +3308,30 @@ def import_all_supplier_services(replace_all=False):
     # untouched queued orders tied to those removed provider service IDs.
     catalog_by_id = supplier_catalog_index()
     existing_services = get_services()
-    # Admin-authored descriptions belong to the immutable supplier service code,
-    # not the local store row ID. Preserve them across a full catalog rebuild.
+    # A full rebuild is a true replacement: do not carry any old product
+    # descriptions, category overrides, local rows, or legacy supplier data.
+    # Order records and customer wallets are stored separately and are untouched.
     admin_descriptions_by_supplier_id = {}
-    for existing in existing_services:
-        if not isinstance(existing, dict) or str(existing.get("supplier") or "").lower() != "smmkk":
-            continue
-        provider_id = str(existing.get("supplier_service_id") or "").strip()
-        if not provider_id:
-            continue
-        admin_ar = str(existing.get("admin_description") or "").strip()
-        admin_en = str(existing.get("admin_description_en") or "").strip()
-        preserved = {}
-        if admin_ar or admin_en:
-            preserved.update({"admin_description": admin_ar, "admin_description_en": admin_en})
-        if existing.get("admin_category_override"):
-            preserved.update({
-                "admin_category_override": True,
-                "admin_platform": str(existing.get("admin_platform") or existing.get("platform") or ""),
-                "admin_sub": str(existing.get("admin_sub") or existing.get("sub") or ""),
-            })
-        if preserved:
-            admin_descriptions_by_supplier_id[provider_id] = preserved
+    if not replace_all:
+        for existing in existing_services:
+            if not isinstance(existing, dict) or str(existing.get("supplier") or "").lower() != "smmkk":
+                continue
+            provider_id = str(existing.get("supplier_service_id") or "").strip()
+            if not provider_id:
+                continue
+            admin_ar = str(existing.get("admin_description") or "").strip()
+            admin_en = str(existing.get("admin_description_en") or "").strip()
+            preserved = {}
+            if admin_ar or admin_en:
+                preserved.update({"admin_description": admin_ar, "admin_description_en": admin_en})
+            if existing.get("admin_category_override"):
+                preserved.update({
+                    "admin_category_override": True,
+                    "admin_platform": str(existing.get("admin_platform") or existing.get("platform") or ""),
+                    "admin_sub": str(existing.get("admin_sub") or existing.get("sub") or ""),
+                })
+            if preserved:
+                admin_descriptions_by_supplier_id[provider_id] = preserved
     services = [] if replace_all else list(existing_services)
     live_service_ids = set(catalog_by_id.keys())
     removed_service_ids = {
@@ -3355,8 +3357,9 @@ def import_all_supplier_services(replace_all=False):
     auto_linked = 0
     added = 0
     skipped = 0
-    custom = get_custom()
-    custom_changed = False
+    # Drop legacy custom platform labels on a full replacement as well.
+    custom = {} if replace_all else get_custom()
+    custom_changed = bool(replace_all)
     catalog_by_id = supplier_catalog_index()
 
     # An old or unknown supplier ID must never remain orderable.
