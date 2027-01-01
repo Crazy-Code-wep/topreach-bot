@@ -6691,11 +6691,32 @@ def webhook():
     upd = request.get_json(force=True, silent=True) or {}
     try:
         handle(upd)
-    except Exception:
-        # Keep the webhook response safe, but preserve the traceback in Vercel
-        # Runtime Logs so callback failures can be diagnosed instead of hidden.
+    except Exception as exc:
+        # Keep the customer response generic; send a secret-safe diagnostic to the admin.
         print("[WEBHOOK_ERROR] Telegram update processing failed", flush=True)
         traceback.print_exc()
+        try:
+            update_kind = "callback_query" if "callback_query" in upd else "message" if "message" in upd else "unknown"
+            source = upd.get(update_kind) if update_kind != "unknown" else {}
+            source = source if isinstance(source, dict) else {}
+            actor = source.get("from") if isinstance(source.get("from"), dict) else {}
+            uid = str(actor.get("id") or "unknown")
+            frames = traceback.extract_tb(exc.__traceback__)
+            locations = " -> ".join(
+                f"{frame.name}:{frame.lineno}" for frame in frames[-6:]
+            ) or "unavailable"
+            diagnostic = (
+                "🚨 <b>TopReach runtime error</b>\\n"
+                f"Type: <code>{esc(type(exc).__name__)}</code>\\n"
+                f"Update: <code>{esc(update_kind)}</code>\\n"
+                f"User ID: <code>{esc(uid)}</code>\\n"
+                f"Location: <code>{esc(locations)[:900]}</code>"
+            )
+            if ADMIN_ID:
+                send(str(ADMIN_ID), diagnostic)
+        except Exception:
+            print("[WEBHOOK_ERROR] Failed to send admin diagnostic", flush=True)
+            traceback.print_exc()
         try:
             if "message" in upd:
                 send(upd["message"]["chat"]["id"], "حصلت مشكلة أثناء تنفيذ الطلب. حاول مرة تانية.")
