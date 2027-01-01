@@ -57,6 +57,7 @@ class AdminNotificationDeliveryTests(unittest.TestCase):
         self.assertEqual(record["state"], "failed")
         self.assertEqual(record["attempts"], 1)
         self.assertGreater(record["next_retry_at"], 0)
+        self.assertTrue(bot.admin_notification_is_persisted("refresh-2"))
         self.assertEqual(send.call_count, 1)
 
     def test_due_notification_is_retried_by_worker(self):
