@@ -6705,12 +6705,18 @@ def webhook():
             locations = " -> ".join(
                 f"{frame.name}:{frame.lineno}" for frame in frames[-6:]
             ) or "unavailable"
+            error_detail = str(exc) or "(no exception message)"
+            for secret in (BOT_TOKEN, UPSTASH_TOKEN, WEBHOOK_SECRET, UPSTASH_URL):
+                if secret:
+                    error_detail = error_detail.replace(secret, "[REDACTED]")
+            error_detail = " ".join(error_detail.split())[:700]
             diagnostic = (
                 "🚨 <b>TopReach runtime error</b>\\n"
                 f"Type: <code>{esc(type(exc).__name__)}</code>\\n"
                 f"Update: <code>{esc(update_kind)}</code>\\n"
                 f"User ID: <code>{esc(uid)}</code>\\n"
-                f"Location: <code>{esc(locations)[:900]}</code>"
+                f"Location: <code>{esc(locations)[:900]}</code>\\n"
+                f"Error: <code>{esc(error_detail)}</code>"
             )
             if ADMIN_ID:
                 send(str(ADMIN_ID), diagnostic)
