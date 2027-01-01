@@ -3364,6 +3364,14 @@ def import_all_supplier_services(replace_all=False):
                     or min_num < 1 or max_num < min_num):
                 raise ValueError("Invalid provider limits")
             minimum, maximum = int(min_num), int(max_num)
+            # Refresh every local row linked to this supplier ID. Legacy
+            # duplicate rows otherwise retain stale limits and fail verification.
+            for duplicate_link in services:
+                if (isinstance(duplicate_link, dict)
+                        and duplicate_link.get("supplier") == "smmkk"
+                        and str(duplicate_link.get("supplier_service_id") or "").strip() == sid):
+                    duplicate_link["min"] = minimum
+                    duplicate_link["max"] = maximum
         except (TypeError, ValueError, OverflowError):
             skipped += 1
             if linked:
