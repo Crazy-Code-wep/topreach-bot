@@ -2448,6 +2448,28 @@ def supplier_cfg():
             db_set("topreach:supplier:smmkk:services", [])
             db_set("topreach:supplier:smmkk", v)
             db_set(migration_key, True)
+
+        # Hide products left over from retired providers. Keep their records
+        # for order/history integrity, but never expose them for new purchases.
+        legacy_products_marker = "topreach:migrations:hide_retired_provider_products_v1"
+        if not db_get(legacy_products_marker, False):
+            products = load_services_storage([])
+            changed = False
+            retired_suppliers = {"smmxserver", "pdsmmpanel", "jtsmmpanel"}
+            if isinstance(products, list):
+                for item in products:
+                    if not isinstance(item, dict):
+                        continue
+                    old_supplier = str(item.get("supplier") or "").strip().lower()
+                    if old_supplier in retired_suppliers:
+                        item["hidden"] = True
+                        item["api_enabled"] = False
+                        item["needs_review"] = True
+                        item["supplier_disabled"] = True
+                        changed = True
+                if changed:
+                    save_services(products)
+            db_set(legacy_products_marker, True)
         return v
     # One-time provider switch: preserve exchange-rate preferences only.
     # Never reuse the old API key or old service catalog.
