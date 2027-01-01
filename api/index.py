@@ -6338,17 +6338,18 @@ def verify_qstash_request(path):
             if candidate and candidate not in candidates:
                 candidates.append(candidate)
 
+        failure_types = []
         for candidate in candidates:
             try:
                 receiver.verify(body=raw_body, signature=signature, url=candidate)
                 print("[QSTASH_SIGNATURE_VERIFIED] url_source={}".format(
                     "configured" if candidate == candidates[0] else "incoming_request"), flush=True)
                 return True
-            except Exception:
-                continue
+            except Exception as verify_exc:
+                failure_types.append(type(verify_exc).__name__)
 
-        print("[QSTASH_SIGNATURE_REJECTED] checked_url_candidates={} request_host={} request_path={}".format(
-            len(candidates), request.host[:120], request.path[:160]), flush=True)
+        print("[QSTASH_SIGNATURE_REJECTED] checked_url_candidates={} failure_types={} request_host={} request_path={}".format(
+            len(candidates), ",".join(sorted(set(failure_types)))[:160], request.host[:120], request.path[:160]), flush=True)
         return False
     except Exception as exc:
         print("[QSTASH_SIGNATURE_VERIFY] " + type(exc).__name__, flush=True)
