@@ -1,4 +1,4 @@
-import os, json, requests, html, time, hmac, hashlib, re, unicodedata, functools, traceback, io, base64, ipaddress
+import os, json, requests, html, time, hmac, hashlib, re, unicodedata, functools, traceback, io, base64, ipaddress, zlib
 from urllib.parse import parse_qsl, quote, urlparse
 from flask import Flask, request, jsonify
 from api import account_market
@@ -2523,9 +2523,32 @@ def supplier_description_diagnostics(rows):
             "paths": sorted(paths)[:15],
             "sample_keys": sorted(str(key) for key in first.keys())[:25]}
 
+def supplier_catalog():
+    """Read the SMMKK catalog, supporting compact storage for large catalogs."""
+    raw = supplier_catalog()
+    if isinstance(raw, str) and raw.startswith("zlib64:"):
+        try:
+            decoded = zlib.decompress(base64.b64decode(raw[7:])).decode("utf-8")
+            value = json.loads(decoded)
+            return value if isinstance(value, list) else []
+        except Exception as exc:
+            raise RuntimeError("تعذر فك بيانات كتالوج SMMKK المحفوظة: " + type(exc).__name__)
+    return raw if isinstance(raw, list) else []
+
+def save_supplier_catalog(catalog):
+    """Compress the supplier catalog before writing to Redis and verify the write."""
+    raw = json.dumps(catalog, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+    packed = "zlib64:" + base64.b64encode(zlib.compress(raw, 9)).decode("ascii")
+    db_set_strict("topreach:supplier:smmkk:services", packed)
+    # Verify both storage integrity and decoded row count before proceeding.
+    saved = supplier_catalog()
+    if len(saved) != len(catalog):
+        raise RuntimeError("فشل التحقق من عدد خدمات كتالوج SMMKK بعد الحفظ.")
+    return len(packed)
+
 def supplier_catalog_index():
     """Exact provider service IDs from the latest successfully fetched catalog."""
-    catalog = db_get("topreach:supplier:smmkk:services", [])
+    catalog = supplier_catalog()
     if not isinstance(catalog, list):
         return {}
     return {str(row.get("service")).strip(): row for row in catalog
@@ -2994,7 +3017,7 @@ def _provider_follower_candidate(provider):
     return any(word in hay for word in generic) and any(word in hay for word in facebook)
 
 def unmatched_service_matches(local_item, limit=10):
-    catalog = db_get("topreach:supplier:smmkk:services", [])
+    catalog = supplier_catalog()
     cfg = supplier_cfg()
     try: fx = float(cfg.get("usd_egp", 0) or 0)
     except (TypeError, ValueError): fx = 0
@@ -3038,7 +3061,7 @@ def unmatched_service_matches(local_item, limit=10):
         result.append((score, provider, platform, sub, rate, cost, minimum, maximum))
     return result
 def unmatched_service_match_diagnostics(local_item):
-    catalog = db_get("topreach:supplier:smmkk:services", [])
+    catalog = supplier_catalog()
     services = get_services()
     used = {str(z.get("supplier_service_id") or "") for z in services if z.get("supplier") == "smmkk"}
     local_platform = canonical_platform(local_item.get("platform", "")).lower()
@@ -3149,7 +3172,7 @@ def import_all_supplier_services(replace_all=False):
     if not fetched_at or time.time() - fetched_at > 86400:
         raise ValueError("قائمة المورد غير محدثة. اضغط «جلب خدمات المورد» أولًا، ثم أعد الاستيراد.")
 
-    catalog = db_get("topreach:supplier:smmkk:services", [])
+    catalog = supplier_catalog()
     if not isinstance(catalog, list) or not catalog:
         raise ValueError("قائمة خدمات المورد فارغة. لم يتم حذف أو استبدال أي منتج.")
 
@@ -3500,7 +3523,7 @@ def api_settings_kb():
             [{"text":"⬅ لوحة الأدمن","callback_data":"admin_back"}]]
 def api_services_page(page=0, uid=None):
     lang = user_lang(str(uid)) if uid is not None else "ar"
-    catalog=db_get("topreach:supplier:smmkk:services", [])
+    catalog=supplier_catalog()
     if not isinstance(catalog,list): catalog=[]
     size=12; start=page*size; chunk=catalog[start:start+size]
     kb=[]
@@ -6245,7 +6268,7 @@ def run_supplier_catalog_refresh(operation_id=None, source='manual'):
     fx_rate = float(cfg.get("usd_egp", 0) or 0)
     if fx_rate <= 0:
         raise RuntimeError("لا يوجد سعر USD/EGP صالح؛ تعذر استيراد الخدمات بأمان.")
-    db_set_strict("topreach:supplier:smmkk:services", clean)
+    save_supplier_catalog(clean)
     cfg = supplier_cfg()
     cfg["services_fetched_at"] = int(time.time())
     cfg["services_invalid_limits"] = 0
@@ -8098,7 +8121,7 @@ def handle_cb(uid, cid, mid, data):
                 fresh_catalog.append(entry)
             if not fresh_catalog:
                 raise ValueError("كل سجلات المورد بها أكواد أو أسعار أو حدود غير صالحة؛ لم يتم تغيير المتجر.")
-            db_set("topreach:supplier:smmkk:services", fresh_catalog)
+            save_supplier_catalog(fresh_catalog)
             fresh_cfg = supplier_cfg()
             fresh_cfg["services_fetched_at"] = int(time.time())
             fresh_cfg["services_invalid_limits"] = invalid_rows
@@ -8179,7 +8202,7 @@ def handle_cb(uid, cid, mid, data):
         if not is_admin(uid): edit(cid,mid,"❌ غير مسموح."); return
         parts=data.split(":"); local_id=parts[1] if len(parts)>1 else ""; sid=parts[2] if len(parts)>2 else ""
         local=next((z for z in get_services() if str(z.get("id"))==local_id),None)
-        catalog=db_get("topreach:supplier:smmkk:services",[])
+        catalog=supplier_catalog()
         provider=next((z for z in catalog if str(z.get("service"))==sid),None)
         if not local or not provider or local.get("supplier") == "smmkk":
             edit(cid,mid,"تعذر العثور على الخدمة أو أنها مرتبطة بالفعل بالمورد الجديد."); return
@@ -8195,7 +8218,7 @@ def handle_cb(uid, cid, mid, data):
         if not is_admin(uid): edit(cid,mid,"❌ غير مسموح."); return
         parts=data.split(":"); local_id=parts[1] if len(parts)>1 else ""; sid=parts[2] if len(parts)>2 else ""
         services=get_services(); local=next((z for z in services if str(z.get("id"))==local_id),None)
-        catalog=db_get("topreach:supplier:smmkk:services",[])
+        catalog=supplier_catalog()
         provider=next((z for z in catalog if str(z.get("service"))==sid),None)
         if not local or not provider or local.get("supplier") == "smmkk" or any(z is not local and z.get("supplier")=="smmkk" and str(z.get("supplier_service_id"))==sid for z in services):
             edit(cid,mid,"⚠️ تعذر الربط: الخدمة غير متاحة أو مرتبطة بالفعل."); return
@@ -8218,7 +8241,7 @@ def handle_cb(uid, cid, mid, data):
         except: page=0
         kb,msg=api_services_page(page, uid); edit(cid,mid,msg,kb)
     elif data.startswith("api_svc:"):
-        sid=data.split(":",1)[1]; catalog=db_get("topreach:supplier:smmkk:services",[])
+        sid=data.split(":",1)[1]; catalog=supplier_catalog()
         x=next((z for z in catalog if str(z.get("service"))==sid),None)
         if not x: edit(cid,mid,"الخدمة غير موجودة في القائمة المحفوظة."); return
         cfg=supplier_cfg(); fx=float(cfg.get("usd_egp",0) or 0); cost=supplier_rate_egp(x.get("rate",0))
@@ -8248,7 +8271,7 @@ def handle_cb(uid, cid, mid, data):
         sid=parts[1] if len(parts)>1 else ""
         try: page=max(0,int(parts[2])) if len(parts)>2 else 0
         except: page=0
-        catalog=db_get("topreach:supplier:smmkk:services",[])
+        catalog=supplier_catalog()
         provider=next((z for z in catalog if str(z.get("service"))==sid),None)
         if not provider: edit(cid,mid,"خدمة المورد غير موجودة.",[[{"text":"⬅ قائمة المورد","callback_data":"api_page:0"}]]); return
         services=get_services()
@@ -8269,7 +8292,7 @@ def handle_cb(uid, cid, mid, data):
         parts=data.split(":")
         if len(parts)<3: edit(cid,mid,"بيانات الربط غير مكتملة."); return
         sid, local_id=parts[1],parts[2]
-        catalog=db_get("topreach:supplier:smmkk:services",[])
+        catalog=supplier_catalog()
         provider=next((z for z in catalog if str(z.get("service"))==sid),None)
         services=get_services()
         target=next((z for z in services if str(z.get("id"))==local_id),None)
@@ -8305,7 +8328,7 @@ def handle_cb(uid, cid, mid, data):
         save_services(services)
         edit(cid,mid,f"✅ <b>تم ربط الخدمة بنجاح</b>\n\n🛍 خدمة متجرك: {esc(target.get('name'))} (#{esc(local_id)})\n🔗 معرف المورد: <code>{esc(sid)}</code>\n💸 تكلفة المورد: {cost:.4f} ج / 1000\n💰 سعر البيع الجديد: {float(target.get('price',0) or 0):.2f} ج / 1000\n\nأصبح بإمكان API حساب سعر الموزع من تكلفة المورد، ويمكن إرسال الطلب للمورد عند تفعيل الوضع التلقائي.",[[{"text":"⬅ إعدادات المورد","callback_data":"admin_api"}],[{"text":"🛍 إدارة الخدمات","callback_data":"admin_products"}]])
     elif data.startswith("api_import:"):
-        sid=data.split(":",1)[1]; catalog=db_get("topreach:supplier:smmkk:services",[]); x=next((z for z in catalog if str(z.get("service"))==sid),None)
+        sid=data.split(":",1)[1]; catalog=supplier_catalog(); x=next((z for z in catalog if str(z.get("service"))==sid),None)
         if not x: edit(cid,mid,"الخدمة غير موجودة."); return
         save_state(uid,{"step":"api_import_price","provider_service":x}); edit(cid,mid,f"➕ استيراد الخدمة: {esc(x.get('name'))}\n\nابعت سعر البيع الذي سيظهر للعميل لكل 1000 بالجنيه المصري.")
     elif data.startswith("api_mode:"):
