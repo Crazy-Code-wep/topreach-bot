@@ -82,5 +82,15 @@ class AdminNotificationDeliveryTests(unittest.TestCase):
         self.assertEqual(send.call_count, 1)
 
 
+    def test_supplier_failure_does_not_refresh_fx_or_replace_catalog(self):
+        with patch.object(bot, "supplier_request", return_value=[]), \
+             patch.object(bot, "refresh_usd_egp") as refresh_fx, \
+             patch.object(bot, "db_set_strict") as persist:
+            with self.assertRaises(ValueError):
+                bot.run_supplier_catalog_refresh(operation_id="failed-provider-fetch", source="qstash")
+        refresh_fx.assert_not_called()
+        persist.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
