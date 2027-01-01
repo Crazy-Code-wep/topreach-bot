@@ -6747,7 +6747,15 @@ def handle(upd):
         language_changed = apply_telegram_default_language(language_user, received_language)
         language_user["last_telegram_language_code"] = str(received_language or "missing")
         language_user["last_telegram_language_seen_at"] = int(time.time())
-        save_user(language_user)
+        # Telegram language telemetry is non-critical. Never block menu/callback
+        # handling when Redis is already unavailable; keep the in-process snapshot.
+        user_key = f"topreach:user:{telegram_uid}"
+        if redis and not REDIS_DOWN:
+            save_user(language_user)
+        else:
+            MEM[user_key] = language_user
+            MEM_TS[user_key] = time.monotonic()
+            print("[TG_LANGUAGE] persistence skipped: database unavailable", flush=True)
         print(
             "[TG_LANGUAGE] "
             + "telegram_language=" + str(received_language or "missing")
