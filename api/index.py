@@ -25,6 +25,7 @@ SERVICES_MEM = None
 SERVICES_MEM_TS = 0.0
 RATE = {}
 REDIS_DOWN = False
+DB_LAST_ERROR = ""
 
 def log_slow(label):
     """Log only slow stages; never include user data, message text, or secrets."""
@@ -367,7 +368,7 @@ def recover_database_connection():
         return False
 
 def db_get(k, d=None):
-    global REDIS_DOWN
+    global REDIS_DOWN, DB_LAST_ERROR
     now = time.monotonic()
     if k in MEM and now - MEM_TS.get(k, 0) < DB_CACHE_TTL:
         return MEM[k]
@@ -385,11 +386,13 @@ def db_get(k, d=None):
         MEM[k] = v
         MEM_TS[k] = now
         return v
-    except:
+    except Exception as exc:
         REDIS_DOWN = True
+        DB_LAST_ERROR = f"{type(exc).__name__}: {' '.join(str(exc).split())[:300]}"
+        print("[DB_GET_ERROR] " + DB_LAST_ERROR, flush=True)
         return MEM.get(k, d)
 def db_set(k, v):
-    global REDIS_DOWN, SERVICES_MEM, SERVICES_MEM_TS
+    global REDIS_DOWN, SERVICES_MEM, SERVICES_MEM_TS, DB_LAST_ERROR
     now = time.monotonic()
     MEM[k] = v
     MEM_TS[k] = now
@@ -397,12 +400,16 @@ def db_set(k, v):
         SERVICES_MEM = v if isinstance(v, list) else []
         SERVICES_MEM_TS = now
     if REDIS_DOWN or not redis: return
-    try: _db_backend_set(k, json.dumps(v, ensure_ascii=False))
-    except: REDIS_DOWN = True
+    try:
+        _db_backend_set(k, json.dumps(v, ensure_ascii=False))
+    except Exception as exc:
+        REDIS_DOWN = True
+        DB_LAST_ERROR = f"{type(exc).__name__}: {' '.join(str(exc).split())[:300]}"
+        print("[DB_SET_ERROR] " + DB_LAST_ERROR, flush=True)
 
 def db_set_strict(k, v):
     """Persist critical records or fail; never report success from memory cache alone."""
-    global REDIS_DOWN
+    global REDIS_DOWN, DB_LAST_ERROR
     if not redis or REDIS_DOWN:
         raise RuntimeError("Database connection is unavailable; financial write refused.")
     raw = json.dumps(v, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
@@ -415,8 +422,10 @@ def db_set_strict(k, v):
             raise RuntimeError("Database read-after-write verification failed.")
         MEM[k] = v
         MEM_TS[k] = time.monotonic()
-    except Exception:
+    except Exception as exc:
         REDIS_DOWN = True
+        DB_LAST_ERROR = f"{type(exc).__name__}: {' '.join(str(exc).split())[:300]}"
+        print("[DB_STRICT_SET_ERROR] " + DB_LAST_ERROR, flush=True)
         raise
 def wipe_all():
     """Clear the storefront only; never erase customer balances or financial history."""
@@ -3430,7 +3439,8 @@ def import_all_supplier_services(replace_all=False):
         save_deleted([])
 
     if REDIS_DOWN or not redis:
-        raise RuntimeError("تعذر حفظ كتالوج المنتجات في قاعدة البيانات. لم يتم تأكيد نجاح الاستيراد.")
+        detail = DB_LAST_ERROR or ("Redis client is not configured." if not redis else "Redis was marked unavailable before catalog verification.")
+        raise RuntimeError("تعذر حفظ كتالوج المنتجات في قاعدة البيانات. السبب التقني: " + detail + ". لم يتم تأكيد نجاح الاستيراد.")
 
     # Verify the persisted product list, not only the in-process cache.
     try:
