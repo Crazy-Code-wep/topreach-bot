@@ -6012,6 +6012,7 @@ def wallet_country_mini_app():
     return jsonify({"ok":True,"country":country,"currency":currency})
 
 ADMIN_NOTIFICATION_PREFIX = "topreach:admin:notification:event:"
+# Keep retrying indefinitely, capped at one attempt per day after repeated failures.
 ADMIN_NOTIFICATION_RETRY_DELAYS = (900, 1800, 3600, 7200, 14400, 28800, 43200, 86400)
 
 
@@ -6069,18 +6070,14 @@ def _deliver_admin_notification(key):
             print("[TELEGRAM_SEND_SUCCESS] notification_id=" + str(record.get("id", ""))[:16] + " attempt=" + str(attempts), flush=True)
             return True
         delay = ADMIN_NOTIFICATION_RETRY_DELAYS[min(attempts - 1, len(ADMIN_NOTIFICATION_RETRY_DELAYS) - 1)]
-        exhausted = attempts >= len(ADMIN_NOTIFICATION_RETRY_DELAYS)
         record.update({
             "state": "failed",
             "last_error": "Telegram sendMessage did not return ok=true",
-            "next_retry_at": 0 if exhausted else int(time.time()) + delay,
+            "next_retry_at": int(time.time()) + delay,
             "failed_at": int(time.time()),
         })
         _save_admin_notification(key, record)
-        if exhausted:
-            print("[ADMIN_NOTIFICATION_RETRY_EXHAUSTED] notification_id={} attempts={}".format(str(record.get("id", ""))[:16], attempts), flush=True)
-        else:
-            print("[NOTIFICATION_RETRY_SCHEDULED] notification_id={} attempt={} delay_seconds={}".format(str(record.get("id", ""))[:16], attempts, delay), flush=True)
+        print("[NOTIFICATION_RETRY_SCHEDULED] notification_id={} attempt={} delay_seconds={}".format(str(record.get("id", ""))[:16], attempts, delay), flush=True)
         return False
     except Exception as exc:
         print("[ADMIN_NOTIFICATION_DELIVERY_ERROR] " + type(exc).__name__, flush=True)
