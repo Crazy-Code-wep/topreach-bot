@@ -344,6 +344,28 @@ def execute_database_restore(uid, cid, mid):
         edit(cid, mid, "❌ فشلت الاستعادة. حاول النظام إعادة البيانات السابقة تلقائيًا إن حدث خطأ أثناء الكتابة. راجع سجلات Vercel قبل أي محاولة جديدة.")
 
 @log_slow("db_get")
+def recover_database_connection():
+    """Clear a stale per-process outage flag only after Redis answers a live ping."""
+    global REDIS_DOWN, SERVICES_MEM, SERVICES_MEM_TS
+    if not redis:
+        return False
+    if not REDIS_DOWN:
+        return True
+    try:
+        if not redis.ping():
+            return False
+        # Cached records may have been populated while Redis was unavailable.
+        MEM.clear()
+        MEM_TS.clear()
+        SERVICES_MEM = None
+        SERVICES_MEM_TS = 0.0
+        REDIS_DOWN = False
+        print("[DB_RECOVERY] Redis ping succeeded; stale outage state cleared.", flush=True)
+        return True
+    except Exception as exc:
+        print("[DB_RECOVERY] Redis ping failed: " + type(exc).__name__, flush=True)
+        return False
+
 def db_get(k, d=None):
     global REDIS_DOWN
     now = time.monotonic()
@@ -6223,6 +6245,7 @@ def send_supplier_refresh_alert(operation_id, title, details):
 
 def run_supplier_catalog_refresh(operation_id=None, source='manual'):
     """Refresh USD/EGP and the live SMMKK catalog as one verified operation."""
+    recover_database_connection()
     if not redis or REDIS_DOWN:
         raise RuntimeError("قاعدة البيانات غير متاحة؛ لم يبدأ التحديث.")
     # Validate the live supplier response before changing FX settings or any
@@ -6689,6 +6712,7 @@ def webhook():
         got = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
         if not hmac.compare_digest(got, WEBHOOK_SECRET): return jsonify({"ok": False}), 403
     upd = request.get_json(force=True, silent=True) or {}
+    recover_database_connection()
     try:
         handle(upd)
     except Exception as exc:
