@@ -1,0 +1,35 @@
+name: TopReach notification validation
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  notification-validation:
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+    env:
+      TEST_REDIS_URL: redis://127.0.0.1:6379/0
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Install Redis test client
+        run: python -m pip install redis==5.2.1
+      - name: Compile application
+        run: python -m py_compile api/index.py
+      - name: Test durable Telegram notification queue
+        run: python -m unittest discover -s tests -p 'test_admin_notification_delivery.py' -v
